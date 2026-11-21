@@ -1,7 +1,7 @@
 # LuckPerms setup
 
 Commands for setting up LuckPerms on the Fallen Eden server: groups, prefixes, and every
-permission and meta key that Eden_LD, Economy_LD, Kits_LD and Arenas_LD read. Type them in the server
+permission and meta key that Eden_LD, Economy_LD, Kits_LD, Arenas_LD and Effortless Building read. Type them in the server
 console without the `/`, or in game with it.
 
 Group names below (`default`, `prime`, `media`, `helper`, `moderator`, `admin`) are examples;
@@ -297,6 +297,60 @@ arena; per-room dungeon rewards never change.
 A player who logs off before the payout still gets their perks: Arenas_LD saves each player's
 values when the run starts and pays offline winners with those (LuckPerms only has online players
 loaded).
+
+### Effortless Building (4.2-ld2+)
+
+Optional. Without LuckPerms, or for a node / key not set, the mod's own server config applies (the
+"Functional Settings" screen), so nothing changes until you set something. Changes reach players
+right away (the mod listens for LuckPerms updates and re-sends each player their limits); after
+editing storage by hand, run `/lp sync`.
+
+**Nodes.** Without a node set: allowed, except `break` (follows the config's "allow breaking in
+survival"; creative always allowed) and `admin.config` (ops).
+
+| Node | What it gives |
+| --- | --- |
+| `effortlessbuilding.use` | Using build modes at all (with `false`, the player only has vanilla placing) |
+| `effortlessbuilding.mode.<mode>` | One build mode. Modes: `single`, `line`, `wall`, `floor`, `cube`, `diagonal_line`, `diagonal_wall`, `slope_floor`, `circle`, `cylinder`, `sphere` |
+| `effortlessbuilding.modifier.<modifier>` | One modifier: `mirror`, `array`, `radial_mirror`. A denied modifier is skipped (no copies) |
+| `effortlessbuilding.break` | Breaking blocks with build modes |
+| `effortlessbuilding.replace` | Building over existing blocks (replace modes). Without it, only air and replaceable blocks (grass, water) are filled |
+| `effortlessbuilding.undo` | Undo and redo |
+| `effortlessbuilding.randomizer` | Building with the Randomizer Tool |
+| `effortlessbuilding.tools` | Build shapes with axes, shovels and hoes (strip, path, till) |
+| `effortlessbuilding.admin.config` | Editing the Functional Settings in game |
+
+**Meta (numbers).** Separate keys for survival and creative; each replaces the config value for that
+game mode. Values are clamped to the ranges shown.
+
+| Key | Range | Config default (survival / creative) | What it limits |
+| --- | --- | --- | --- |
+| `effortlessbuilding.survival.max_blocks` / `.creative.max_blocks` | 1–100000 | 2000 / 50000 | Blocks per build |
+| `effortlessbuilding.survival.reach` / `.creative.reach` | 1–1000 | 32 / 200 | Build-mode reach |
+| `effortlessbuilding.survival.max_blocks_per_axis` / `.creative.…` | 1–1000 | 64 / 1000 | Shape size along each axis |
+| `effortlessbuilding.survival.max_array_count` / `.creative.…` | 1–1000 | 64 / 256 | Copies per array modifier |
+| `effortlessbuilding.survival.max_array_offset` / `.creative.…` | 1–1000 | 64 / 256 | Distance between array copies |
+| `effortlessbuilding.survival.max_mirror_size` / `.creative.…` | 1–1000 | 256 / 256 | Mirror / radial mirror area |
+
+```
+# Normal players: small builds, no radial mirror, no breaking with build modes
+/lp group default meta set effortlessbuilding.survival.max_blocks 500
+/lp group default meta set effortlessbuilding.survival.max_array_count 8
+/lp group default permission set effortlessbuilding.modifier.radial_mirror false
+/lp group default permission set effortlessbuilding.break false
+
+# Prime: bigger builds, everything allowed
+/lp group prime meta set effortlessbuilding.survival.max_blocks 4000
+/lp group prime meta set effortlessbuilding.survival.max_array_count 32
+/lp group prime permission set effortlessbuilding.modifier.radial_mirror true
+/lp group prime permission set effortlessbuilding.break true
+
+# Staff edit the settings
+/lp group admin permission set effortlessbuilding.admin.config true
+```
+
+Claims (Open Parties and Claims) always apply on top of these; LuckPerms can't let a player build
+in someone else's claim.
 
 ### Open Parties and Claims
 
