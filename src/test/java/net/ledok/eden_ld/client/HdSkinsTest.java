@@ -20,11 +20,11 @@ class HdSkinsTest {
     }
 
     @Test
-    void widerThan256IsShrunkTo256() {
-        assertEquals(new HdSkins.Plan(256, 256, false), HdSkins.plan(512, 512));
-        assertEquals(new HdSkins.Plan(256, 256, false), HdSkins.plan(1024, 1024));
-        assertEquals(new HdSkins.Plan(256, 128, true), HdSkins.plan(512, 256));
-        assertEquals(new HdSkins.Plan(256, 128, true), HdSkins.plan(1024, 512));
+    void widerThan512IsShrunkTo512() {
+        assertEquals(new HdSkins.Plan(512, 512, false), HdSkins.plan(512, 512));
+        assertEquals(new HdSkins.Plan(512, 512, false), HdSkins.plan(1024, 1024));
+        assertEquals(new HdSkins.Plan(512, 256, true), HdSkins.plan(512, 256));
+        assertEquals(new HdSkins.Plan(512, 256, true), HdSkins.plan(1024, 512));
     }
 
     @Test

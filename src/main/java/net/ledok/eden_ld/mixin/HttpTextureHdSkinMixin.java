@@ -9,7 +9,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * Keeps HD player skins ({@link HdSkins}): square 128…1024 and legacy 2:1 128×64…1024×512, shrunk to 256 wide, legacy
+ * Keeps HD player skins ({@link HdSkins}): square 128…1024 and legacy 2:1 128×64…1024×512, shrunk to 512 wide, legacy
  * ones made square like vanilla's 64×32, then vanilla's transparency fixes scaled. Vanilla discards anything but 64×64
  * and 64×32 ("Discarding incorrectly sized skin texture"), and keeps handling those two. Only skin downloads come here
  * (capes and elytra don't process as skins). Handled whole at HEAD: Entity Texture Features hooks this method further

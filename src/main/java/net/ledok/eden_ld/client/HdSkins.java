@@ -5,7 +5,7 @@ import org.jetbrains.annotations.Nullable;
 /**
  * HD player skins: every size the Minestar website accepts is kept instead of discarded (vanilla 1.21.1 only takes
  * 64×64 and legacy 64×32). Square skins of 64·k and the 2:1 legacy layout 64·k × 32·k, k = 2, 4, 8 or 16 (128…1024).
- * Anything wider than {@link #MAX_SIZE} is shrunk to it on load (owner, 2026-11-02: video memory; no visible gain at
+ * Anything wider than {@link #MAX_SIZE} is shrunk to it on load (owner, 2026-11-02: video memory; 256 until 1.3.136, then 512 so 512×256 legacy skins keep their detail; no visible gain at
  * normal distance), a legacy skin is turned square the way vanilla turns 64×32 into 64×64 (the right arm and leg
  * mirrored into the left ones), and vanilla's transparency fixes run — every coordinate scaled by width / 64. Model
  * UVs are proportional, so the bigger texture just renders sharper. Plain code: {@code HttpTextureHdSkinMixin} applies
@@ -14,7 +14,7 @@ import org.jetbrains.annotations.Nullable;
 public final class HdSkins {
 
     /** Skins wider than this are shrunk to this width when they load. */
-    public static final int MAX_SIZE = 256;
+    public static final int MAX_SIZE = 512;
     /** The widest skin accepted at all (before shrinking). */
     public static final int MAX_ACCEPTED = 1024;
 

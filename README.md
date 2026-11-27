@@ -2183,7 +2183,7 @@ Other mods can register flight rules, read cached Minestar profiles, read player
   1.21.1 refuses its slash-less click; Eden hands it to Xaero).
 - **HD skins** (1.3.24, all website sizes since 1.3.25, client) — every size the Minestar website accepts is kept
   instead of discarded (vanilla takes only 64×64 and 64×32): squares 128…1024 and the 2:1 legacy layout 128×64…1024×512.
-  Anything wider than 256 is shrunk to 256 when it loads (filtered resize; video memory), a legacy skin is made square
+  Anything wider than 512 is shrunk to 512 when it loads (256 before 1.3.136) (filtered resize; video memory), a legacy skin is made square
   the way vanilla turns 64×32 into 64×64 (right arm and leg mirrored into the left), and vanilla's transparency fixes
   run scaled to the size. Other shapes are discarded as vanilla does. Players without Eden see the default skin for HD players, as before. Entity Texture Features' skin
   features stay off for HD skins (its markers sit at 64-pixel spots); EMF, Xaero's maps, FTB and Eden's own faces
