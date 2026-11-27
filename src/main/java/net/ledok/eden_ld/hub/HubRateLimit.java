@@ -47,6 +47,22 @@ public final class HubRateLimit {
      * resends the Wardrobe. A burst of 6, then 2 a second: clicking through the list is never refused.
      */
     public static final HubRateLimit TITLE_ACTION = new HubRateLimit(6, 2.0);
+    /**
+     * Hub setting changes and theme picks (features review finding 1): some settings resync every player's name
+     * styles, party and friends data, so a flood amplified each 20-byte packet into kilobytes for everyone. A burst of
+     * 10, then 3 a second: flipping switches by hand (and the automatic "tab seen" saves) is never refused.
+     */
+    public static final HubRateLimit SETTING_CHANGE = new HubRateLimit(10, 3.0);
+    /**
+     * Wardrobe gifts and buys (features review finding 11): each one is an economy call, and a gift may read the
+     * recipient's wardrobe file. A burst of 4, then 1 a second.
+     */
+    public static final HubRateLimit LOOK_ACTION = new HubRateLimit(4, 1.0);
+    /**
+     * Wardrobe tab requests (features review finding 11): a burst of 6, then 2 a second. Over it the request is
+     * dropped silently: the tab keeps the data it has, which every change resends.
+     */
+    public static final HubRateLimit WARDROBE_REQUEST = new HubRateLimit(6, 2.0);
 
     /** A refused player hears about it at most this often, so the refusal itself isn't a packet amplifier. */
     private static final long WARN_GAP_MS = 1_000;

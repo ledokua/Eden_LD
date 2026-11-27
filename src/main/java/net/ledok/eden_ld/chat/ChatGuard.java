@@ -73,6 +73,22 @@ public final class ChatGuard {
             BUCKETS.remove(id);
         });
         BanHammerCompat.onMute(ChatGuard::muted);
+        net.fabricmc.fabric.api.message.v1.ServerMessageEvents.ALLOW_COMMAND_MESSAGE.register(
+                (message, source, params) -> allowCommandMessage(message.signedContent(), source.getPlayer()));
+    }
+
+    /**
+     * {@code /me} and {@code /say} from a player (features review finding 3): refused when it holds a role icon
+     * ({@code RoleIcons}) they may not use — vanilla delivers those lines itself, and Eden clients draw the icon's
+     * character as the staff icon. Other senders (console, command blocks) pass.
+     */
+    private static boolean allowCommandMessage(String text, @Nullable ServerPlayer sender) {
+        if (sender == null || RoleIcons.stripForeign(text, sender) == text) {
+            return true;
+        }
+        sender.sendSystemMessage(Component.translatable("message.eden_ld.chat.role_icon_refused")
+                .withStyle(net.minecraft.ChatFormatting.RED));
+        return false;
     }
 
     /** Why the player can't send {@code text} now, or null when they can (one rate-limit token is taken then). */

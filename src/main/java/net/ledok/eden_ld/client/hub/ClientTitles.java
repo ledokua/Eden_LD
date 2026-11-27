@@ -166,6 +166,16 @@ public final class ClientTitles {
 
     // ---------------------------------------------------------------- received
 
+    /**
+     * The title toasts' own id (features review finding 13): {@code PERIODIC_NOTIFICATION} is shared with the Duels
+     * alert, and an update with the same id replaced the other's text.
+     */
+    private static final SystemToast.SystemToastId TOAST_ID = new SystemToast.SystemToastId();
+    /** A merged toast names this many titles, then "and N more". */
+    private static final int TOAST_NAMES = 4;
+    /** Titles received since the last toast went up (client thread); one toast shows them all. */
+    private static final List<Component> RECEIVED = new java.util.ArrayList<>();
+
     /** A title was given to this player: a toast with its name (the chat line comes from the server). */
     public static void onReceived(HubPayloads.TitleReceived received) {
         Component title = render(received.id());
@@ -173,13 +183,45 @@ public final class ClientTitles {
             return;
         }
         Minecraft minecraft = Minecraft.getInstance();
-        Component heading = Component.translatable("gui.eden_ld.hub.titles.received_toast");
         if (minecraft.screen instanceof HubScreen screen) {
             net.ledok.vectorlib.client.canvas.widget.Toast.text(screen.canvas(),
                     Component.translatable("gui.eden_ld.hub.titles.received_hub", title),
                     net.ledok.eden_ld.client.EdenParchment.GOOD);
             return;
         }
-        SystemToast.addOrUpdate(minecraft.getToasts(), SystemToast.SystemToastId.PERIODIC_NOTIFICATION, heading, title);
+        // Several titles come in the same server tick (the join's notices, features review finding 13): the packets
+        // are handled in one go, and the toast goes up after the last, naming them all. A toast never updates another
+        // (a reset keeps the old toast's width), so later titles queue a toast of their own.
+        RECEIVED.add(title);
+        if (RECEIVED.size() == 1) {
+            minecraft.tell(ClientTitles::showReceived);
+        }
+    }
+
+    private static void showReceived() {
+        if (RECEIVED.isEmpty()) {
+            return;
+        }
+        Minecraft minecraft = Minecraft.getInstance();
+        List<Component> titles = List.copyOf(RECEIVED);
+        RECEIVED.clear();
+        if (titles.size() == 1) {
+            SystemToast.add(minecraft.getToasts(), TOAST_ID,
+                    Component.translatable("gui.eden_ld.hub.titles.received_toast"), titles.get(0));
+            return;
+        }
+        MutableComponent names = Component.empty();
+        for (int i = 0; i < Math.min(titles.size(), TOAST_NAMES); i++) {
+            if (i > 0) {
+                names.append(", ");
+            }
+            names.append(titles.get(i));
+        }
+        if (titles.size() > TOAST_NAMES) {
+            names.append(" ").append(Component.translatable("gui.eden_ld.hub.titles.received_more",
+                    titles.size() - TOAST_NAMES));
+        }
+        minecraft.getToasts().addToast(SystemToast.multiline(minecraft, TOAST_ID,
+                Component.translatable("gui.eden_ld.hub.titles.received_toast_many", titles.size()), names));
     }
 }

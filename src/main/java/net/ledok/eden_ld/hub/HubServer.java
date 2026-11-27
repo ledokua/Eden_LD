@@ -68,8 +68,13 @@ public final class HubServer {
         // Review findings 41 and 45: syncParties only marks the parties dirty; the rebuild runs here, once a tick.
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(HubServer::flushParties);
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(HubServer::flushHomePushes);
+        // Features review finding 1: syncNameStyles only marks the styles dirty; they go out here, spaced out.
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(HubServer::flushNameStyles);
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPED.register(stopped -> {
             partiesDirty = false;
+            nameStylesDirty = false;
+            nameStylesSentAt = Integer.MIN_VALUE / 2;
+            BACKGROUND_WAITS.clear();
             lastPartyData = new java.util.HashMap<>();
             lastFriendsData = new java.util.HashMap<>();
             SHOP_COUNTS.clear();
@@ -142,12 +147,15 @@ public final class HubServer {
         net.ledok.eden_ld.hub.guild.quest.GuildQuests.initialize();
         ServerPlayNetworking.registerGlobalReceiver(HubPayloads.SettingsDataRequest.TYPE,
                 (payload, context) -> sendSettings(context.player()));
-        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.SettingChange.TYPE,
-                (payload, context) -> changeSetting(context.player(), payload));
+        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.SettingChange.TYPE, (payload, context) -> {
+            if (settingAllowed(context.player())) {
+                changeSetting(context.player(), payload);
+            }
+        });
         ServerPlayNetworking.registerGlobalReceiver(HubPayloads.ThemeSelect.TYPE, (payload, context) -> {
             ServerPlayer player = context.player();
             MinecraftServer server = player.getServer();
-            if (server != null) {
+            if (server != null && settingAllowed(player)) {
                 HubSettings.selectTheme(server, player.getUUID(), payload.theme());
                 sendSettings(player);
                 net.ledok.eden_ld.hub.profile.Wardrobe.send(player);
@@ -462,13 +470,39 @@ public final class HubServer {
         pushCachedFriends(server);
     }
 
+    /** Set by {@link #syncNameStyles}; {@link #flushNameStyles} sends once it may (features review finding 1). */
+    private static volatile boolean nameStylesDirty;
+    /** The server tick of the last name-style send (server thread). */
+    private static int nameStylesSentAt = Integer.MIN_VALUE / 2;
+    /** At most one name-style send per this many ticks; any number of calls in between cost one more send. */
+    private static final int NAME_STYLES_GAP_TICKS = 10;
+
     /**
-     * Everyone's LuckPerms prefix/suffix to everyone (online players only — LuckPerms only
-     * has their data loaded). Sent on join/leave and when LuckPerms recalculates anyone. A role icon
-     * ({@link net.ledok.eden_ld.chat.RoleIcons}) replaces the prefix; its hover is in each receiver's language, so
-     * receivers get one payload per language.
+     * Everyone's LuckPerms prefix/suffix to everyone (online players only — LuckPerms only has their data loaded),
+     * at the end of this tick, or {@link #NAME_STYLES_GAP_TICKS} after the last send when one just went out. Sent on
+     * join/leave and when LuckPerms recalculates anyone. Features review finding 1: this rebuilt and sent every
+     * player's styles to every player on the spot, so a flood of setting changes queued hundreds of kilobytes per
+     * packet; now it only sets a flag, like {@link #syncParties}. Any thread.
      */
     public static void syncNameStyles(MinecraftServer server) {
+        nameStylesDirty = true;
+    }
+
+    private static void flushNameStyles(MinecraftServer server) {
+        int now = server.getTickCount();
+        if (!nameStylesDirty || now - nameStylesSentAt < NAME_STYLES_GAP_TICKS) {
+            return;
+        }
+        nameStylesDirty = false;
+        nameStylesSentAt = now;
+        sendNameStyles(server);
+    }
+
+    /**
+     * Builds and sends the name styles now. A role icon ({@link net.ledok.eden_ld.chat.RoleIcons}) replaces the
+     * prefix; its hover is in each receiver's language, so receivers get one payload per language.
+     */
+    private static void sendNameStyles(MinecraftServer server) {
         /** One player's style; {@code icon} null without a role icon. */
         record Shown(UUID uuid, String prefix, String suffix, String guildTag, int guildColor, int nameColor,
                      net.ledok.eden_ld.chat.RoleIcons.Icon icon, String title) {
@@ -976,12 +1010,37 @@ public final class HubServer {
         }
     }
 
+    /**
+     * Whether a setting change or theme pick may run (features review finding 1: these had no rate limit). A refused
+     * one is dropped; at most once a second the player hears "slow down" and gets their real settings back, so a
+     * switch that moved on their screen snaps back to what the server kept.
+     */
+    private static boolean settingAllowed(ServerPlayer player) {
+        if (HubRateLimit.SETTING_CHANGE.tryAcquire(player)) {
+            return true;
+        }
+        if (HubRateLimit.SETTING_CHANGE.warnNow(player)) {
+            player.displayClientMessage(Component.translatable("message.eden_ld.hub.too_fast")
+                    .withStyle(net.minecraft.ChatFormatting.YELLOW), true);
+            sendSettings(player);
+        }
+        return false;
+    }
+
     private static void changeSetting(ServerPlayer player, HubPayloads.SettingChange change) {
         MinecraftServer server = player.getServer();
         if (server == null) {
             return;
         }
-        boolean changed = HubSettings.set(server, player.getUUID(), change.key(), change.value());
+        // Features review finding 1: HubSettings.set says "changed" for any valid value, the same one included, so a
+        // repeated packet re-ran the server-wide syncs below. Those keys count as changed only when the stored data
+        // really differs (a copy of the player's small hub tag, at most a couple of times a second).
+        boolean resyncs = HubSettings.PARTY_INVITES_FROM.equals(change.key())
+                || HubSettings.SHOW_GUILD_TAG.equals(change.key()) || HubSettings.HUB_LANGUAGE.equals(change.key())
+                || HubSettings.PROFILE_VISIBLE_TO.equals(change.key());
+        net.minecraft.nbt.CompoundTag before = resyncs ? HubData.get(server).peek(player.getUUID()).copy() : null;
+        boolean changed = HubSettings.set(server, player.getUUID(), change.key(), change.value())
+                && (before == null || !before.equals(HubData.get(server).peek(player.getUUID())));
         // A new hub language: role icons' hovers (name styles) follow it.
         if (changed && (HubSettings.PARTY_INVITES_FROM.equals(change.key()) || HubSettings.SHOW_GUILD_TAG.equals(change.key())
                 || HubSettings.HUB_LANGUAGE.equals(change.key()))) {
@@ -1050,6 +1109,26 @@ public final class HubServer {
         remember(lastFriendsData, player, data);
     }
 
+    /**
+     * A friend or player card's background. Features review finding 9: backgrounds live in the wardrobe files since
+     * 1.3.134, and until a player's file is read their background is the default, so cards built meanwhile (every
+     * fresh join, offline friends) stayed blank until some later resend. Once the file is in, the parties and friends
+     * resync (one coalesced rebuild; players whose data didn't change get nothing).
+     */
+    private static String cardBackground(MinecraftServer server, UUID player) {
+        String background = HubSettings.background(server, player);
+        if (!net.ledok.eden_ld.hub.wardrobe.WardrobeStore.isLoaded(player) && BACKGROUND_WAITS.add(player)) {
+            net.ledok.eden_ld.hub.wardrobe.WardrobeStore.whenLoaded(server, player, () -> {
+                BACKGROUND_WAITS.remove(player);
+                syncParties(server);
+            });
+        }
+        return background;
+    }
+
+    /** Players whose wardrobe read already has a card resync waiting ({@link #cardBackground}); server thread. */
+    private static final java.util.Set<UUID> BACKGROUND_WAITS = new java.util.HashSet<>();
+
     private static HubPayloads.FriendsData buildFriendsData(ServerPlayer player, @Nullable FriendSnapshot snapshot) {
         MinecraftServer server = player.getServer();
         PartyManager manager = server == null ? null : PartyManager.get(server);
@@ -1074,7 +1153,7 @@ public final class HubServer {
                                 : PartyManager.InviteState.IN_PARTY.ordinal(),
                         server != null && net.ledok.eden_ld.hub.profile.ProfileServer.mayView(
                                 server, player.getUUID(), friend.uuid(), true),
-                        server == null ? "" : HubSettings.background(server, friend.uuid())));
+                        server == null ? "" : cardBackground(server, friend.uuid())));
                 relations.put(friend.uuid(), HubPayloads.ServerPlayerEntry.FRIEND);
             }
             for (FriendSnapshot.Request request : snapshot.incoming()) {
@@ -1102,7 +1181,7 @@ public final class HubServer {
                             net.ledok.eden_ld.hub.profile.ProfileServer.mayView(server, player.getUUID(),
                                     online.getUUID(), relation == HubPayloads.ServerPlayerEntry.FRIEND),
                             // The card shows their background whatever their privacy setting (that guards the page).
-                            HubSettings.background(server, online.getUUID())));
+                            cardBackground(server, online.getUUID())));
                 }
             }
         }

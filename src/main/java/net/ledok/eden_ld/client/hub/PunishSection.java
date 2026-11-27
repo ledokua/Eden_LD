@@ -109,8 +109,7 @@ final class PunishSection {
         }
         this.page = page;
         selectedOnline = page.online();
-        fillPage();
-        screen.relayout();
+        refillPageKeepingTyping();
     }
 
     /** An admin tab's data for the selected player. */
@@ -120,9 +119,27 @@ final class PunishSection {
         }
         tabData.put(data.area(), data.data());
         if (data.area().equals(tab)) {
-            fillPage();
-            screen.relayout();
+            refillPageKeepingTyping();
         }
+    }
+
+    /**
+     * Refills the player page for a push from the server (another moderator or a BanHammer command punished the
+     * player shown, a page resend after the admin's own action, an admin tab's data) without dropping the reason or
+     * duration field being typed in: the page's widgets are rebuilt, so the focus is carried over with
+     * {@link TypingKeeper} the way {@code HubScreen}'s and this window's full rebuilds do (features review finding 20,
+     * the remaining report #40 case).
+     */
+    private void refillPageKeepingTyping() {
+        if (pageBox == null) {
+            return;
+        }
+        Flex box = pageBox;
+        TypingKeeper.Snapshot typing = TypingKeeper.take(
+                screen.input() != null ? screen.input().focusedNode() : null, box);
+        fillPage();
+        screen.relayout();
+        TypingKeeper.restore(typing, screen.canvas(), box);
     }
 
     /** The tabs this staff member has, in order. */

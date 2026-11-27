@@ -370,8 +370,12 @@ public final class ChatChannels {
             }
         } else {
             Component line = Component.empty().append(senderLine).append(content.component());
+            // One copy per language, and none when the line holds no role icon (features review finding 19: each
+            // recipient's copy was rebuilt on its own).
+            Map<String, Component> localized = RoleIcons.holdsIcon(line) ? new java.util.HashMap<>() : null;
             for (ServerPlayer recipient : recipients) {
-                recipient.sendSystemMessage(RoleIcons.localize(line, RoleIcons.locale(recipient)));
+                recipient.sendSystemMessage(localized == null ? line : localized.computeIfAbsent(
+                        RoleIcons.locale(recipient), locale -> RoleIcons.localize(line, locale)));
             }
         }
         if (channel == Channel.GLOBAL) {
@@ -556,15 +560,32 @@ public final class ChatChannels {
      * A system broadcast of {@code message} (the console logs it, other mods hear it as usual),
      * each player's copy made by {@code copy}, role icons' hovers in their language. The console and other mods get
      * role icons as "[Role]" text ({@link RoleIcons#plain}).
+     * <p>
+     * Features review finding 19: copies are made from {@code message}, so a message without a role icon skips
+     * {@link RoleIcons#localize} for everyone; a copy that is the same instance for several players (Discord lines) is
+     * localized once per language.
      */
     private static void broadcastTo(MinecraftServer server, Component message,
                                     java.util.function.Function<ServerPlayer, Component> copy) {
+        boolean icons = RoleIcons.holdsIcon(message);
+        // Language → the copy it was made for, and that copy localized.
+        Map<String, Component[]> localized = icons ? new java.util.HashMap<>() : null;
         announcing = true;
         try {
             server.getPlayerList().broadcastSystemMessage(RoleIcons.plain(message),
                     player -> {
                         Component shown = copy.apply(player);
-                        return shown == null ? null : RoleIcons.localize(shown, RoleIcons.locale(player));
+                        if (shown == null || localized == null) {
+                            return shown;
+                        }
+                        String locale = RoleIcons.locale(player);
+                        Component[] known = localized.get(locale);
+                        if (known != null && known[0] == shown) {
+                            return known[1];
+                        }
+                        Component done = RoleIcons.localize(shown, locale);
+                        localized.put(locale, new Component[]{shown, done});
+                        return done;
                     }, false);
         } finally {
             announcing = false;

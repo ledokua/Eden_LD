@@ -1077,19 +1077,46 @@ public final class HubPayloads {
     }
 
     /**
+     * Something a mail carries besides items and coins (Economy_LD's mail extras, 1.3.135): its {@code type} and
+     * {@code data} as stored — {@code eden_ld:wardrobe} with {@code theme:<id>} and the like, which the Mail tab draws
+     * as a card ({@code net.ledok.eden_ld.hub.wardrobe.WardrobeUnlock}) — {@code label}, its handler's words for
+     * any other type, and {@code dead}: it can never be claimed (its mod is gone, its title deleted), so it doesn't
+     * keep the mail from being deleted.
+     */
+    public record MailExtraView(String type, String data, net.minecraft.network.chat.Component label, boolean dead) {
+        static void write(RegistryFriendlyByteBuf buf, MailExtraView v) {
+            buf.writeUtf(v.type, 64);
+            buf.writeUtf(v.data, 512);
+            net.minecraft.network.chat.ComponentSerialization.STREAM_CODEC.encode(buf, v.label);
+            buf.writeBoolean(v.dead);
+        }
+
+        static MailExtraView read(RegistryFriendlyByteBuf buf) {
+            return new MailExtraView(buf.readUtf(64), buf.readUtf(512),
+                    net.minecraft.network.chat.ComponentSerialization.STREAM_CODEC.decode(buf), buf.readBoolean());
+        }
+    }
+
+    /**
      * One mail as the player sees it. {@code kind} is Economy_LD's MailKind ordinal. Written mail
      * carries {@code texts} (placeholders already filled for this reader) and {@code defaultLanguage};
      * automatic mail carries lang keys ({@code titleKey}, {@code bodyKey}, may be empty) and
-     * {@code args}. {@code senderKey}: the sender is a lang key. Items come with their full counts.
-     * Times are epoch seconds.
+     * {@code args}. {@code senderKey}: the sender is a lang key. Items come with their full counts;
+     * {@code extras} are the other attachments (wardrobe unlocks). Times are epoch seconds.
      */
     public record MailView(long id, int kind, String sender, boolean senderKey, String defaultLanguage,
                            List<MailText> texts, String titleKey, String bodyKey, List<String> args,
                            List<net.minecraft.world.item.ItemStack> items, List<Integer> counts, long coins,
-                           long createdAt, long expiresAt, boolean read, boolean claimed) {
+                           long createdAt, long expiresAt, boolean read, boolean claimed, List<MailExtraView> extras) {
 
+        /** Something can still be claimed (extras that never can don't count: such a mail may be deleted). */
         public boolean hasUnclaimed() {
-            return !claimed && (!items.isEmpty() || coins > 0L);
+            return !claimed && (!items.isEmpty() || coins > 0L || extras.stream().anyMatch(extra -> !extra.dead()));
+        }
+
+        /** Whether it carries anything to claim (items, coins, extras), claimed or not. */
+        public boolean hasAttachments() {
+            return !items.isEmpty() || coins > 0L || !extras.isEmpty();
         }
 
         static void write(RegistryFriendlyByteBuf buf, MailView m) {
@@ -1113,6 +1140,7 @@ public final class HubPayloads {
             buf.writeVarLong(m.expiresAt);
             buf.writeBoolean(m.read);
             buf.writeBoolean(m.claimed);
+            writeList(buf, m.extras, MailExtraView::write);
         }
 
         static MailView read(RegistryFriendlyByteBuf buf) {
@@ -1121,7 +1149,7 @@ public final class HubPayloads {
                     buf.readUtf(), buf.readUtf(), readStrings(buf),
                     readList(buf, net.minecraft.world.item.ItemStack.STREAM_CODEC::decode),
                     readList(buf, b -> b.readVarInt()), buf.readVarLong(), buf.readVarLong(), buf.readVarLong(),
-                    buf.readBoolean(), buf.readBoolean());
+                    buf.readBoolean(), buf.readBoolean(), readList(buf, MailExtraView::read));
         }
     }
 
@@ -1195,12 +1223,16 @@ public final class HubPayloads {
 
     /**
      * A staff mail being written, saved on the server per admin. {@code audience}: 0 players (by
-     * name), 1 all, 2 LuckPerms groups; {@code texts} one per language; items with full counts.
+     * name), 1 all, 2 LuckPerms groups; {@code texts} one per language; items with full counts;
+     * {@code wardrobe} the unlocks it carries (1.3.135), as {@code WardrobeUnlock} data ({@code theme:<id>}…).
      */
     public record MailDraftData(long id, String name, int audience, List<String> players, List<String> groups, String sender,
                                 int expiryDays, long coins, String defaultLanguage, List<MailText> texts,
-                                List<net.minecraft.world.item.ItemStack> items, List<Integer> counts, long updatedAt) {
+                                List<net.minecraft.world.item.ItemStack> items, List<Integer> counts, long updatedAt,
+                                List<String> wardrobe) {
         public static final int TO_PLAYERS = 0, TO_ALL = 1, TO_GROUPS = 2;
+        /** Wardrobe unlocks one mail may carry. */
+        public static final int MAX_WARDROBE = 16;
 
         public static void write(RegistryFriendlyByteBuf buf, MailDraftData d) {
             buf.writeVarLong(d.id);
@@ -1220,6 +1252,7 @@ public final class HubPayloads {
             writeList(buf, d.items, (b, stack) -> net.minecraft.world.item.ItemStack.STREAM_CODEC.encode(b, stack));
             writeList(buf, d.counts, (b, count) -> b.writeVarInt(count));
             buf.writeVarLong(d.updatedAt);
+            writeList(buf, d.wardrobe, (b, unlock) -> b.writeUtf(unlock, 256));
         }
 
         public static MailDraftData read(RegistryFriendlyByteBuf buf) {
@@ -1227,7 +1260,7 @@ public final class HubPayloads {
                     buf.readUtf(64), buf.readVarInt(), buf.readVarLong(), buf.readUtf(16),
                     readList(buf, b -> new MailText(b.readUtf(16), b.readUtf(256), b.readUtf(16384))),
                     readList(buf, net.minecraft.world.item.ItemStack.STREAM_CODEC::decode),
-                    readList(buf, b -> b.readVarInt()), buf.readVarLong());
+                    readList(buf, b -> b.readVarInt()), buf.readVarLong(), readList(buf, b -> b.readUtf(256)));
         }
     }
 
@@ -3588,10 +3621,17 @@ public final class HubPayloads {
     /**
      * S2C: the server's emojis (full replace), images not included — the client uses its cache
      * (images by emoji id) and asks for the rest with {@link EmojiRequest}.
+     * <p>
+     * {@code roleIcons}: the emoji ids of every role icon ({@code chat.RoleIcons}), the viewer's own roles included
+     * (features review finding 3): the client draws their characters only in Eden's emoji font, so text Eden didn't
+     * build (signs, books, {@code /teammsg}, other mods' text) can't show a staff icon. Ids rather than codepoints, so a
+     * role icon that arrives later as a guest ({@link EmojiGuests}) is covered as soon as the client knows its
+     * character.
      */
     public record EmojiList(List<EmojiRef> emojis, List<String> favorites, int favoritesLimit,
                             List<EmojiGroup> groups, List<String> locked,
-                            List<String> stickers, int stickersLimit) implements CustomPacketPayload {
+                            List<String> stickers, int stickersLimit, List<String> roleIcons)
+            implements CustomPacketPayload {
         public static final Type<EmojiList> TYPE = new Type<>(id("emoji_list"));
         public static final StreamCodec<RegistryFriendlyByteBuf, EmojiList> CODEC = StreamCodec.of(
                 (buf, p) -> {
@@ -3602,10 +3642,12 @@ public final class HubPayloads {
                     writeList(buf, p.locked, (b, id) -> b.writeUtf(id, EMOJI_TEXT));
                     writeList(buf, p.stickers, (b, id) -> b.writeUtf(id, EMOJI_TEXT));
                     buf.writeVarInt(p.stickersLimit);
+                    writeList(buf, p.roleIcons, (b, id) -> b.writeUtf(id, EMOJI_TEXT));
                 },
                 buf -> new EmojiList(readList(buf, EmojiRef::read), readList(buf, b -> b.readUtf(EMOJI_TEXT)),
                         buf.readVarInt(), readList(buf, EmojiGroup::read), readList(buf, b -> b.readUtf(EMOJI_TEXT)),
-                        readList(buf, b -> b.readUtf(EMOJI_TEXT)), buf.readVarInt()));
+                        readList(buf, b -> b.readUtf(EMOJI_TEXT)), buf.readVarInt(),
+                        readList(buf, b -> b.readUtf(EMOJI_TEXT))));
 
         @Override
         public Type<? extends CustomPacketPayload> type() {

@@ -9,6 +9,7 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.Style;
 import net.minecraft.network.chat.TextColor;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
@@ -16,19 +17,21 @@ import net.minecraft.world.item.component.CustomData;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Optional;
 
 /**
  * Report #18 (Kamtoru; LeDok 2026-11-27): loot gear shows its Dungeon Difficulty power level ({@link PowerLevels}, the
  * {@code dd.rsf} in its custom_data) as a small "Lv. N" in the bottom-left corner of its icon, in its gear tier's color:
  * the pack's loot tier tags {@code falleneden:gear/<weapons|armor|jewelry|relics>/tier_0..5} (synced to clients), in the
  * palette of the Eden gear-tier page ({@link #TIER_COLORS}). Gear in no tier tag takes its name's color (a custom
- * name's own, else its rarity's), as the tooltip shows it. Only in
+ * name's own, its first visible part's when it has parts, else its rarity's), as the tooltip shows it. Only in
  * container screens (drawn from the slot rendering, {@code ContainerSlotLevelBadgeMixin}); crafted and vanilla items
  * (no level) get none. On by default; Settings → Appearance turns it off. A display preference of this computer, kept
  * in {@code config/eden_ld/client.json}.
  * <p>
  * Per drawn stack: one custom_data lookup (no copy), a cached label and a cached tier per item (the tags are read
- * once per item and again after the client's tags reload, {@link #clearTiers}) — nothing allocated per frame.
+ * once per item and again after the client's tags reload, {@link #clearTiers}) — nothing allocated per frame, but for
+ * untiered gear whose name has parts: its name is walked up to its first visible part (a few small Optionals).
  */
 public final class GearLevelBadge {
 
@@ -108,7 +111,13 @@ public final class GearLevelBadge {
         graphics.pose().pushPose();
         graphics.pose().translate(x, bottom - 8 * scale, Z);
         graphics.pose().scale(scale, scale, 1);
-        graphics.drawString(font, label, 0, 0, color(stack), true);
+        // Into the screen's batch without GuiGraphics.drawString's flush: that flush ended the text batch once per
+        // gear slot (one extra draw call each; container screens are unmanaged). The next slot's item flush, or this
+        // slot's own decorations, ends it instead, so the badges keep their per-slot order and add no draw call. Not
+        // collected and drawn after the slot loop: a flush turns the depth test off, so late badges would paint over
+        // other slots' counts and the dragged item (features review finding 21).
+        font.drawInBatch(label, 0, 0, color(stack), true, graphics.pose().last().pose(), graphics.bufferSource(),
+                Font.DisplayMode.NORMAL, 0, 0xF000F0);
         graphics.pose().popPose();
     }
 
@@ -164,7 +173,8 @@ public final class GearLevelBadge {
         if (name == null) {
             name = stack.get(DataComponents.ITEM_NAME);
         }
-        TextColor custom = name != null ? name.getStyle().getColor() : null;
+        TextColor custom = name == null ? null
+                : name.getSiblings().isEmpty() ? name.getStyle().getColor() : shownColor(name);
         int color;
         if (custom != null) {
             color = custom.getValue();
@@ -178,6 +188,18 @@ public final class GearLevelBadge {
             color = 0xFFFFFF;
         }
         return 0xFF000000 | color;
+    }
+
+    /**
+     * The color a name with parts shows in: its first visible part's own color (a child's color beats the root's, and
+     * vanilla puts the rarity color only on the outside), or null when that part takes the rarity's. The root's color
+     * alone missed names like {@code {"text":"","extra":[{"text":"Blade","color":"gold"}]}}, whose tooltip is gold
+     * (features review finding 22). Only for untiered gear whose name has parts.
+     */
+    private static TextColor shownColor(Component name) {
+        return name.visit((style, text) -> text.isEmpty() ? Optional.<Optional<TextColor>>empty()
+                        : Optional.of(Optional.ofNullable(style.getColor())), Style.EMPTY)
+                .flatMap(color -> color).orElse(null);
     }
 
     /** "Lv. 80"; three digits and more lose the space ("Lv.100") to stay inside the slot. */

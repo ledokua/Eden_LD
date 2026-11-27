@@ -177,7 +177,11 @@ public final class TitleGrants {
         String stamp = LocalDateTime.now().format(STAMP);
         int dot = file.lastIndexOf('.');
         String base = dot > 0 ? file.substring(0, dot) : file;
-        // After every player file queued so far: the list leaves grants/ only once its grants are on their way to disk.
+        // After every player file queued so far: the list leaves grants/ only once its grants were written. That holds
+        // for online recipients too (features review finding 7): a grant changes what they own, and WardrobeStore.update
+        // hands such a change to the writer at once instead of waiting for the sweep's 5 s coalescing, so their files
+        // are queued before this move; a hard kill can no longer leave the list in done/ with their titles lost.
+        // Names remembered for the next join are queued the same way (Titles.savePending → writeLater).
         WardrobeStore.afterWrites(() -> {
             String retry = null;
             if (!unsaved.isEmpty()) {

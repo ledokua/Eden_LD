@@ -85,6 +85,14 @@ public final class EmojiFont {
     /** The server's emoji groups this player may use (picker tabs), and emojis locked to them. */
     private static List<HubPayloads.EmojiGroup> groups = List.of();
     private static Set<String> locked = Set.of();
+    /** Every role icon's emoji id, from the server's list ({@link HubPayloads.EmojiList#roleIcons()}). */
+    private static Set<String> roleIconIds = Set.of();
+    /**
+     * Their characters as the font knows them now (rebuilt with it): drawn only in Eden's emoji font, never borrowed
+     * by another font (features review finding 3). Replaced whole, so a width lookup off the render thread sees one
+     * complete set.
+     */
+    private static volatile IntSet roleIconCodepoints = it.unimi.dsi.fastutil.ints.IntSets.EMPTY_SET;
     /** Every server emoji the player may use (grouped or not): what {@link #byName} looks in. */
     private static List<Entry> usable = List.of();
     /** Joined an Eden server (its emoji list arrived): the font exists, standard emojis load on demand. */
@@ -125,11 +133,14 @@ public final class EmojiFont {
 
     /**
      * For FontSetMixin: the emoji font set when {@code other} (any other font, with no glyph of
-     * its own there) is asked for an emoji's character, else null.
+     * its own there) is asked for an emoji's character, else null. Never for a role icon's character
+     * (features review finding 3): that one draws only in Eden's emoji font, where Eden itself puts it
+     * (names built by {@code RoleIcons}, staff chat glyphs), so a non-staff player can't show the admin
+     * icon through text Eden never checks ({@code /teammsg}, signs, books, other mods' text).
      */
     @Nullable
     public static FontSet borrowingFrom(FontSet other, int codepoint) {
-        if (!ours(codepoint)) {
+        if (!ours(codepoint) || roleIconCodepoints.contains(codepoint)) {
             return null;
         }
         FontSet emoji = fontSet;
@@ -419,6 +430,7 @@ public final class EmojiFont {
         stickersLimit = received.stickersLimit();
         groups = List.copyOf(received.groups());
         locked = Set.copyOf(received.locked());
+        roleIconIds = Set.copyOf(received.roleIcons());
         refreshList();
         Set<String> wanted = new HashSet<>();
         List<String> missing = new ArrayList<>();
@@ -557,6 +569,7 @@ public final class EmojiFont {
         STICKER_GLYPHS.clear();
         groups = List.of();
         locked = Set.of();
+        roleIconIds = Set.of();
         SHEETS.values().forEach(sheet -> {
             if (sheet != null) {
                 sheet.close();
@@ -635,7 +648,11 @@ public final class EmojiFont {
         Set<String> grouped = new HashSet<>();
         groups.forEach(group -> grouped.addAll(group.emojis()));
         Map<String, Entry> byId = new HashMap<>();
+        IntSet roleIcons = new it.unimi.dsi.fastutil.ints.IntOpenHashSet();
         for (HubPayloads.EmojiRef ref : list) {
+            if (roleIconIds.contains(ref.id())) {
+                roleIcons.add(ref.codepoint());
+            }
             NativeImage image = IMAGES.get(ref.id());
             if (image != null && !byCodepoint.containsKey(ref.codepoint())) {
                 byCodepoint.put(ref.codepoint(), new Glyph(image, ref.animated() ? image.getWidth() : image.getHeight(),
@@ -671,6 +688,7 @@ public final class EmojiFont {
         }
         favoriteEntries = List.copyOf(starred);
         byCodepoint.putAll(STICKER_GLYPHS);
+        roleIconCodepoints = it.unimi.dsi.fastutil.ints.IntSets.unmodifiable(roleIcons);
         provider = connected ? new Provider(byCodepoint) : null;
         install();
     }

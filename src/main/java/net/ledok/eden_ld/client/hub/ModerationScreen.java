@@ -7,6 +7,7 @@ import net.ledok.eden_ld.hub.HubPayloads.HomeData;
 import net.ledok.eden_ld.hub.HubPayloads.MailDraftData;
 import net.ledok.eden_ld.hub.HubPayloads.MailText;
 import net.ledok.eden_ld.hub.HubPayloads.MailView;
+import net.ledok.eden_ld.hub.wardrobe.WardrobeUnlock;
 import net.ledok.vectorlib.client.canvas.CanvasGroup;
 import net.ledok.vectorlib.client.canvas.ItemStackNode;
 import net.ledok.vectorlib.client.canvas.Rect;
@@ -50,7 +51,7 @@ import java.util.Map;
  * left. <b>Mail</b>: a composer — recipients (players, everyone, LuckPerms groups), sender, expiry,
  * coins, one title and Markdown text per language (VectorLib's editor with the server's
  * placeholders), items in ghost slots (click one in your inventory, or drag from EMI; copies, the
- * admin keeps theirs), a live preview exactly as the Mail tab will show it — and drafts saved on
+ * admin keeps theirs), wardrobe unlocks from «Add from wardrobe» (themes, backgrounds, titles; 1.3.135), a live preview exactly as the Mail tab will show it — and drafts saved on
  * the server while typing. <b>Mail log</b>: sent staff mail with read / claimed counts and recall.
  * <b>Players</b> and <b>Punishments</b> (with BanHammer): see {@link PunishSection}; <b>Reports</b>: {@link ReportsSection};
  * <b>Guilds</b>: {@link GuildsSection}.
@@ -652,6 +653,8 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
         right.sizing(Sizing.fixed(RIGHT), Sizing.fill());
         right.item(text(Component.translatable("gui.eden_ld.moderation.inventory"), DIM, (int) RIGHT));
         right.item(inventory());
+        right.item(gap(2));
+        right.item(wardrobeBlock());
         Flex spacer = Flex.column();
         spacer.sizing(Sizing.fill(), Sizing.expand());
         right.item(spacer);
@@ -1055,6 +1058,137 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
         return box;
     }
 
+    // ---------------------------------------------------------------- wardrobe unlocks
+
+    /**
+     * The draft's wardrobe unlocks as chips (click one to take it out) and «Add from wardrobe», which picks a theme,
+     * background or title this client knows (looks from its resources, titles from the server's definitions).
+     */
+    private Flex wardrobeBlock() {
+        Flex box = Flex.column().gap(3);
+        box.sizing(Sizing.fixed(RIGHT), Sizing.content());
+        box.item(text(Component.translatable("gui.eden_ld.moderation.wardrobe", MailDraftData.MAX_WARDROBE), DIM,
+                (int) RIGHT));
+        List<Button> chips = new ArrayList<>();
+        var font = Minecraft.getInstance().font;
+        for (String data : List.copyOf(draft.wardrobe)) {
+            WardrobeUnlock unlock = WardrobeUnlock.parse(data);
+            if (unlock == null) {
+                continue;
+            }
+            Component label = Component.empty().append(MailExtraCards.name(unlock)).append(" ✕");
+            float width = Math.min(RIGHT - 8, font.width(label) + 12);
+            Button chip = new Button(width, 14, label, () -> {
+                draft.wardrobe.remove(data);
+                changed();
+                rebuild();
+            });
+            chip.sizing(Sizing.fixed(width), Sizing.fixed(14));
+            chip.tooltip(Component.translatable("gui.eden_ld.moderation.wardrobe_remove", MailExtraCards.kindName(unlock.kind())));
+            chips.add(chip);
+        }
+        if (!chips.isEmpty()) {
+            Flex list = wrapped(chips, RIGHT - 8, 3);
+            float rows = list.children().size();
+            float height = Math.min(3, rows) * 14 + (Math.min(3, rows) - 1) * 3;
+            ScrollPanel scroll = new ScrollPanel(RIGHT, height, list);
+            scroll.sizing(Sizing.fixed(RIGHT), Sizing.fixed(height));
+            box.item(scroll);
+        }
+        Button add = small("gui.eden_ld.moderation.wardrobe_add", RIGHT, () -> openWardrobePicker(WardrobeUnlock.Kind.THEME));
+        add.enabled(draft.wardrobe.size() < MailDraftData.MAX_WARDROBE);
+        box.item(add);
+        return box;
+    }
+
+    /** The ids of one kind this client knows, in its own order, minus the ones the draft has. */
+    private List<String> wardrobeChoices(WardrobeUnlock.Kind kind) {
+        List<String> ids = new ArrayList<>();
+        switch (kind) {
+            case THEME -> net.ledok.eden_ld.client.theme.HubThemes.all().forEach(theme -> ids.add(theme.id().toString()));
+            case BACKGROUND -> net.ledok.eden_ld.client.profile.ProfileBackgrounds.all()
+                    .forEach(background -> ids.add(background.id().toString()));
+            case TITLE -> ids.addAll(ClientTitles.definitions().keySet());
+        }
+        ids.removeIf(id -> {
+            WardrobeUnlock unlock = WardrobeUnlock.parse(kind.key() + ":" + id);
+            return unlock == null || draft.wardrobe.contains(unlock.data());
+        });
+        return ids;
+    }
+
+    /** «Add from wardrobe»: the kind, then a searchable list of that kind; Add puts it on the draft. */
+    private void openWardrobePicker(WardrobeUnlock.Kind kind) {
+        Flex dialog = Flex.column().gap(6).padding(Insets.of(8, 10, 8, 10));
+        dialog.sizing(Sizing.fixed(260), Sizing.content());
+        dialog.background(r -> Shapes.rect(0, 0, r.width(), r.height()).fill(PANEL).stroke(Stroke.of(LINE, 1)));
+        dialog.item(text(Component.translatable("gui.eden_ld.moderation.wardrobe_add"), TEXT, 240));
+        Modal[] modal = new Modal[1];
+        Flex kinds = Flex.row().gap(3);
+        for (WardrobeUnlock.Kind candidate : WardrobeUnlock.Kind.values()) {
+            Component label = MailExtraCards.kindName(candidate);
+            float width = Math.max(60, Minecraft.getInstance().font.width(label) + 10);
+            Button button = new Button(width, 14, label, () -> {
+                modal[0].close();
+                openWardrobePicker(candidate);
+            });
+            button.sizing(Sizing.fixed(width), Sizing.fixed(14));
+            if (candidate == kind) {
+                button.style(SELECTED);
+            }
+            kinds.item(button);
+        }
+        dialog.item(kinds);
+        List<String> ids = wardrobeChoices(kind);
+        String[] picked = {ids.isEmpty() ? null : ids.get(0)};
+        if (ids.isEmpty()) {
+            dialog.item(text(Component.translatable("gui.eden_ld.moderation.wardrobe_none"), DIM, 240));
+        } else {
+            // The closed label draws uncut: keep it inside the box, left of its arrow.
+            Dropdown<String> list = new Dropdown<>(240, ids, picked[0], id -> pickerLabel(kind, id, 240 - 24),
+                    id -> picked[0] = id);
+            list.searchable(true);
+            list.size(240, 16);
+            dialog.item(list);
+        }
+        Flex buttons = Flex.row().gap(6).justify(Justify.END);
+        buttons.sizing(Sizing.fill(), Sizing.content());
+        Button add = new Button(70, 16, Component.translatable("gui.eden_ld.moderation.add"), () -> {
+            if (picked[0] != null && draft.wardrobe.size() < MailDraftData.MAX_WARDROBE) {
+                draft.wardrobe.add(new WardrobeUnlock(kind, picked[0]).data());
+                changed();
+                rebuild();
+            }
+            modal[0].close();
+        });
+        add.enabled(picked[0] != null);
+        buttons.item(add);
+        buttons.item(new Button(60, 16, Component.translatable("gui.eden_ld.moderation.cancel"), () -> modal[0].close()));
+        dialog.item(buttons);
+        modal[0] = Modal.open(canvas(), dialog);
+        modal[0].closeOnClickOutside(true);
+    }
+
+    /**
+     * A picker entry: the name (a title in its format) and the id dimmed, cut to {@code max} — the id first, then, for a
+     * name that alone is too wide, the name as plain text with "…".
+     */
+    private static Component pickerLabel(WardrobeUnlock.Kind kind, String id, int max) {
+        var font = Minecraft.getInstance().font;
+        Component name = MailExtraCards.name(new WardrobeUnlock(kind, id));
+        int nameWidth = font.width(name);
+        String idText = "  " + id;
+        if (nameWidth + font.width(idText) > max) {
+            int room = max - nameWidth - font.width("…");
+            if (room < font.width("  xxxx")) {
+                return Component.literal(font.plainSubstrByWidth(name.getString(), max - font.width("…")) + "…");
+            }
+            idText = font.plainSubstrByWidth(idText, room) + "…";
+        }
+        return Component.empty().append(name).append(Component.literal(idText)
+                .withStyle(style -> style.withColor(DIM & 0xFFFFFF)));
+    }
+
     /** The player's inventory: click an item to attach a copy (hotbar last, like vanilla). */
     private Flex inventory() {
         Flex grid = Flex.column().gap(1);
@@ -1435,6 +1569,8 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
         final Map<String, String[]> texts = new LinkedHashMap<>();
         final ItemStack[] items = new ItemStack[54];
         final int[] counts = new int[54];
+        /** Wardrobe unlocks as {@link WardrobeUnlock} data. */
+        final List<String> wardrobe = new ArrayList<>();
 
         static Draft fresh(HubPayloads.ModInfo info) {
             Draft d = new Draft();
@@ -1470,6 +1606,7 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
                 d.items[i] = data.items().get(i);
                 d.counts[i] = i < data.counts().size() ? data.counts().get(i) : 1;
             }
+            d.wardrobe.addAll(data.wardrobe());
             return d;
         }
 
@@ -1512,7 +1649,7 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
                 }
             }
             return new MailDraftData(id, name, audience, List.copyOf(players), List.copyOf(groups), sender, expiryDays, coins,
-                    defaultLanguage, list, stacks, amounts, System.currentTimeMillis());
+                    defaultLanguage, list, stacks, amounts, System.currentTimeMillis(), List.copyOf(wardrobe));
         }
 
         /** How the Mail tab will show it, in one language — placeholders filled with the admin's own values. */
@@ -1534,8 +1671,13 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
             MailText text = new MailText(language, title, body);
             MailDraftData data = toData();
             long now = System.currentTimeMillis() / 1000L;
+            List<HubPayloads.MailExtraView> extras = new ArrayList<>();
+            for (String unlock : wardrobe) {
+                extras.add(new HubPayloads.MailExtraView(WardrobeUnlock.MAIL_TYPE, unlock, Component.literal(unlock), false));
+            }
             return new MailView(0, 2, sender.isBlank() ? "Administration" : sender, false, language, List.of(text),
-                    "", "", List.of(), data.items(), data.counts(), coins, now, now + expiryDays * 86_400L, true, false);
+                    "", "", List.of(), data.items(), data.counts(), coins, now, now + expiryDays * 86_400L, true, false,
+                    extras);
         }
     }
 

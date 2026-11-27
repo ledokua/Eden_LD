@@ -40,10 +40,19 @@ public final class Wardrobe {
     }
 
     public static void initialize() {
+        // Features review finding 11: both are rate limited (on the server thread, where the buckets live).
         ServerPlayNetworking.registerGlobalReceiver(HubPayloads.WardrobeRequest.TYPE,
-                (payload, context) -> context.server().execute(() -> send(context.player())));
+                (payload, context) -> context.server().execute(() -> {
+                    if (net.ledok.eden_ld.hub.HubRateLimit.WARDROBE_REQUEST.tryAcquire(context.player())) {
+                        send(context.player());
+                    }
+                }));
         ServerPlayNetworking.registerGlobalReceiver(HubPayloads.LookGift.TYPE,
-                (payload, context) -> context.server().execute(() -> gift(context.player(), payload)));
+                (payload, context) -> context.server().execute(() -> {
+                    if (net.ledok.eden_ld.hub.HubRateLimit.LOOK_ACTION.allow(context.player())) {
+                        gift(context.player(), payload);
+                    }
+                }));
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPED.register(
                 stopped -> GIFTING.clear());
     }
@@ -71,7 +80,11 @@ public final class Wardrobe {
             if (id.isEmpty()) {
                 continue;
             }
-            items.add(new WardrobeItem(id, id.equals(worn) ? WardrobeItem.WORN : WardrobeItem.OWNED, rules.rule(id).price()));
+            // Features review finding 10: an owned look carries its price only when it can be given, so the client
+            // offers no Gift button the server would refuse (a hidden look bought before it was hidden).
+            LookRule rule = rules.rule(id);
+            items.add(new WardrobeItem(id, id.equals(worn) ? WardrobeItem.WORN : WardrobeItem.OWNED,
+                    giftable(rule) ? rule.price() : 0));
         }
         for (HubPayloads.LookOffer offer : rules.offersFor(available)) {
             items.add(new WardrobeItem(offer.id(), offer.price() > 0 ? WardrobeItem.FOR_SALE : WardrobeItem.LOCKED,
@@ -87,8 +100,7 @@ public final class Wardrobe {
         MinecraftServer server = giver.server;
         LookRules.Kind kind = LookRules.Kind.of(gift.theme());
         LookRule rule = LookRules.get(server, kind).rule(gift.id());
-        // Only what's for sale can be given: free looks need no gift, hidden ones aren't public.
-        if (!rule.locked() || rule.price() <= 0 || !EconomyCompat.available()) {
+        if (!giftable(rule) || !EconomyCompat.available()) {
             notice(giver, Component.translatable("message.eden_ld.gift.not_giftable"), false);
             return;
         }
@@ -123,6 +135,15 @@ public final class Wardrobe {
         // An offline recipient's wardrobe is read from their file first (a moment), so "has it" is checked for real.
         net.ledok.eden_ld.hub.wardrobe.WardrobeStore.whenLoaded(server, to, () ->
                 pay(giver, recipient, kind, gift, rule, message, pending));
+    }
+
+    /**
+     * Only what's for sale can be given: free looks need no gift, and hidden ones aren't public (features review
+     * finding 10: gifts skipped the hidden check that buying applies, so an owner of a since-hidden look could keep
+     * handing it out).
+     */
+    private static boolean giftable(LookRule rule) {
+        return rule.locked() && !rule.hidden() && rule.price() > 0;
     }
 
     /** The gift once the recipient's wardrobe is in memory: refused when they have it, else paid, unlocked and mailed. */
@@ -201,11 +222,15 @@ public final class Wardrobe {
 
     /** A look's name in a language, for mail written once in every language. */
     public static String lookName(String locale, boolean theme, String id) {
-        int colon = id.indexOf(':');
-        String key = (theme ? "hub_theme." : "profile_background.")
-                + (colon < 0 ? "minecraft." + id : id.substring(0, colon) + "." + id.substring(colon + 1));
-        String name = AssetLang.get(locale, key);
+        String name = AssetLang.get(locale, lookKey(theme, id));
         return name != null ? name : id;
+    }
+
+    /** A look's lang key ({@code hub_theme.eden_ld.dark}, {@code profile_background.eden_ld.aurora}). */
+    public static String lookKey(boolean theme, String id) {
+        int colon = id.indexOf(':');
+        return (theme ? "hub_theme." : "profile_background.")
+                + (colon < 0 ? "minecraft." + id : id.substring(0, colon) + "." + id.substring(colon + 1));
     }
 
     private static void notice(ServerPlayer player, Component message, boolean ok) {

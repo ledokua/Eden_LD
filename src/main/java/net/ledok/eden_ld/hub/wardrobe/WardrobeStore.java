@@ -4,7 +4,6 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.ledok.eden_ld.EdenLD;
-import net.minecraft.Util;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import org.jetbrains.annotations.Nullable;
@@ -18,6 +17,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -31,13 +34,14 @@ import java.util.function.Function;
  * player joins, a gift or staff change for someone offline, someone else's profile or card) and kept in memory while
  * they are online and a while after. Changes run on the server thread on the in-memory copy, so an offline edit and the
  * player logging in meanwhile can't overwrite each other; the file is written by one background writer (temp file +
- * move): an online player's at most every {@link #WRITE_INTERVAL_MS}, an offline player's at once, everyone's at leave
- * and at the server stop; a failed write is retried every {@link #RETRY_MS}. A file that isn't a wardrobe is renamed
- * aside ({@code .broken-<millis>}), one the disk won't give is left alone; either way it is logged, never written in
- * that session, and the player has the defaults meanwhile. While a wardrobe can't be saved ({@link #canSave}), buying,
- * gifting and staff unlocks are refused, so nobody pays for a look that is gone after the restart. Server thread only,
- * except where said. Work from other threads hops over with {@code OnServerThread} (never {@code server.execute}, which
- * runs inline on the calling thread once the server is stopping).
+ * move): an online player's picks at most every {@link #WRITE_INTERVAL_MS} (what they own at once), an offline player's
+ * at once, everyone's at leave and at the server stop; a failed write is retried every {@link #RETRY_MS}. A file
+ * that isn't a wardrobe is renamed aside ({@code .broken-<millis>}), one the disk won't give is left alone; either
+ * way it is logged, never written in that session, and the player has the defaults meanwhile. While a wardrobe can't
+ * be saved ({@link #canSave}), buying, gifting and staff unlocks are refused, so nobody pays for a look that is gone
+ * after the restart. Server thread only, except where said. Work from other threads hops over with
+ * {@code OnServerThread} (never {@code server.execute}, which runs inline on the calling thread once the server is
+ * stopping).
  */
 public final class WardrobeStore {
 
@@ -69,6 +73,12 @@ public final class WardrobeStore {
 
     private static final Map<UUID, Entry> ENTRIES = new HashMap<>();
     private static final WardrobeWriter WRITER = new WardrobeWriter();
+    /**
+     * Reads player files: two daemon threads and a queue (features review finding 4). Vanilla's {@code Util.ioPool()}
+     * has no thread limit, so a bulk title grant or a long friends list (one read per wardrobe, all submitted in one
+     * tick) started a thread per file on slow storage. Idle threads end after a while.
+     */
+    private static final ExecutorService READER = reader();
     private static final List<BiConsumer<ServerPlayer, PlayerWardrobe>> READY = new ArrayList<>();
     /** The folder for the running server; null between servers or when it couldn't be created. */
     @Nullable
@@ -135,13 +145,26 @@ public final class WardrobeStore {
 
     /**
      * Whether the player's wardrobe changes are saved: false when there is no wardrobe folder this session (it couldn't
-     * be created, or wardrobe.json couldn't be read) or their file couldn't be read. Known once it is loaded
-     * ({@link #whenLoaded}); before that it says true unless there is no folder. Anything that charges for or grants an
-     * item checks it first.
+     * be created, or wardrobe.json couldn't be read), their file couldn't be read, or writes of THEIR file are failing
+     * right now (features review finding 5: an unwritable folder let buys and grants through while every write failed;
+     * per file, so one file that keeps failing doesn't refuse everyone's buys and grants). A change of what they own is
+     * handed to the writer at once ({@link #update}), so after the first failed write the next charge is refused.
+     * Known once it is loaded ({@link #whenLoaded}); before that it says true unless there is no folder or the file's
+     * writes fail. Anything that charges for or grants an item checks it first.
      */
     public static boolean canSave(UUID player) {
+        Path folder = root;
         Entry entry = ENTRIES.get(player);
-        return root != null && (entry == null || !entry.broken);
+        return folder != null && (entry == null || !entry.broken)
+                && !WRITER.isFailing(WardrobeFiles.playerFile(folder, player));
+    }
+
+    /**
+     * Whether writes of another wardrobe-folder file ({@link #writeLater}: rules, title data) are failing right now
+     * (features review finding 5), so only saves into that file are refused.
+     */
+    public static boolean isWriteFailing(Path file) {
+        return WRITER.isFailing(file);
     }
 
     /** Runs {@code then} on the server thread once the player's wardrobe is in memory: at once when it already is. */
@@ -153,17 +176,20 @@ public final class WardrobeStore {
      * Changes a player's wardrobe, online or offline: {@code change} runs on the server thread on the in-memory copy
      * (at once when it is loaded, else as soon as the file is read), then {@code done} (may be null) gets its result.
      * The file is written when anything changed: at once for an offline player, within {@link #WRITE_INTERVAL_MS} for
-     * an online one.
+     * an online one — except a change of what they own (a purchase, gift, staff unlock or title grant), which is handed
+     * to the writer at once for online players too (features review finding 6: the LC are already gone on disk, so a
+     * hard kill inside the coalescing window lost a paid look). Picks and selections keep the coalescing.
      */
     public static <T> void update(MinecraftServer server, UUID player, Function<PlayerWardrobe, T> change,
                                   @Nullable Consumer<T> done) {
         Entry entry = entry(server, player);
         whenLoaded(entry, () -> {
             String before = entry.data.toJson();
+            String ownedBefore = owned(entry.data);
             T result = change.apply(entry.data);
             if (!before.equals(entry.data.toJson())) {
                 entry.dirty = true;
-                if (server.getPlayerList().getPlayer(player) == null) {
+                if (server.getPlayerList().getPlayer(player) == null || !ownedBefore.equals(owned(entry.data))) {
                     write(entry);
                 }
             }
@@ -224,6 +250,22 @@ public final class WardrobeStore {
 
     // ---------------------------------------------------------------- inside
 
+    private static ExecutorService reader() {
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(2, 2, 30, TimeUnit.SECONDS, new LinkedBlockingQueue<>(),
+                task -> {
+                    Thread worker = new Thread(task, "Eden_LD wardrobe reader");
+                    worker.setDaemon(true);
+                    return worker;
+                });
+        pool.allowCoreThreadTimeOut(true);
+        return pool;
+    }
+
+    /** What the wardrobe owns, as one comparable string: a change of it is written at once ({@link #update}). */
+    private static String owned(PlayerWardrobe data) {
+        return data.themes().owned() + "|" + data.backgrounds().owned() + "|" + data.titles().owned();
+    }
+
     private static void start(MinecraftServer server) {
         ENTRIES.clear();
         if (EdenLD.CONFIG.isUnreadable("wardrobe")) {
@@ -274,7 +316,7 @@ public final class WardrobeStore {
             return;
         }
         Path file = WardrobeFiles.playerFile(folder, entry.player);
-        CompletableFuture.supplyAsync(() -> WardrobeFiles.readPlayer(file), Util.ioPool())
+        CompletableFuture.supplyAsync(() -> WardrobeFiles.readPlayer(file), READER)
                 .whenComplete((result, error) -> net.ledok.eden_ld.util.OnServerThread.run(server,
                         () -> loaded(server, entry, file, result, error)));
     }
@@ -333,20 +375,23 @@ public final class WardrobeStore {
     /**
      * Starts reading the file at the join. Fabric's JOIN runs inside {@code placeNewPlayer}, before the player is in
      * the player list, and {@code server.execute} on the server thread runs inline — so the ready work is queued as a
-     * tick task (it then runs after the join finished, with the player listed) and holds the joining player object
-     * itself. Settings carry the hub theme: they were sent with the defaults at the join, so they go again once the
-     * file is in.
+     * tick task (it then runs after the join finished, with the player listed). The ready work goes to the player
+     * object listed when it runs, not the joining one (features review finding 8: a respawn before the file was read
+     * replaced that object, and the title effects landed on the discarded one); a relog's own join does its work.
+     * Settings carry the hub theme: they were sent with the defaults at the join, so they go again once the file is in.
      */
     private static void join(MinecraftServer server, ServerPlayer player) {
         UUID uuid = player.getUUID();
         boolean readyAtJoin = entry(server, uuid).loaded;
         server.tell(new net.minecraft.server.TickTask(server.getTickCount(), () -> whenLoaded(server, uuid, () -> {
-            if (player.hasDisconnected()) {
+            ServerPlayer current = server.getPlayerList().getPlayer(uuid);
+            if (player.hasDisconnected() || current == null || current.hasDisconnected()
+                    || current.connection != player.connection) {
                 return;
             }
             Entry entry = ENTRIES.get(uuid);
             if (entry != null) {
-                entry.data.setName(player.getGameProfile().getName());
+                entry.data.setName(current.getGameProfile().getName());
             }
             if (!readyAtJoin) {
                 net.ledok.eden_ld.hub.HubServer.pushSettings(server, uuid);
@@ -354,7 +399,7 @@ public final class WardrobeStore {
             PlayerWardrobe data = peek(server, uuid);
             for (BiConsumer<ServerPlayer, PlayerWardrobe> listener : READY) {
                 try {
-                    listener.accept(player, data);
+                    listener.accept(current, data);
                 } catch (RuntimeException e) {
                     EdenLD.LOGGER.error("[Wardrobe] A wardrobe-ready listener failed for {}", uuid, e);
                 }

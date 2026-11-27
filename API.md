@@ -242,6 +242,31 @@ boolean defined = EdenWardrobeApi.titleExists("beta_autumn_2026");
 - `takeTitle` also clears it from the shown spot and the passive slots; the callback gets whether they had it.
 - Titles have no "for sale" yet; the shown title and the slots are the player's own pick (Wardrobe → Titles).
 
+**By mail (1.3.135+, with Economy_LD 1.0.8+).** `EdenWardrobeApi.mailExtra(kind, id)` builds an Economy_LD mail extra
+(`MailExtra`) that unlocks a hub theme, a profile background or a title when the player claims the mail in the hub's
+Mail tab — e.g. a contest prize sent together with its items and LC:
+
+```java
+EconomyMail.send(MailDraft.builder(MailKind.REWARD, MailContent.translated("mymod.mail.title", "mymod.mail.body", List.of()))
+        .sender("mymod.mail.sender", null)
+        .extra(EdenWardrobeApi.mailExtra("title", "base_contest_winter_2026_1"))
+        .extra(EdenWardrobeApi.mailExtra("theme", "eden_ld:stone_tablet"))
+        .expiresInDays(30).to(uuid).build());
+```
+
+- `kind` is `theme`, `background` or `title`. `IllegalArgumentException` for another kind, a look id without its
+  namespace (`dark` instead of `eden_ld:dark`) or with characters a resource id can't have, and a title that isn't
+  defined right now — so a typo can't use up a reward. Look ids can't be checked further on the server (looks are
+  client resources). Any thread.
+- Claiming checks first and is all or nothing (Economy_LD): refused, with the mail kept, while the player's wardrobe
+  can't be saved; something they already own counts as claimed (a look only open to them through a group rule is
+  still recorded as theirs). A title deleted after the mail was sent can never be claimed: it doesn't hold up the
+  mail's other parts, and a mail holding only such unlocks can be deleted by the player. Themes and
+  backgrounds go through the same unlock as a purchase or a staff grant, titles through `giveTitle`'s code.
+- The data is stored as type `eden_ld:wardrobe` with `theme:<id>`, `background:<id>` or `title:<id>`; mods without an
+  Eden dependency can build the same `new MailExtra("eden_ld:wardrobe", "title:<id>")`. Without Eden on the server,
+  such a mail can't be claimed and waits until it expires.
+
 ## Moderation reports
 
 `net.ledok.eden_ld.api.hub.EdenModerationApi` — server thread. A player's complaint about something

@@ -131,10 +131,17 @@ final class PlayerCard extends Widget {
         Component title = ClientTitles.of(uuid);
         if (title != null) {
             float titleX = textX + net.minecraft.client.Minecraft.getInstance().font.width(shownName) + 5;
-            float room = width - 3 - titleX;
+            // 2 px kept for the plate's right edge.
+            float room = width - 5 - titleX;
             if (room > 24) {
+                // Title colors are made for dark backgrounds (the profile puts them on a dark plate too), so they
+                // get the same plate here instead of sitting straight on the light parchment, and uncolored parts
+                // are white like on the profile (features review finding 16); the shadow stays, now on that plate.
+                float plate = Math.min(net.minecraft.client.Minecraft.getInstance().font.width(title) * TITLE_SCALE,
+                        room);
+                add(Shapes.roundRect(titleX - 2, 3.5f, plate + 4, 8, 2).fill(0x90000000));
                 add(TextNode.of(title).scale(TITLE_SCALE).at(titleX, 4.5f).maxWidth((int) (room / TITLE_SCALE))
-                        .ellipsis(true).color(nameColor).shadow(true));
+                        .ellipsis(true).color(ignored ? 0xFFA0A0A0 : 0xFFFFFFFF).shadow(true));
             }
         }
         add(TextNode.of(status).at(textX, 13).maxWidth(textWidth).ellipsis(true)

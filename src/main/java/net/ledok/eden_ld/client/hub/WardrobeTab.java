@@ -65,11 +65,43 @@ final class WardrobeTab {
     private WardrobeTab() {
     }
 
+    /** {@link #registerTourLocator} ran (the first build: the Wardrobe's tour starts from this tab's help). */
+    private static boolean tourLocator;
+
+    /**
+     * The Wardrobe tour points at the filters, the grid and the first card, which the Titles category doesn't have,
+     * and the category stays as the player left it: a tour started on Titles highlighted nothing (features review
+     * finding 15). Asked for one of those parts while the open Wardrobe shows Titles (only a spotlight asks), this
+     * goes back to Backgrounds / All, rebuilt on the next frame (not inside the spotlight's draw); the part is found
+     * there from then on.
+     */
+    private static void registerTourLocator() {
+        if (tourLocator) {
+            return;
+        }
+        tourLocator = true;
+        net.ledok.vectorlib.client.presentation.Spotlight.registerLocator((screen, id) -> {
+            if (category == Category.TITLES && screen instanceof HubScreen hub && HubState.lastTab == HubTab.WARDROBE
+                    && (id.equals(HubSpotlights.WARDROBE_FILTERS) || id.equals(HubSpotlights.WARDROBE_GRID)
+                    || id.equals(HubSpotlights.WARDROBE_FIRST))) {
+                category = Category.BACKGROUNDS;
+                filter = Filter.ALL;
+                net.minecraft.client.Minecraft.getInstance().tell(() -> {
+                    if (net.minecraft.client.Minecraft.getInstance().screen == hub) {
+                        hub.onWardrobeData();
+                    }
+                });
+            }
+            return null;
+        });
+    }
+
     private static Component tr(String key, Object... args) {
         return Component.translatable("gui.eden_ld.hub.wardrobe." + key, args);
     }
 
     static void build(HubScreen screen, Flex content) {
+        registerTourLocator();
         HubPayloads.WardrobeData data = HubState.wardrobeData;
         float width = HubScreen.innerWidth();
         columns = Math.max(3, (int) ((width - LANE + GAP) / (CARD_MIN + GAP)));
@@ -162,8 +194,11 @@ final class WardrobeTab {
                 owned.add(title);
             }
         }
-        owned.sort(Comparator.comparingInt(title -> title.id().equals(view.active()) ? 0
-                : view.passive().contains(title.id()) ? 1 : 2));
+        // Slotted ones in slot order (the view sends them so): past the slot limit they come last of them, as they
+        // don't work (features review finding 12).
+        owned.sort(Comparator.<net.ledok.eden_ld.hub.title.TitleDefinition>comparingInt(title ->
+                        title.id().equals(view.active()) ? 0 : view.passive().contains(title.id()) ? 1 : 2)
+                .thenComparingInt(title -> Math.max(0, view.passive().indexOf(title.id()))));
         if (owned.isEmpty()) {
             return EdenParchment.text(titleTr("empty"), EdenParchment.INK_DIM, (int) width);
         }
@@ -181,7 +216,11 @@ final class WardrobeTab {
                                  boolean slotFree, float width) {
         String id = title.id();
         boolean shown = id.equals(view.active());
-        boolean slotted = view.passive().contains(id);
+        int slotIndex = view.passive().indexOf(id);
+        boolean slotted = slotIndex >= 0;
+        // Past the slot limit (Prime ended with every slot full) the server gives it no effects: say so, not "in a
+        // passive slot" (features review finding 12).
+        boolean idle = slotIndex >= view.limit();
         Flex row = Flex.column().gap(3).padding(Insets.of(4, 6, 4, 6));
         row.sizing(Sizing.fixed(width), Sizing.content());
         row.background(EdenParchment.framed(EdenParchment.ROW_BG, shown ? EdenParchment.GOOD : EdenParchment.HAIRLINE));
@@ -197,8 +236,8 @@ final class WardrobeTab {
         top.item(plate);
         top.spacer();
         if (shown || slotted) {
-            top.item(EdenParchment.text(titleTr(shown ? "state.shown" : "state.passive"),
-                    shown ? EdenParchment.GOOD : EdenParchment.ACCENT));
+            top.item(EdenParchment.text(titleTr(shown ? "state.shown" : idle ? "state.passive_idle" : "state.passive"),
+                    shown ? EdenParchment.GOOD : idle ? EdenParchment.INK_DIM : EdenParchment.ACCENT));
         }
         row.item(top);
 

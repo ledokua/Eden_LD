@@ -33,7 +33,13 @@ import java.util.UUID;
  * The icon is a glyph of Eden's emoji font ({@link EmojiRegistry}): emojis listed in emoji.json reach every client
  * anyway, and an icon that isn't listed is kept as a guest the registry never evicts and sends with every emoji list.
  * Until its image is ready the player keeps their text prefix, so nobody shows an empty box. Only members of an icon's
- * groups may use its emoji in their own text ({@link #mayUse}, {@link #stripForeign}), so nobody can pose as staff.
+ * groups may use its emoji in their own text ({@link #mayUse}, {@link #stripForeign}), so nobody can pose as staff:
+ * Eden's chat and names, and since features review finding 3 vanilla's own text paths too — sign lines, anvil names,
+ * book pages and titles (stripped by a packet-handler mixin) and {@code /me}, {@code /say} (refused, {@link ChatGuard}).
+ * An icon's glyph carries no insertion, so Shift+click doesn't hand its character out. {@code /teammsg} (no server
+ * event), other mods' text and old signs or books are covered on the client: the emoji list names the icons, and Eden
+ * clients draw their characters only in Eden's emoji font ({@code EmojiFont.borrowingFrom}), which is the font every
+ * name Eden builds uses ({@link #glyph}, {@link #prefix}).
  * <p>
  * Its hover names the role. Names are built once for everyone, so the hover is a translate component under
  * {@link #HOVER_KEY} (a key no language file has, so clients show its fallback, English); {@link #localize} swaps in
@@ -131,6 +137,16 @@ public final class RoleIcons {
         return ids;
     }
 
+    /** Whether {@code emojiId} is some role's icon (allocates nothing: asked for every emoji drawn in chat). */
+    public static boolean isIconEmoji(String emojiId) {
+        for (EdenConfig.Chat.RoleIcon entry : entries()) {
+            if (entry != null && entry.emoji != null && emojiId.equals(entry.emoji.trim())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Icon ids that are neither listed in emoji.json nor known guests: fetched as guests, named after their group. */
     public static Map<String, String> missingEmojis() {
         Map<String, String> missing = new java.util.LinkedHashMap<>();
@@ -175,13 +191,73 @@ public final class RoleIcons {
         }
         StringBuilder out = new StringBuilder(text.length());
         text.codePoints().forEach(codepoint -> {
-            EmojiRegistry.Emoji emoji = EmojiRegistry.isServerCharacter(codepoint) ? EmojiRegistry.byCodepoint(codepoint)
-                    : null;
-            if (emoji == null || mayUse(author, emoji.id())) {
+            if (keeps(codepoint, author)) {
                 out.appendCodePoint(codepoint);
             }
         });
         return out.length() == text.length() ? text : out.toString();
+    }
+
+    /** Whether {@link #stripForeign} keeps this character: anything but a role icon {@code author} may not use. */
+    private static boolean keeps(int codepoint, @Nullable ServerPlayer author) {
+        EmojiRegistry.Emoji emoji = EmojiRegistry.isServerCharacter(codepoint) ? EmojiRegistry.byCodepoint(codepoint)
+                : null;
+        return emoji == null || mayUse(author, emoji.id());
+    }
+
+    /**
+     * {@link #stripForeign(String, ServerPlayer)} for a sign line or book text as the server got it (features review
+     * finding 3: signs and books are plain vanilla text, which Eden clients draw role icons in too). The filter mask
+     * follows the kept characters, so a filtered word stays filtered. Unchanged (same instance) when there's nothing
+     * to remove.
+     */
+    public static net.minecraft.server.network.FilteredText stripForeign(net.minecraft.server.network.FilteredText text,
+                                                                          @Nullable ServerPlayer author) {
+        String raw = text.raw();
+        String kept = stripForeign(raw, author);
+        if (kept == raw) {
+            return text;
+        }
+        net.minecraft.network.chat.FilterMask mask = text.mask();
+        if (mask.isEmpty() || mask.isFullyFiltered()) {
+            // Pass-through or fully filtered: the mask doesn't index characters.
+            return new net.minecraft.server.network.FilteredText(kept, mask);
+        }
+        // Partly filtered: the mask is per character (UTF-16 index); its bits move with the characters kept.
+        String filtered = mask.apply(raw);
+        net.minecraft.network.chat.FilterMask moved = new net.minecraft.network.chat.FilterMask(kept.length());
+        int to = 0;
+        for (int from = 0; from < raw.length(); ) {
+            int codepoint = raw.codePointAt(from);
+            int width = Character.charCount(codepoint);
+            if (keeps(codepoint, author)) {
+                for (int i = 0; i < width; i++) {
+                    if (filtered != null && filtered.charAt(from + i) == '#' && raw.charAt(from + i) != '#') {
+                        moved.setFiltered(to + i);
+                    }
+                }
+                to += width;
+            }
+            from += width;
+        }
+        return new net.minecraft.server.network.FilteredText(kept, moved);
+    }
+
+    /** {@link #stripForeign(net.minecraft.server.network.FilteredText, ServerPlayer)} for each line; the same list when none changed. */
+    public static List<net.minecraft.server.network.FilteredText> stripForeign(
+            List<net.minecraft.server.network.FilteredText> lines, @Nullable ServerPlayer author) {
+        List<net.minecraft.server.network.FilteredText> out = null;
+        for (int i = 0; i < lines.size(); i++) {
+            net.minecraft.server.network.FilteredText line = lines.get(i);
+            net.minecraft.server.network.FilteredText kept = stripForeign(line, author);
+            if (kept != line && out == null) {
+                out = new java.util.ArrayList<>(lines);
+            }
+            if (out != null) {
+                out.set(i, kept);
+            }
+        }
+        return out == null ? lines : out;
     }
 
     // ---------------------------------------------------------------- names and glyphs
@@ -250,7 +326,8 @@ public final class RoleIcons {
         return holdsIcon(text) ? rebuild(text, FALLBACK, true) : text;
     }
 
-    private static boolean holdsIcon(Component text) {
+    /** Whether {@code text} holds a role icon (one with its hover): only then do {@link #localize}/{@link #plain} work. */
+    public static boolean holdsIcon(Component text) {
         Optional<Boolean> found = text.<Boolean>visit((style, part) -> group(style) != null ? Optional.of(true)
                 : Optional.empty(), Style.EMPTY);
         return found.isPresent();

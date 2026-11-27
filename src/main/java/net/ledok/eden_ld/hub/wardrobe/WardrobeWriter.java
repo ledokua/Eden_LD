@@ -35,6 +35,12 @@ final class WardrobeWriter {
     private final Map<Path, String> failed = new ConcurrentHashMap<>();
     /** The file being written right now, if any. */
     private volatile Path writing;
+    /**
+     * Files whose last write failed, until one of their writes works again (features review finding 5): a retry moves
+     * a text from {@link #failed} back to {@link #pending}, so {@code failed} alone flickers empty while the folder is
+     * still unwritable. Also decides the log level: a stack trace on a file's first failure only.
+     */
+    private final java.util.Set<Path> failing = ConcurrentHashMap.newKeySet();
 
     /** Synchronized with the failure path and the retry, so an older failed text never comes back over a newer one. */
     synchronized void queue(Path file, String text) {
@@ -73,6 +79,16 @@ final class WardrobeWriter {
         return java.util.Set.copyOf(failed.keySet());
     }
 
+    /**
+     * Whether writes of {@code file} are failing right now (features review finding 5): then whatever saves into that
+     * file is refused (the store's {@code canSave} for a player's wardrobe, the rules' own check for a rules file)
+     * instead of charging for a look that may not reach the disk. Per file, so one unwritable wardrobe doesn't refuse
+     * everyone else's buys; clears once the file has been written again.
+     */
+    boolean isFailing(Path file) {
+        return failing.contains(file.toAbsolutePath().normalize());
+    }
+
     /** Nothing queued, under way or failed: no temp file of this writer exists. */
     boolean idle() {
         return pending.isEmpty() && writing == null && failed.isEmpty();
@@ -89,6 +105,9 @@ final class WardrobeWriter {
         try {
             if (text != null) {
                 WardrobeFiles.write(target, text);
+                if (failing.remove(target)) {
+                    LOGGER.info("[Wardrobe] {} is written again.", target);
+                }
             }
         } catch (Throwable e) {
             // Kept for a retry unless a newer text is already queued (that one is written next).
@@ -97,7 +116,13 @@ final class WardrobeWriter {
                     failed.put(target, text);
                 }
             }
-            LOGGER.error("[Wardrobe] Could not write {} (kept in memory, retried in a few seconds)", target, e);
+            // The stack trace once per file, not every few seconds while it keeps failing (features review finding 5).
+            if (failing.add(target)) {
+                LOGGER.error("[Wardrobe] Could not write {} (kept in memory, retried every few seconds; changes "
+                        + "saved into this file are refused until it is written)", target, e);
+            } else {
+                LOGGER.warn("[Wardrobe] Still can't write {}: {}", target, e.toString());
+            }
         } finally {
             writing = null;
         }

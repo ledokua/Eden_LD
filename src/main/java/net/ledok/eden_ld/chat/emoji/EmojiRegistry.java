@@ -206,6 +206,11 @@ public final class EmojiRegistry {
     private static volatile Map<Integer, Emoji> listedByCodepoint = Map.of();
     /** Listed emojis whose image is ready — every client gets these. */
     private static volatile List<HubPayloads.EmojiRef> ready = List.of();
+    /**
+     * The role-icon ids the last reload's lists went out with (features review finding 3): a reload that changed only
+     * {@code role_icons} sends the lists again, so clients learn which characters to keep to Eden's font. Server thread.
+     */
+    private static List<String> sentRoleIcons = List.of();
     /** Ready images by emoji id (listed and guests), for clients' requests. */
     private static final Map<String, Image> IMAGES = new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -490,7 +495,11 @@ public final class EmojiRegistry {
             ready = List.copyOf(list);
             // Players only hear about it when something changed (the hourly sync usually doesn't).
             // Groups are re-sent every time: they're cheap, and permissions may have changed.
-            if (!ready.equals(previous) || !readGroups.isEmpty()) {
+            // A changed role_icons list goes out too: clients draw those characters in Eden's font only (finding 3).
+            List<String> roleIcons = List.copyOf(net.ledok.eden_ld.chat.RoleIcons.emojiIds());
+            boolean iconsChanged = !roleIcons.equals(sentRoleIcons);
+            sentRoleIcons = roleIcons;
+            if (!ready.equals(previous) || !readGroups.isEmpty() || iconsChanged) {
                 server.getPlayerList().getPlayers().forEach(EmojiRegistry::send);
                 EdenLD.LOGGER.info("[Emoji] {} of {} emojis ready ({} guests).", list.size(), all.size(),
                         GUESTS.all().size());
@@ -729,7 +738,8 @@ public final class EmojiRegistry {
             }
         }
         ServerPlayNetworking.send(player, new HubPayloads.EmojiList(list, favorites, favoritesLimit(player), tabs, locked,
-                stored(player, STICKERS_TAG), stickersLimit(player)));
+                stored(player, STICKERS_TAG), stickersLimit(player),
+                List.copyOf(net.ledok.eden_ld.chat.RoleIcons.emojiIds())));
         SENT_LIMITS.put(player.getUUID(), limits(player));
     }
 
@@ -900,15 +910,17 @@ public final class EmojiRegistry {
     /**
      * The emoji as chat text: its character in Eden's emoji font, ":name:" on hover. The
      * insertion is the character itself (Shift+click puts it in the chat box; right-click
-     * favorites it).
+     * favorites it) — except for a role icon's emoji (features review finding 3): Shift+click handed every reader the
+     * staff icon's character to paste where Eden doesn't check (signs, anvil names, books, {@code /me}).
      */
     public static MutableComponent glyph(Emoji emoji) {
         String character = Character.toString(emoji.codepoint());
+        boolean roleIcon = net.ledok.eden_ld.chat.RoleIcons.isIconEmoji(emoji.id());
         return Component.literal(character).withStyle(style -> style
                 .withFont(FONT)
                 .withColor(ChatFormatting.WHITE)
                 .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, Component.literal(":" + emoji.name() + ":")))
-                .withInsertion(character));
+                .withInsertion(roleIcon ? null : character));
     }
 
     /** A standard emoji as chat text, like {@link #glyph(Emoji)}. */

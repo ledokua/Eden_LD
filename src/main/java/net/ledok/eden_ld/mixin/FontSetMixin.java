@@ -17,6 +17,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  * chat history, {@code /msg}, hub panels), with widths that match what is drawn. Only where the
  * font has no glyph of its own: a font or resource pack that draws something at that character
  * keeps it. Drawing one also tells {@link EmojiFont} it's on screen (animations pause otherwise).
+ * Role icons' characters are never borrowed ({@link EmojiFont#borrowingFrom}, features review
+ * finding 3): they show only in Eden's emoji font, where Eden put them.
  */
 @Mixin(FontSet.class)
 public abstract class FontSetMixin {

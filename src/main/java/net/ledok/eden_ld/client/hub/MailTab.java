@@ -32,8 +32,8 @@ import java.util.Locale;
 
 /**
  * The Mail tab (mail is Economy_LD's): the list on the left — kind, title, date, time left, an
- * unread dot and an attachment marker — and the open mail on the right: its text, items and coins,
- * Claim and Delete. Filters (all / unread / with items), Claim all and Delete read on top. Pending
+ * unread dot and an attachment marker — and the open mail on the right: its text, items, coins and
+ * wardrobe unlocks (1.3.135, {@link MailExtraCards}), Claim and Delete. Filters (all / unread / with items), Claim all and Delete read on top. Pending
  * website purchases show as one pinned entry whose Claim runs the delivery. A wallet bar along the
  * bottom shows the balance and turns it into Economy_LD coins and back (Withdraw / Deposit all).
  * <p>
@@ -298,7 +298,7 @@ final class MailTab {
         for (Component paragraph : body(mail)) {
             scrolled.item(EdenParchment.text(paragraph, EdenParchment.INK_MID, textWidth).shadow(false));
         }
-        if (!mail.items().isEmpty() || mail.coins() > 0) {
+        if (mail.hasAttachments()) {
             scrolled.item(EdenParchment.spacer(2));
             scrolled.item(EdenParchment.text(tr(mail.claimed() ? "attachments_claimed" : "attachments"),
                     EdenParchment.INK_MID));
@@ -329,6 +329,9 @@ final class MailTab {
             grid.item(EdenParchment.text(tr("coins", String.format(Locale.ROOT, "%,d", mail.coins())),
                     mail.claimed() ? EdenParchment.INK_DIM : EdenParchment.GOOD));
         }
+        for (HubPayloads.MailExtraView extra : mail.extras()) {
+            grid.item(MailExtraCards.card(extra, mail.claimed(), width));
+        }
         return grid;
     }
 
@@ -340,7 +343,7 @@ final class MailTab {
             claim.id(HubSpotlights.MAIL_CLAIM);
             row.item(claim);
         } else {
-            if (!mail.items().isEmpty() || mail.coins() > 0) {
+            if (mail.claimed() && mail.hasAttachments()) {
                 row.item(EdenParchment.text(tr("claimed"), EdenParchment.GOOD));
             }
             row.item(EdenParchment.fitButton(tr("delete"), 50, 14, () -> send(MailAction.Action.DELETE, mail.id())));

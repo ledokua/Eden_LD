@@ -13,6 +13,12 @@ import net.minecraft.sounds.SoundEvents;
  */
 public final class DuelsAlerts {
 
+    /**
+     * Its own toast slot (features review finding 13): {@code PERIODIC_NOTIFICATION} is vanilla's shared one, so a
+     * match alert replaced (or was replaced by) another notice using it. Titles have their own id too.
+     */
+    private static final SystemToast.SystemToastId TOAST_ID = new SystemToast.SystemToastId();
+
     private DuelsAlerts() {
     }
 
@@ -22,7 +28,7 @@ public final class DuelsAlerts {
         }
         Minecraft mc = Minecraft.getInstance();
         mc.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.NOTE_BLOCK_BELL.value(), 1.2f, 1f));
-        SystemToast.addOrUpdate(mc.getToasts(), SystemToast.SystemToastId.PERIODIC_NOTIFICATION,
+        SystemToast.addOrUpdate(mc.getToasts(), TOAST_ID,
                 Component.translatable("gui.eden_ld.hub.duels.alert.title"),
                 Component.translatable("gui.eden_ld.hub.duels.alert.text",
                         Component.translatable("gui.eden_ld.hub.duels.mode." + (mode == 1 ? "2v2" : "1v1"))));

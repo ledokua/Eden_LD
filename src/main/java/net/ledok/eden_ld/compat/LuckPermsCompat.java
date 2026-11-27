@@ -33,6 +33,14 @@ public final class LuckPermsCompat {
     private static final List<Consumer<ServerPlayer>> PLAYER_LISTENERS = new CopyOnWriteArrayList<>();
     /** The live LuckPerms subscription (an {@code EventSubscription}), closed when the server stops. */
     private static volatile AutoCloseable subscription;
+    /**
+     * {@link #prefixGroup}'s answers (features review finding 18): forgotten for a user as soon as LuckPerms
+     * recalculates them (on LuckPerms' thread, before anything re-reads the prefix), for everyone when the server stops.
+     */
+    private static final java.util.Map<UUID, PrefixOrigin> PREFIX_ORIGINS = new ConcurrentHashMap<>();
+    /** Bumped by every recalculation, so a {@link #prefixGroup} walk that raced one isn't remembered. */
+    private static final java.util.concurrent.atomic.AtomicInteger PREFIX_GENERATION =
+            new java.util.concurrent.atomic.AtomicInteger();
 
     private LuckPermsCompat() {
     }
@@ -134,7 +142,36 @@ public final class LuckPermsCompat {
      */
     @org.jetbrains.annotations.Nullable
     public static String prefixGroup(ServerPlayer player, String prefix) {
-        return LOADED && !prefix.isEmpty() ? Hook.prefixGroup(player.getUUID(), prefix) : null;
+        if (!LOADED || prefix.isEmpty()) {
+            return null;
+        }
+        // Remembered per player while the LuckPerms subscription can forget it on a change (features review
+        // finding 18: resolveInheritedNodes walks the inheritance graph, and every styled name and name-style sync
+        // of an icon holder asks).
+        boolean cacheable = subscription != null;
+        UUID id = player.getUUID();
+        if (cacheable) {
+            PrefixOrigin known = PREFIX_ORIGINS.get(id);
+            if (known != null && known.prefix().equals(prefix)) {
+                return known.group();
+            }
+        }
+        int generation = PREFIX_GENERATION.get();
+        String group = Hook.prefixGroup(id, prefix);
+        // Not kept when a recalculation came in meanwhile: the walk may have read the nodes from before it.
+        if (cacheable && PREFIX_GENERATION.get() == generation) {
+            PREFIX_ORIGINS.put(id, new PrefixOrigin(prefix, group));
+        }
+        return group;
+    }
+
+    /** A player left: {@link #prefixGroup}'s answer for them is dropped (it would only be checked again on return). */
+    public static void forgetPrefixGroup(UUID player) {
+        PREFIX_ORIGINS.remove(player);
+    }
+
+    /** A player's prefix and the group it came from (null: their own, or untraceable), as {@link #prefixGroup} found. */
+    private record PrefixOrigin(String prefix, @org.jetbrains.annotations.Nullable String group) {
     }
 
     /**
@@ -175,6 +212,7 @@ public final class LuckPermsCompat {
                 LISTENERS.clear();
                 PLAYER_LISTENERS.clear();
                 CHANGED.clear();
+                PREFIX_ORIGINS.clear();
                 DRAIN_QUEUED.set(false);
             });
         }
@@ -189,6 +227,8 @@ public final class LuckPermsCompat {
 
     /** LuckPerms' thread: remember the user and queue one drain on the server thread. */
     private static void recalculated(UUID user) {
+        PREFIX_GENERATION.incrementAndGet();
+        PREFIX_ORIGINS.remove(user);
         CHANGED.add(user);
         MinecraftServer server = EdenLD.server();
         // Once stopping, server.execute would run the drain right here on LuckPerms' thread (review finding 33).
@@ -295,12 +335,25 @@ public final class LuckPermsCompat {
             }
         }
 
+        /**
+         * Membership from LuckPerms' cached permission data (features review finding 18): {@code group.<name>} is a
+         * hash lookup there, inherited groups included, where {@code getInheritedGroups} walked the inheritance graph
+         * and built new lists on every call (role icons ask for every player several times a second). Only an
+         * inheritance node counts, so a wildcard ({@code *}, {@code group.*}) that also answers {@code group.<name>}
+         * makes nobody a member of every group.
+         */
         static boolean inGroup(java.util.UUID player, String group) {
             try {
                 net.luckperms.api.model.user.User user = net.luckperms.api.LuckPermsProvider.get()
                         .getUserManager().getUser(player);
-                return user != null && user.getInheritedGroups(user.getQueryOptions()).stream()
-                        .anyMatch(g -> g.getName().equalsIgnoreCase(group));
+                if (user == null) {
+                    return false;
+                }
+                net.luckperms.api.cacheddata.Result<net.luckperms.api.util.Tristate, net.luckperms.api.node.Node> result =
+                        user.getCachedData().getPermissionData(user.getQueryOptions())
+                                .queryPermission("group." + group.toLowerCase(java.util.Locale.ROOT));
+                return result.result() == net.luckperms.api.util.Tristate.TRUE
+                        && result.node() instanceof net.luckperms.api.node.types.InheritanceNode;
             } catch (IllegalStateException e) {
                 return false;
             }

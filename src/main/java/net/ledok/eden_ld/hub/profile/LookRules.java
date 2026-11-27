@@ -98,8 +98,13 @@ public final class LookRules {
     public static void initialize() {
         ServerPlayNetworking.registerGlobalReceiver(HubPayloads.LookRuleSave.TYPE,
                 (payload, context) -> context.server().execute(() -> save(context.player(), Kind.of(payload.theme()), payload.rule())));
+        // Features review finding 11: buys are rate limited (each one is an economy call), shared with gifts.
         ServerPlayNetworking.registerGlobalReceiver(HubPayloads.LookBuy.TYPE,
-                (payload, context) -> context.server().execute(() -> buy(context.player(), Kind.of(payload.theme()), payload.id())));
+                (payload, context) -> context.server().execute(() -> {
+                    if (net.ledok.eden_ld.hub.HubRateLimit.LOOK_ACTION.allow(context.player())) {
+                        buy(context.player(), Kind.of(payload.theme()), payload.id());
+                    }
+                }));
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPED.register(stopped -> {
             BUYING.clear();
             LOADED.clear();
@@ -213,9 +218,14 @@ public final class LookRules {
         }
     }
 
-    /** Whether staff rule changes of this kind can be saved now (a wardrobe folder, and its file not unread). */
+    /**
+     * Whether staff rule changes of this kind can be saved now: a wardrobe folder, its file not unread, and its writes
+     * not failing (features review finding 5: a failing rules file refuses only rule saves of its own kind, never
+     * players' buys).
+     */
     private static boolean canSave(Kind kind) {
-        return file(kind) != null && !UNWRITABLE.contains(kind);
+        Path file = file(kind);
+        return file != null && !UNWRITABLE.contains(kind) && !WardrobeStore.isWriteFailing(file);
     }
 
     /** Queues the rules file for the wardrobe writer (built here, on the server thread). */

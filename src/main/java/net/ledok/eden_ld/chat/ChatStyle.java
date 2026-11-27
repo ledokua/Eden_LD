@@ -60,18 +60,26 @@ public final class ChatStyle {
         return meta != null ? meta : LegacyText.color(EdenLD.CONFIG.chat.default_name_color);
     }
 
-    /** A player's styled name, reused for {@link #NAME_TICKS} ticks while their vanilla name (team) stays the same. */
-    private record StyledName(String vanilla, int tick, Component styled) {
+    /**
+     * A player's name decoration — group color, role icon, the LuckPerms prefix still shown, suffix — reused for
+     * {@link #NAME_TICKS} ticks. Only the decoration is kept, never a styled name (features review finding 17): the tab
+     * list asks with a plain name and {@code getDisplayName} with vanilla's (hover card, {@code /tell} click,
+     * insertion), and a cached name built from one was handed to the other — chat names lost their hover and click,
+     * and death, advancement and leave lines their subject. Each call now wraps the caller's own name. {@code plain}:
+     * nothing to put around the name (no icon, prefix or suffix).
+     */
+    private record Decoration(int tick, @Nullable TextColor color, @Nullable Component icon, Component prefix,
+                              Component suffix, boolean plain) {
     }
 
-    private static final java.util.Map<java.util.UUID, StyledName> NAMES = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.Map<java.util.UUID, Decoration> NAMES = new java.util.concurrent.ConcurrentHashMap<>();
     private static final int NAME_TICKS = 20;
 
     /**
-     * The styled names are reused: {@code getDisplayName} is asked constantly (Axiom recalculates every player's
+     * The name decorations are reused: {@code getDisplayName} is asked constantly (Axiom recalculates every player's
      * permissions every tick, which builds a command source and with it the name), and the LuckPerms lookups behind
-     * the style were 2.5% of the live server thread. A LuckPerms change clears them at once; anything else (a config
-     * color, a team) shows within a second.
+     * the style were 2.5% of the live server thread. A LuckPerms change clears them at once; a config color shows
+     * within a second (a team color at once: it's read from the name each call).
      */
     public static void initialize() {
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STARTED.register(started ->
@@ -81,6 +89,7 @@ public final class ChatStyle {
         net.ledok.eden_ld.hub.HubServer.onLeft((server, id) -> {
             NAMES.remove(id);
             RoleIcons.forget(id);
+            LuckPermsCompat.forgetPrefixGroup(id);
         });
         // A changed client language reaches the hub's role hovers (RoleIcons).
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(server -> {
@@ -92,25 +101,24 @@ public final class ChatStyle {
 
     /**
      * {@code prefix + name + suffix}. The vanilla display name keeps its hover card, click and
-     * insertion; a scoreboard team color (Duels_LD matches) wins over the group color. A copy each time, so a caller
-     * that changes it can't change the shared one.
+     * insertion; a scoreboard team color (Duels_LD matches) wins over the group color. Built fresh each time around
+     * the caller's {@code vanilla}, so a caller that changes it can't change another's.
      */
     public static Component displayName(ServerPlayer player, Component vanilla) {
         MinecraftServer server = player.getServer();
         if (server == null) {
-            return styledName(player, vanilla);
+            return decorate(decoration(player, 0), vanilla);
         }
-        String key = vanilla.getString() + '|' + vanilla.getStyle().getColor();
         int now = server.getTickCount();
-        StyledName cached = NAMES.get(player.getUUID());
-        if (cached == null || now - cached.tick() >= NAME_TICKS || now < cached.tick() || !cached.vanilla().equals(key)) {
-            cached = new StyledName(key, now, styledName(player, vanilla));
+        Decoration cached = NAMES.get(player.getUUID());
+        if (cached == null || now - cached.tick() >= NAME_TICKS || now < cached.tick()) {
+            cached = decoration(player, now);
             // Not for a player leaving (review finding 91): their "left the game" line would cache them again.
             if (!leaving(player)) {
                 NAMES.put(player.getUUID(), cached);
             }
         }
-        return cached.styled().copy();
+        return decorate(cached, vanilla);
     }
 
     /** Every cached name styled again on next use (a role icon became drawable or stopped being; see RoleIcons). */
@@ -127,22 +135,30 @@ public final class ChatStyle {
      * A role icon ({@link RoleIcons}) goes first and stands in for the LuckPerms prefix when that prefix comes from a
      * role group; another group's prefix stays after the icon. The suffix stays.
      */
-    private static Component styledName(ServerPlayer player, Component vanilla) {
+    private static Decoration decoration(ServerPlayer player, int tick) {
         String[] parts = LuckPermsCompat.prefixSuffix(player);
-        MutableComponent name = vanilla.copy();
         TextColor color = nameColor(player);
+        RoleIcons.Look look = RoleIcons.look(player, parts[0]);
+        boolean plain = look.icon() == null && look.prefix().isEmpty() && parts[1].isEmpty();
+        return new Decoration(tick, color, look.icon() == null ? null : RoleIcons.prefix(look.icon()),
+                LegacyText.parse(look.prefix()), LegacyText.parse(parts[1]), plain);
+    }
+
+    /** {@code vanilla} (copied, its hover, click and insertion kept) in the decoration's color, icon, prefix, suffix. */
+    private static Component decorate(Decoration decoration, Component vanilla) {
+        MutableComponent name = vanilla.copy();
+        TextColor color = decoration.color();
         if (color != null && vanilla.getStyle().getColor() == null) {
             name.withStyle(style -> style.withColor(color));
         }
-        RoleIcons.Look look = RoleIcons.look(player, parts[0]);
-        if (look.icon() == null && look.prefix().isEmpty() && parts[1].isEmpty()) {
+        if (decoration.plain()) {
             return name;
         }
         MutableComponent styled = Component.empty();
-        if (look.icon() != null) {
-            styled.append(RoleIcons.prefix(look.icon()));
+        if (decoration.icon() != null) {
+            styled.append(decoration.icon());
         }
-        return styled.append(LegacyText.parse(look.prefix())).append(name).append(LegacyText.parse(parts[1]));
+        return styled.append(decoration.prefix()).append(name).append(decoration.suffix());
     }
 
     /**

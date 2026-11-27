@@ -553,6 +553,11 @@ public final class Titles {
      * After the login's first apply: the player file's health was cut to the max health without title modifiers at
      * the load; with a title raising max health, the part that was cut goes back (up to the new max). Damage taken
      * since the load stays taken.
+     * <p>
+     * Absolute, never added on top (features review finding 2): MaxHealthFix sets the saved health back itself at
+     * the player's first tick, and this runs before or after that (after when the wardrobe file read lands late).
+     * Health above the load's value means something already put it back: nothing to do. Else it goes to the saved
+     * health less the damage taken since the load.
      */
     private static void restoreLoginHealth(ServerPlayer player) {
         if (!(player instanceof SavedHealth saved)) {
@@ -562,9 +567,12 @@ public final class Titles {
         if (health == null) {
             return;
         }
-        float lost = Math.min(health[0], player.getMaxHealth()) - health[1];
-        if (lost > 0 && player.isAlive()) {
-            player.setHealth(Math.min(player.getHealth() + lost, player.getMaxHealth()));
+        float max = player.getMaxHealth();
+        float cap = Math.min(health[0], max);
+        float now = player.getHealth();
+        float target = Math.min(cap - (health[1] - now), max);
+        if (player.isAlive() && now <= health[1] && target > now) {
+            player.setHealth(target);
         }
     }
 

@@ -24,7 +24,8 @@ import java.util.Map;
  * this sends each player their mailbox — on join, and whenever Economy_LD reports it changed — and
  * carries out what they do in the tab. Written mail gets its placeholders filled for the reader
  * ({@code {player}}, and Placeholder API's {@code %…%} when installed). Pending website purchases
- * (Minestar) show as one extra entry; claiming it runs the usual delivery.
+ * (Minestar) show as one extra entry; claiming it runs the usual delivery. Mail can carry wardrobe unlocks
+ * (1.3.135, {@link WardrobeMailExtra}), claimed with the items and coins.
  */
 public final class MailHub {
 
@@ -127,9 +128,9 @@ public final class MailHub {
             Economy.reportMail(to, id, "mail.eden_ld.report.reply_title", "mail.eden_ld.report.body_reply", excerpt, reply);
         }
     }
-
+    /** The only class touching Economy_LD types (besides {@link WardrobeMailExtra}, the extra handler). */
     /** The only class touching Economy_LD types. */
-    private static final class Economy {
+    static final class Economy {
         static void reportMail(java.util.UUID to, long id, int status, String excerpt, String reply) {
             reportMail(to, id, "mail.eden_ld.report.title." + status,
                     reply.isEmpty() ? "mail.eden_ld.report.body" : "mail.eden_ld.report.body_reply", excerpt, reply);
@@ -152,6 +153,7 @@ public final class MailHub {
         private static MinecraftServer server;
 
         static void initialize() {
+            WardrobeMailExtra.register();
             ServerLifecycleEvents.SERVER_STARTED.register(started -> server = started);
             ServerLifecycleEvents.SERVER_STOPPED.register(stopped -> server = null);
             ServerPlayNetworking.registerGlobalReceiver(HubPayloads.MailAction.TYPE,
@@ -328,7 +330,18 @@ public final class MailHub {
                     content.defaultLanguage() == null ? "" : content.defaultLanguage(), texts,
                     content.titleKey() == null ? "" : content.titleKey(),
                     content.bodyKey() == null ? "" : content.bodyKey(), content.args(), items, counts, mail.coins(),
-                    mail.createdAt(), mail.expiresAt(), mail.read(), mail.claimed());
+                    mail.createdAt(), mail.expiresAt(), mail.read(), mail.claimed(), extras(mail.extras()));
+        }
+
+        /** A mail's extras for the hub packets, each with its handler's words. */
+        static List<HubPayloads.MailExtraView> extras(List<net.ledok.economy_ld.mail.MailExtra> extras) {
+            List<HubPayloads.MailExtraView> views = new ArrayList<>(extras.size());
+            for (net.ledok.economy_ld.mail.MailExtra extra : extras) {
+                views.add(new HubPayloads.MailExtraView(extra.type(), extra.data(),
+                        net.ledok.economy_ld.mail.EconomyMail.describe(extra),
+                        net.ledok.economy_ld.mail.EconomyMail.permanentlyRefused(extra)));
+            }
+            return views;
         }
 
         /**
@@ -389,9 +402,21 @@ public final class MailHub {
                 return;
             }
             switch (result.status()) {
-                case NO_SPACE -> notice(player, Component.translatable("message.eden_ld.mail.no_space"));
+                case NO_SPACE -> {
+                    notice(player, Component.translatable("message.eden_ld.mail.no_space"));
+                    blocked(player, result);
+                }
                 case GONE -> notice(player, Component.translatable("message.eden_ld.mail.gone"));
                 case NOTHING -> {
+                }
+                // One mail: why; Claim all: how many wait, and why the first does.
+                case BLOCKED -> {
+                    if (result.blocked() > 1) {
+                        blocked(player, result);
+                    } else {
+                        notice(player, result.message() != null ? result.message()
+                                : Component.translatable("message.eden_ld.mail.failed"));
+                    }
                 }
                 case CLAIMED -> {
                     if (result.dropped() > 0) {
@@ -400,7 +425,16 @@ public final class MailHub {
                     if (result.leftOver() > 0) {
                         notice(player, Component.translatable("message.eden_ld.mail.left_over", result.leftOver()));
                     }
+                    blocked(player, result);
                 }
+            }
+        }
+
+        /** "N mail wait: <why the first one does>" after Claim all left mails whose extras can't be claimed now. */
+        private static void blocked(ServerPlayer player, net.ledok.economy_ld.mail.EconomyMail.ClaimResult result) {
+            if (result.blocked() > 0) {
+                notice(player, Component.translatable("message.eden_ld.mail.blocked_left", result.blocked(),
+                        result.message() != null ? result.message() : Component.empty()));
             }
         }
 

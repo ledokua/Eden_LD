@@ -35,7 +35,9 @@ import java.util.concurrent.CompletableFuture;
  * The server side of the Moderation window's mail: drafts (saved per admin in the hub data, so
  * they survive leaving and restarting), checking and sending a draft (players by name, everyone,
  * or LuckPerms groups' direct members at send time), and the log of sent staff mail with recall.
- * Writing needs {@code eden_ld.admin.mail}; everyone's log {@code eden_ld.admin.mail.log}.
+ * Writing needs {@code eden_ld.admin.mail}; everyone's log {@code eden_ld.admin.mail.log}. A draft can carry
+ * wardrobe unlocks (1.3.135: themes, backgrounds, titles), sent as Economy_LD mail extras that
+ * {@link WardrobeMailExtra} hands out — under the same node as the items and LC a mail can carry.
  */
 public final class MailStaff {
 
@@ -114,7 +116,7 @@ public final class MailStaff {
 
     private static boolean isEmpty(MailDraftData d) {
         return d.name().isBlank() && d.players().isEmpty() && d.groups().isEmpty() && d.coins() == 0 && d.items().isEmpty()
-                && d.texts().stream().allMatch(t -> t.title().isBlank() && t.body().isBlank());
+                && d.wardrobe().isEmpty() && d.texts().stream().allMatch(t -> t.title().isBlank() && t.body().isBlank());
     }
 
     private static List<MailDraftData> drafts(ServerPlayer player) {
@@ -127,7 +129,7 @@ public final class MailStaff {
         return drafts;
     }
 
-    /** Within the limits: text lengths, item count, expiry, no negative coins. */
+    /** Within the limits: text lengths, item count, expiry, no negative coins, wardrobe unlocks that parse (no repeats). */
     private static MailDraftData sanitize(MailDraftData d, ServerPlayer player) {
         int maxItems = MailHub.LOADED ? Economy.maxItems() : 12;
         int maxExpiry = MailHub.LOADED ? Economy.maxExpiryDays() : 30;
@@ -145,7 +147,19 @@ public final class MailStaff {
                 Math.max(0, Math.min(2, d.audience())), d.players(), d.groups(),
                 d.sender().length() > 32 ? d.sender().substring(0, 32) : d.sender(),
                 Math.max(1, Math.min(maxExpiry, d.expiryDays())), Math.max(0L, d.coins()), d.defaultLanguage(),
-                d.texts(), items, counts, System.currentTimeMillis());
+                d.texts(), items, counts, System.currentTimeMillis(), wardrobe(d.wardrobe()));
+    }
+
+    /** The unlocks that parse, each once, at most {@link MailDraftData#MAX_WARDROBE}. */
+    private static List<String> wardrobe(List<String> unlocks) {
+        Set<String> kept = new LinkedHashSet<>();
+        for (String data : unlocks) {
+            var unlock = net.ledok.eden_ld.hub.wardrobe.WardrobeUnlock.parse(data);
+            if (unlock != null && kept.size() < MailDraftData.MAX_WARDROBE) {
+                kept.add(unlock.data());
+            }
+        }
+        return List.copyOf(kept);
     }
 
     private static CompoundTag toTag(MailDraftData d, HolderLookup.Provider registries) {
@@ -176,6 +190,7 @@ public final class MailStaff {
             items.add(item);
         }
         tag.put("items", items);
+        tag.put("wardrobe", strings(d.wardrobe()));
         tag.putLong("updated", d.updatedAt());
         return tag;
     }
@@ -200,7 +215,8 @@ public final class MailStaff {
         }
         return new MailDraftData(tag.getLong("id"), tag.getString("name"), tag.getInt("audience"), readStrings(tag.getList("players", Tag.TAG_STRING)),
                 readStrings(tag.getList("groups", Tag.TAG_STRING)), tag.getString("sender"), tag.getInt("expiry"),
-                tag.getLong("coins"), tag.getString("language"), texts, items, counts, tag.getLong("updated"));
+                tag.getLong("coins"), tag.getString("language"), texts, items, counts, tag.getLong("updated"),
+                readStrings(tag.getList("wardrobe", Tag.TAG_STRING)));
     }
 
     private static ListTag strings(List<String> values) {
@@ -232,6 +248,12 @@ public final class MailStaff {
         List<String> problems = new ArrayList<>();
         if (draft.texts().stream().noneMatch(t -> !t.title().isBlank())) {
             problems.add("gui.eden_ld.moderation.problem.no_title");
+        }
+        // A title removed from the definitions could never be claimed: the mail would only wait until it expires.
+        if (draft.wardrobe().stream().map(net.ledok.eden_ld.hub.wardrobe.WardrobeUnlock::parse).anyMatch(unlock ->
+                unlock.kind() == net.ledok.eden_ld.hub.wardrobe.WardrobeUnlock.Kind.TITLE
+                        && !net.ledok.eden_ld.hub.title.Titles.defined(unlock.id()))) {
+            problems.add("gui.eden_ld.moderation.problem.unknown_title");
         }
         resolve(player.server, draft).whenComplete((recipients, error) -> net.ledok.eden_ld.util.OnServerThread.run(player.server, () -> {
             if (error != null) {
@@ -347,6 +369,10 @@ public final class MailStaff {
             for (int i = 0; i < draft.items().size(); i++) {
                 builder.item(new net.ledok.economy_ld.mail.MailAttachment(draft.items().get(i), draft.counts().get(i)));
             }
+            for (String unlock : draft.wardrobe()) {
+                builder.extra(new net.ledok.economy_ld.mail.MailExtra(
+                        net.ledok.eden_ld.hub.wardrobe.WardrobeUnlock.MAIL_TYPE, unlock));
+            }
             if (recipients.all()) {
                 builder.toAll();
             } else {
@@ -395,7 +421,7 @@ public final class MailStaff {
                     content.defaultLanguage() == null ? "" : content.defaultLanguage(), texts,
                     content.titleKey() == null ? "" : content.titleKey(),
                     content.bodyKey() == null ? "" : content.bodyKey(), content.args(), items, counts, mail.coins(),
-                    mail.createdAt(), mail.expiresAt(), true, false);
+                    mail.createdAt(), mail.expiresAt(), true, false, MailHub.Economy.extras(mail.extras()));
         }
 
         /** Recalls a mail: the admin's own, or anyone's with the log permission. */

@@ -990,7 +990,7 @@ applies on top, so with the defaults a tagged player's natural regeneration is 0
 
 ### Mail
 
-An MMO-style mailbox tab (needs [Economy_LD](../Economy_LD) 1.0.2 or newer, which stores the mail; without
+An MMO-style mailbox tab (needs [Economy_LD](../Economy_LD) 1.0.8 or newer, which stores the mail; without
 it the tab stays hidden, and an older Economy_LD refuses to load alongside Eden). Everything a player is owed arrives here: dungeon, raid, arena and duel rewards, auction
 results, offline payments, returned coins, messages from staff — and pending **website purchases**
 (Minestar): one pinned entry per purchase (its name ×quantity) with **Claim**, and **Claim all** when there are
@@ -1000,9 +1000,21 @@ claimed; the join message about them opens this tab (`/hub mail`), and `/shop-re
 - **List** (newest first): the mail's kind, title, date and time left, an unread dot, and a marker when
   it still holds items or coins. Filters: All, Unread, With items. **Claim all** takes every mail whose
   items fit; **Delete read** clears read mail that holds nothing.
-- **Open mail**: title, sender, date, "deleted in N days", the text, the attached items and coins,
-  **Claim** (all items must fit the inventory; coins go straight to the wallet) or **Delete** once
+- **Open mail**: title, sender, date, "deleted in N days", the text, the attached items, coins and
+  wardrobe unlocks, **Claim** (all items must fit the inventory; coins go straight to the wallet) or **Delete** once
   claimed. Opening a mail marks it read.
+- **Wardrobe unlocks by mail** (1.3.135): a mail can carry hub themes, profile backgrounds and titles (staff add them
+  in Moderation → Mail; other mods through `EdenWardrobeApi.mailExtra`, see API.md). They show as cards beside the
+  items — the look's picture (a drawn preview for themes) or the title in its own format — and **Claim** unlocks them
+  together with the items and coins, with the usual chat line (a title also gets its toast). A claim is all or
+  nothing: while the player's wardrobe can't be saved (see [Wardrobe](#wardrobe)), or a mailed title no longer
+  exists, nothing is given and the mail stays with the reason; something they already own counts as claimed (a look
+  only open to them through a group or free rule is still recorded as theirs, so it stays if the rule changes). Claim
+  all takes the other mails and says how many wait. A mail still holding an unlock can't be deleted. An unlock that
+  can never be claimed (its title was deleted, or the data is broken) is marked on its card: it doesn't hold up the
+  mail's items and LC — claiming them keeps it in a new *Undelivered attachments* mail — and a mail holding only such
+  unlocks can be deleted. Stored as an
+  Economy_LD mail extra of type `eden_ld:wardrobe` with the data `theme:<id>`, `background:<id>` or `title:<id>`.
 - **Text** is Markdown (VectorLib's: `**bold**`, `*italic*`, `{#ff8800}color{/}`, `# headings`,
   `{size:1.5}sizes{/}`, `-# subtext`). Staff mail can carry one version per language — each player reads
   their own, else the default — and `{player}` / Placeholder API placeholders filled in for each reader.
@@ -1036,6 +1048,10 @@ the sections you may use:
   `mail.maxItems` slots — click an item in your inventory, or drag one from **EMI**'s panel (it shows
   beside the window, which moves left to make room; the players' hub never shows EMI); the slots hold
   copies, you keep yours. Scrolling a slot changes the count, right-click clears it.
+  - **Add from wardrobe** (1.3.135, under your inventory): pick a kind — hub theme, profile background or title —
+    and one of the looks this client knows or the server's title definitions (searchable); up to 16 per mail, shown
+    as chips (click one to take it out) and as cards in the preview. Recipients unlock them by claiming the mail (see
+    [Mail](#mail)); same `eden_ld.admin.mail` node as items and LC. **Send** refuses a title that no longer exists.
   - One title and text **per language** (★ marks the default, read by players whose language has no
     version). **Edit text…** opens the text on a screen of its own: VectorLib's editor (bold,
     italic, colors, headings, sizes; **{PH}** lists every placeholder on the server — `{player}`,
@@ -1047,7 +1063,8 @@ the sections you may use:
   - **Send** checks first: how many players it reaches, names nobody has joined with, and anything
     missing (a title, recipients); then asks to confirm.
 - **Mail log** (your own mail with `eden_ld.admin.mail`; everyone's with `eden_ld.admin.mail.log`):
-  sent staff mail with its recipients, how many read and claimed it, the mail as players see it, and
+  sent staff mail with its recipients, how many read and claimed it, the mail as players see it (wardrobe unlocks
+  included), and
   **Recall** (it disappears for everyone; claimed items stay claimed).
 - **News** (`eden_ld.admin.news`): the Home tab's news — Markdown, one text per language (★ the
   default), written on the same text screen with the Home tab as the preview. **Publish** puts it on

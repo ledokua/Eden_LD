@@ -179,7 +179,7 @@ public final class Hazards {
         }
         Entity attacker = source.getEntity();
         if (attacker instanceof Player player) {
-            return player != target;
+            return otherPlayersSide(target, player);
         }
         if (attacker != null && target.getServer() != null) {
             java.util.UUID owner = net.ledok.eden_ld.compat.CombatTeamsCompat.sideOf(attacker);
@@ -198,6 +198,17 @@ public final class Hazards {
         EdenConfig.Hazards.Rule rule = rule(source);
         ResourceKey<DamageType> type = source.typeHolder().unwrapKey().orElse(null);
         return rule != null && rule.pvp && type != null && byPlayer(target, type);
+    }
+
+    /**
+     * A hit by a player object counts as PvP only when it stands for another online player, judged by side as
+     * {@code CombatTag} does (features review finding 23): a Create deployer's fake player has its owner's uuid, so
+     * comparing objects made a player's own deployer (or an offline owner's) start the PvP regen window.
+     */
+    private static boolean otherPlayersSide(LivingEntity target, Player attacker) {
+        java.util.UUID side = net.ledok.eden_ld.compat.CombatTeamsCompat.sideOf(attacker);
+        return side != null && !side.equals(target.getUUID()) && target.getServer() != null
+                && target.getServer().getPlayerList().getPlayer(side) != null;
     }
 
     /** Whether another player caused this player's hazard of {@code type} (always false for others). */
@@ -223,9 +234,13 @@ public final class Hazards {
         return target instanceof Player && target instanceof HazardState state && state.eden_ld$pvpEffect(effect);
     }
 
-    /** Hit by another player within the configured seconds (projectiles and spells count their caster). */
+    /**
+     * Hit by another player within the configured seconds (projectiles and spells count their caster). "Another" is
+     * judged by side ({@link #otherPlayersSide}, features review finding 23): a deployer's fake player is a different
+     * object with its owner's uuid, so the bleed and fire paths also counted a player's own deployer as PvP.
+     */
     public static boolean recentlyHitByPlayer(LivingEntity target) {
-        return target.getLastHurtByMob() instanceof Player attacker && attacker != target
+        return target.getLastHurtByMob() instanceof Player attacker && otherPlayersSide(target, attacker)
                 && target.tickCount - target.getLastHurtByMobTimestamp() <= EdenLD.CONFIG.hazards.pvp_seconds * 20;
     }
 
