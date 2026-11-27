@@ -325,8 +325,9 @@ final class PartyTab {
             Flex line = Flex.row().gap(3);
             line.item(PlayerFace.of(entry.sender(), entry.name(), 8));
             // Hover and click work as in chat (items, spoilers, emojis, links, :pos:).
-            line.item(ChatText.message(PlayerNames.chatName(entry.sender(), entry.name()).copy().append(": ")
-                    .append(entry.text()), (int) (width - 8 - 3 - 6 - LANE), images));
+            // The name follows its player's look (role icon, prefix, color) without the page rebuilding (report #40).
+            screen.liveName(line, entry.sender(), () -> ChatText.message(PlayerNames.chatName(entry.sender(),
+                    entry.name()).copy().append(": ").append(entry.text()), (int) (width - 8 - 3 - 6 - LANE), images));
             chat.item(line);
         }
         if (shownLines == 0) {

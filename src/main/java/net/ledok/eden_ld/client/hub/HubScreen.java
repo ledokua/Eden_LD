@@ -305,7 +305,13 @@ public class HubScreen extends CanvasScreen {
 
     /** Rebuilds the open tab at the new size from the data it already has (no new requests). */
     private void relayout() {
-        content.clear();
+        refill(this::buildOpenTab);
+        // The help window's ▶ follows the sub-tab or filter just shown.
+        HubHelp.refreshTour();
+    }
+
+    /** The open tab from the data it already has (no new requests). */
+    private void buildOpenTab() {
         content.id(HubSpotlights.page(HubState.lastTab));
         switch (HubState.lastTab) {
             case HOME -> buildHome();
@@ -321,10 +327,27 @@ public class HubScreen extends CanvasScreen {
             case ACTIVITIES -> ActivitiesTab.build(this, content);
             case WARDROBE -> WardrobeTab.build(this, content);
             case SETTINGS -> SettingsTab.build(this, content);
-            default -> rebuildContent();
+            default -> fillContent();
         }
-        // The help window's ▶ follows the sub-tab or filter just shown.
-        HubHelp.refreshTour();
+    }
+
+    /**
+     * Rebuilds the open page with {@code build}, keeping the text field the player is typing in focused, with its
+     * cursor (report #40: a push from the server — someone joining or leaving, a chat line, a settings echo —
+     * rebuilt the page and cut the typing off). Every page rebuild goes through here.
+     */
+    private void refill(Runnable build) {
+        TypingKeeper.Snapshot typing = TypingKeeper.take(input() != null ? input().focusedNode() : null, content);
+        content.clear();
+        shownNames.clear();
+        boolean wasFilling = filling;
+        filling = true;
+        try {
+            build.run();
+        } finally {
+            filling = wasFilling;
+        }
+        TypingKeeper.restore(typing, canvas(), content);
     }
 
     /** The tab-row button that maximizes the hub or puts it back (only when the window has room to grow). */
@@ -491,6 +514,10 @@ public class HubScreen extends CanvasScreen {
 
     private void select(HubTab tab) {
         if (tab != HubState.lastTab) {
+            // Another tab: the field being typed in is left, not carried over to a look-alike there (TypingKeeper).
+            if (input() != null && TypingKeeper.take(input().focusedNode(), content) != null) {
+                canvas().focus(null);
+            }
             closeBankView();
             if (HubState.lastTab == HubTab.ACTIVITIES) {
                 // A hosted lobby's menu closes when the player leaves the tab (the lobby keeps running).
@@ -639,19 +666,20 @@ public class HubScreen extends CanvasScreen {
     /** Called when a profile page lands (tab open, background change, an admin unlock). */
     public void onProfileData() {
         if (HubState.lastTab == HubTab.PROFILE) {
-            content.clear();
-            ProfileTab.build(this, content);
+            refill(() -> ProfileTab.build(this, content));
         }
     }
 
+    /** The open tab again, asking the server for fresh data (a tab picked, or a push the tab can't take in place). */
     private void rebuildContent() {
+        refill(this::fillContent);
+    }
+
+    private void fillContent() {
         content.clear();
         HubTab tab = HubState.lastTab;
         content.id(HubSpotlights.page(tab));
-        pageTitle.clear();
-        pageTitle.item(titleLine());
-        pageTitle.item(EdenParchment.text(tab.displayName(), EdenParchment.INK_MID));
-        pageTitle.item(titleLine());
+        buildPageTitle(tab);
         if (!tab.implemented) {
             buildPlaceholder(tab);
         } else if (tab == HubTab.HOME) {
@@ -708,6 +736,14 @@ public class HubScreen extends CanvasScreen {
             ClientPlayNetworking.send(HubPayloads.SettingsDataRequest.INSTANCE);
             SettingsTab.build(this, content);
         }
+    }
+
+    /** The page heading: the tab's name between two thin lines. */
+    private void buildPageTitle(HubTab tab) {
+        pageTitle.clear();
+        pageTitle.item(titleLine());
+        pageTitle.item(EdenParchment.text(tab.displayName(), EdenParchment.INK_MID));
+        pageTitle.item(titleLine());
     }
 
     private void buildPlaceholder(HubTab tab) {
@@ -783,8 +819,14 @@ public class HubScreen extends CanvasScreen {
         String playerName = mc.player != null ? mc.player.getGameProfile().getName() : "";
         Component decorated = mc.player != null ? PlayerNames.of(mc.player.getUUID(), playerName)
                 : Component.literal(playerName);
-        // No separate prime badge: the LuckPerms prefix already says it.
-        names.item(net.ledok.vectorlib.client.canvas.TextNode.of(decorated).color(text).shadow(shadow));
+        // No separate prime badge: the role icon (or LuckPerms prefix) already says it.
+        net.ledok.vectorlib.client.canvas.TextNode nameNode = net.ledok.vectorlib.client.canvas.TextNode.of(decorated);
+        nameNode.color(text).shadow(shadow);
+        names.item(nameNode);
+        if (mc.player != null) {
+            java.util.UUID self = mc.player.getUUID();
+            nameShown(self, nameNode, () -> nameNode.text(PlayerNames.of(self, playerName)));
+        }
         if (!data.group().isEmpty()) {
             names.item(net.ledok.vectorlib.client.canvas.TextNode.of(
                     Component.translatable("gui.eden_ld.hub.home.group", data.group())).color(dim).shadow(shadow));
@@ -920,8 +962,7 @@ public class HubScreen extends CanvasScreen {
     /** Fresh Wardrobe data (tab opened, something worn, bought or given), or a filter change. */
     public void onWardrobeData() {
         if (HubState.lastTab == HubTab.WARDROBE) {
-            content.clear();
-            WardrobeTab.build(this, content);
+            refill(() -> WardrobeTab.build(this, content));
         }
     }
 
@@ -1028,9 +1069,10 @@ public class HubScreen extends CanvasScreen {
         // The tab's badge counts unread staff replies.
         rebuildTabRow();
         if (HubState.lastTab == HubTab.REPORTS) {
-            content.clear();
-            content.id(HubSpotlights.page(HubTab.REPORTS));
-            ReportsTab.build(this, content);
+            refill(() -> {
+                content.id(HubSpotlights.page(HubTab.REPORTS));
+                ReportsTab.build(this, content);
+            });
         }
     }
 
@@ -1044,25 +1086,24 @@ public class HubScreen extends CanvasScreen {
 
     /** The Kits tab again from the data it has (a cooldown ran out: its card turns claimable). */
     void relayoutKits() {
-        content.clear();
-        content.id(HubSpotlights.page(HubTab.KITS));
-        KitsTab.build(this, content);
+        refill(() -> {
+            content.id(HubSpotlights.page(HubTab.KITS));
+            KitsTab.build(this, content);
+        });
     }
 
     /** Fresh guild level/quest data: only the sub-tabs that show it rebuild (not the chat). */
     public void onGuildQuests() {
         if (HubState.lastTab == HubTab.GUILD
                 && (HubState.guildView == GuildView.QUESTS || HubState.guildView == GuildView.LEVEL)) {
-            content.clear();
-            GuildTab.build(this, content);
+            refill(() -> GuildTab.build(this, content));
         }
     }
 
     /** Called when fresh guild data or a guild chat line lands. */
     public void onGuildData() {
         if (HubState.lastTab == HubTab.GUILD) {
-            content.clear();
-            GuildTab.build(this, content);
+            refill(() -> GuildTab.build(this, content));
             // Joining or leaving a guild, or another sub-tab: the help window's ▶ follows.
             HubHelp.refreshTour();
         } else if (HubState.lastTab == HubTab.HOME) {
@@ -1075,8 +1116,7 @@ public class HubScreen extends CanvasScreen {
     public void onMailData() {
         rebuildTabRow();
         if (HubState.lastTab == HubTab.MAIL) {
-            content.clear();
-            MailTab.build(this, content);
+            refill(() -> MailTab.build(this, content));
         } else if (HubState.lastTab == HubTab.HOME) {
             rebuildContent();
         }
@@ -1084,8 +1124,7 @@ public class HubScreen extends CanvasScreen {
 
     public void onDailiesData() {
         if (HubState.lastTab == HubTab.DAILIES) {
-            content.clear();
-            DailiesTab.build(this, content);
+            refill(() -> DailiesTab.build(this, content));
         } else if (HubState.lastTab == HubTab.HOME) {
             rebuildContent();
         }
@@ -1094,16 +1133,14 @@ public class HubScreen extends CanvasScreen {
     /** Called when waystone data or a refused teleport lands. */
     public void onWaystonesData() {
         if (HubState.lastTab == HubTab.WAYSTONES) {
-            content.clear();
-            WaystonesTab.build(this, content);
+            refill(() -> WaystonesTab.build(this, content));
         }
     }
 
     /** Fresh Activities data (tab opened), or a filter/sort change. */
     public void onActivitiesData() {
         if (HubState.lastTab == HubTab.ACTIVITIES) {
-            content.clear();
-            ActivitiesTab.build(this, content);
+            refill(() -> ActivitiesTab.build(this, content));
             // Duels picked or left: the help window's ▶ follows.
             HubHelp.refreshTour();
         }
@@ -1112,8 +1149,7 @@ public class HubScreen extends CanvasScreen {
     /** Fresh Ranked PvP data (its filter opened, a queue or match change), or a view switch. */
     public void onDuelsData() {
         if (HubState.lastTab == HubTab.ACTIVITIES && ActivitiesTab.showingDuels()) {
-            content.clear();
-            ActivitiesTab.build(this, content);
+            refill(() -> ActivitiesTab.build(this, content));
         }
     }
 
@@ -1123,8 +1159,7 @@ public class HubScreen extends CanvasScreen {
      */
     public void onWagerData(boolean availability) {
         if (HubState.lastTab == HubTab.ACTIVITIES && (availability || ActivitiesTab.showingWagers())) {
-            content.clear();
-            ActivitiesTab.build(this, content);
+            refill(() -> ActivitiesTab.build(this, content));
         }
     }
 
@@ -1148,7 +1183,8 @@ public class HubScreen extends CanvasScreen {
         page.background(EdenParchment.panel());
         decorate();
         rebuildTabRow();
-        onNameStyles();
+        buildPageTitle(HubState.lastTab);
+        relayout();
     }
 
     // ------------------------------------------------------------------ theme decorations
@@ -1188,23 +1224,77 @@ public class HubScreen extends CanvasScreen {
         return new float[]{x, y};
     }
 
-    /** Names restyled (LuckPerms prefixes changed, or someone joined/left): redraw the open tab. */
-    public void onNameStyles() {
-        content.clear();
-        switch (HubState.lastTab) {
-            case HOME -> buildHome();
-            case PARTY -> PartyTab.build(this, content);
-            case GUILD -> GuildTab.build(this, content);
-            case FRIENDS -> FriendsTab.build(this, content);
-            default -> rebuildContent();
+    /**
+     * Names restyled (LuckPerms prefixes, roles, titles, or someone joined/left — {@code changed}: whose look changed):
+     * only those names on the open page are drawn again, in place. The page itself isn't rebuilt (report #40: it was,
+     * on every join and leave, and the field being typed in lost its focus); a page without them is left alone.
+     */
+    public void onNameStyles(java.util.Set<java.util.UUID> changed) {
+        for (java.util.UUID uuid : changed) {
+            java.util.List<ShownName> shown = shownNames.get(uuid);
+            if (shown == null) {
+                continue;
+            }
+            // Names a list filtered away since (a search typed) are dropped here.
+            shown.removeIf(name -> name.node().canvas() == null);
+            java.util.List.copyOf(shown).forEach(name -> name.redraw().run());
         }
+    }
+
+    /** The title definitions changed (join, /reload): the pages that show titles are drawn again. */
+    public void onTitleDefinitions() {
+        if (HubState.lastTab == HubTab.PROFILE || HubState.lastTab == HubTab.WARDROBE
+                || HubState.lastTab == HubTab.FRIENDS) {
+            relayout();
+        }
+    }
+
+    /**
+     * Styled names on the open page, by player: each draws its name again when that player's look changes
+     * ({@link #onNameStyles}). Emptied with the page ({@link #refill}).
+     */
+    private final java.util.Map<java.util.UUID, java.util.List<ShownName>> shownNames = new java.util.HashMap<>();
+
+    private record ShownName(net.ledok.vectorlib.client.canvas.CanvasNode node, Runnable redraw) {
+    }
+
+    /** A styled name on the open page, in {@code node}: {@code redraw} draws it again when {@code uuid}'s look changes. */
+    void nameShown(java.util.UUID uuid, net.ledok.vectorlib.client.canvas.CanvasNode node, Runnable redraw) {
+        if (uuid == null) {
+            return;
+        }
+        java.util.List<ShownName> shown = shownNames.computeIfAbsent(uuid, key -> new java.util.ArrayList<>());
+        if (!filling) {
+            // A list refilled in place (a search typed, FriendsTab.fillPlayers): its old rows are detached by now, so
+            // their entries go — the list stays as long as what's on screen, not one entry per keystroke. Not while
+            // the page builds: its nodes are only attached once it's done (refill empties the registry anyway).
+            shown.removeIf(name -> name.node().canvas() == null);
+        }
+        shown.add(new ShownName(node, redraw));
+    }
+
+    /** {@link #refill} is building the page: names registered now aren't attached yet. */
+    private boolean filling;
+
+    /**
+     * Adds a node showing {@code uuid}'s styled name to {@code parent}; {@code make} draws it again in the same place
+     * when their look changes (a chat line: role icon, prefix, name color).
+     */
+    void liveName(Flex parent, java.util.UUID uuid, java.util.function.Supplier<net.ledok.vectorlib.client.canvas.CanvasNode> make) {
+        net.ledok.vectorlib.client.canvas.CanvasNode[] shown = {parent.item(make.get())};
+        nameShown(uuid, parent, () -> {
+            int at = parent.children().indexOf(shown[0]);
+            if (at >= 0) {
+                parent.remove(shown[0]);
+                shown[0] = parent.add(at, make.get());
+            }
+        });
     }
 
     /** Called when fresh settings land (tab open, or the server's echo of a change). */
     public void onSettingsData() {
         if (HubState.lastTab == HubTab.SETTINGS) {
-            content.clear();
-            SettingsTab.build(this, content);
+            refill(() -> SettingsTab.build(this, content));
         }
     }
 
@@ -1212,8 +1302,7 @@ public class HubScreen extends CanvasScreen {
     public void onFriendsData() {
         rebuildTabRow();
         if (HubState.lastTab == HubTab.FRIENDS) {
-            content.clear();
-            FriendsTab.build(this, content);
+            refill(() -> FriendsTab.build(this, content));
         } else if (HubState.lastTab == HubTab.HOME) {
             rebuildContent();
         }
@@ -1228,12 +1317,10 @@ public class HubScreen extends CanvasScreen {
     /** Called when fresh party data (or a chat line) lands. */
     public void onPartyData() {
         if (HubState.lastTab == HubTab.PARTY) {
-            content.clear();
-            PartyTab.build(this, content);
+            refill(() -> PartyTab.build(this, content));
         } else if (HubState.lastTab == HubTab.FRIENDS) {
             // Party-invite buttons on friend rows follow the party candidate list.
-            content.clear();
-            FriendsTab.build(this, content);
+            refill(() -> FriendsTab.build(this, content));
         } else if (HubState.lastTab == HubTab.HOME) {
             // The Home attention cards show the party invite count — keep it live.
             rebuildContent();

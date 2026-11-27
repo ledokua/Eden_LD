@@ -62,8 +62,14 @@ public final class EdenPermissions {
     /** Starting and stopping polls: {@code /poll start|stop}, and Moderation → Polls (who voted what). */
     public static final String POLL = "eden_ld.admin.poll";
 
+    /**
+     * Titles (1.3.134): {@code /eden title give|take|list|set|grants}. No Moderation section yet, so alone it doesn't
+     * open the Moderation window.
+     */
+    public static final String TITLES = "eden_ld.admin.titles";
+
     private static final List<String> ALL = List.of(THEMES, BACKGROUNDS, EMOJIS, GUILDS, PARTIES, DUNGEONS, DAILIES, COMMANDS, MAIL,
-            MAIL_LOG, PUNISH_LOG, NEWS, WORLD, TUTORIAL, REPORTS, GUILD_CHAT, POLL);
+            MAIL_LOG, PUNISH_LOG, NEWS, WORLD, TUTORIAL, REPORTS, GUILD_CHAT, POLL, TITLES);
 
     /** Which nodes each online player had when their command list was last sent (bit per {@link #ALL} entry). */
     private static final Map<UUID, Integer> SENT = new ConcurrentHashMap<>();
@@ -104,8 +110,8 @@ public final class EdenPermissions {
     public static int staff(ServerPlayer player) {
         int granted = granted(player);
         int punish = net.ledok.eden_ld.hub.moderation.PunishStaff.staff(player);
-        // Reading guild chat is an add-on to the Guilds section: alone it opens nothing.
-        if ((granted & ~(1 << ALL.indexOf(GUILD_CHAT))) == 0) {
+        // Reading guild chat is an add-on to the Guilds section: alone it opens nothing. Titles have only commands.
+        if ((granted & ~(1 << ALL.indexOf(GUILD_CHAT)) & ~(1 << ALL.indexOf(TITLES))) == 0) {
             return punish;
         }
         int staff = net.ledok.eden_ld.hub.HubPayloads.HomeData.STAFF_MODERATION | punish;

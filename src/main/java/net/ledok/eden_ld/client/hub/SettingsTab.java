@@ -133,6 +133,7 @@ final class SettingsTab {
         }
         settings.heading(tr("section.guild"));
         settings.add(guildTag(data));
+        settings.add(tabShows(data));
         settings.heading(tr("section.profile"));
         settings.add(whoMay("profile_visible_to", HubSettings.PROFILE_VISIBLE_TO, data.profileVisibleTo(), data));
         if (DUELS) {
@@ -349,6 +350,11 @@ final class SettingsTab {
         settings.add(Option.toggle(tr("theme_icons"), !data.themeIconsOff(),
                         on -> send(HubSettings.THEME_ICONS_OFF, on ? 0 : 1))
                 .text(tr("theme_icons.toggle")).hint(tr("theme_icons.hint")).defaultValue(true));
+        // Report #18: a display preference of this computer (GearLevelBadge keeps it), no server round trip.
+        settings.heading(tr("section.items"));
+        settings.add(Option.toggle(tr("gear_level_badge"), net.ledok.eden_ld.client.GearLevelBadge.enabled(),
+                        net.ledok.eden_ld.client.GearLevelBadge::setEnabled)
+                .text(tr("gear_level_badge.toggle")).hint(tr("gear_level_badge.hint")).defaultValue(true));
         settings.heading(tr("section.notify_look"));
         settings.add(Option.choice(tr("notify_style"), List.of(HubSettings.NotifyStyle.values()),
                         HubSettings.NotifyStyle.of(data.notifyStyle()), style -> tr("notify_style." + lower(style)),
@@ -384,6 +390,20 @@ final class SettingsTab {
         var option = Option.toggle(tr("guild_tag"), data.showGuildTag(), on -> send(HubSettings.SHOW_GUILD_TAG, on ? 1 : 0))
                 .text(tr("guild_tag.toggle")).hint(tr("guild_tag.hint")).defaultValue(false);
         return inGuild ? option : option.disabled(tr("guild_tag.no_guild"));
+    }
+
+    /**
+     * What the tab list shows beside the player's name: their guild tag (when shown at all) or their title (plan
+     * 2026-11-27, option 2). Not tied to a guild: the title works without one.
+     */
+    private static Option<?, ?> tabShows(HubPayloads.SettingsData data) {
+        int current = data.tabShows() == HubSettings.TAB_SHOWS_TITLE ? HubSettings.TAB_SHOWS_TITLE
+                : HubSettings.TAB_SHOWS_GUILD_TAG;
+        return Option.choice(tr("tab_shows"), List.of(HubSettings.TAB_SHOWS_GUILD_TAG, HubSettings.TAB_SHOWS_TITLE),
+                        current,
+                        choice -> tr(choice == HubSettings.TAB_SHOWS_TITLE ? "tab_shows.title" : "tab_shows.guild_tag"),
+                        choice -> send(HubSettings.TAB_SHOWS, choice))
+                .hint(tr("tab_shows.hint")).defaultValue(HubSettings.TAB_SHOWS_GUILD_TAG);
     }
 
     /** Whose deaths / advancements show in the player's chat: everyone, party & guild, or nobody. */

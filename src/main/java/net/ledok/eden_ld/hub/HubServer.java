@@ -464,10 +464,16 @@ public final class HubServer {
 
     /**
      * Everyone's LuckPerms prefix/suffix to everyone (online players only — LuckPerms only
-     * has their data loaded). Sent on join/leave and when LuckPerms recalculates anyone.
+     * has their data loaded). Sent on join/leave and when LuckPerms recalculates anyone. A role icon
+     * ({@link net.ledok.eden_ld.chat.RoleIcons}) replaces the prefix; its hover is in each receiver's language, so
+     * receivers get one payload per language.
      */
     public static void syncNameStyles(MinecraftServer server) {
-        List<HubPayloads.NameStyle> styles = new ArrayList<>();
+        /** One player's style; {@code icon} null without a role icon. */
+        record Shown(UUID uuid, String prefix, String suffix, String guildTag, int guildColor, int nameColor,
+                     net.ledok.eden_ld.chat.RoleIcons.Icon icon, String title) {
+        }
+        List<Shown> styles = new ArrayList<>();
         var guilds = net.ledok.eden_ld.hub.guild.GuildManager.get(server);
         for (ServerPlayer online : server.getPlayerList().getPlayers()) {
             String[] parts = net.ledok.eden_ld.compat.LuckPermsCompat.prefixSuffix(online);
@@ -475,14 +481,27 @@ public final class HubServer {
             // Only a group's own name color: the config default is for the dark chat, not parchment.
             var nameColor = net.ledok.eden_ld.chat.LegacyText.color(net.ledok.eden_ld.compat.LuckPermsCompat.metaString(
                     online, net.ledok.eden_ld.chat.ChatStyle.META_NAME_COLOR));
-            if (!parts[0].isEmpty() || !parts[1].isEmpty() || guild != null || nameColor != null) {
-                styles.add(new HubPayloads.NameStyle(online.getUUID(), parts[0], parts[1],
+            // The icon replaces only a role group's prefix (RoleIcons.look); another group's stays after it.
+            var look = net.ledok.eden_ld.chat.RoleIcons.look(online, parts[0]);
+            var icon = look.icon();
+            // The shown title (1.3.134): clients draw it above the head, on hover cards and friends' cards.
+            String title = net.ledok.eden_ld.hub.title.Titles.shown(server, online.getUUID());
+            if (icon != null || !parts[0].isEmpty() || !parts[1].isEmpty() || guild != null || nameColor != null
+                    || !title.isEmpty()) {
+                styles.add(new Shown(online.getUUID(), look.prefix(), parts[1],
                         guild != null ? guild.tag : "", guild != null ? guild.color : 0,
-                        nameColor != null ? nameColor.getValue() : -1));
+                        nameColor != null ? nameColor.getValue() : -1, icon, title));
             }
         }
-        HubPayloads.NameStyles payload = new HubPayloads.NameStyles(styles);
+        java.util.Map<String, HubPayloads.NameStyles> byLocale = new java.util.HashMap<>();
         for (ServerPlayer online : server.getPlayerList().getPlayers()) {
+            HubPayloads.NameStyles payload = byLocale.computeIfAbsent(net.ledok.eden_ld.chat.RoleIcons.locale(online),
+                    locale -> new HubPayloads.NameStyles(styles.stream().map(style -> new HubPayloads.NameStyle(
+                            style.uuid(), style.prefix(), style.suffix(), style.guildTag(), style.guildColor(),
+                            style.nameColor(),
+                            style.icon() == null ? "" : Character.toString(style.icon().emoji().codepoint()),
+                            style.icon() == null ? "" : net.ledok.eden_ld.chat.RoleIcons.shortName(
+                                    style.icon().entry(), locale), style.title())).toList()));
             ServerPlayNetworking.send(online, payload);
         }
     }
@@ -937,7 +956,8 @@ public final class HubServer {
                 HubSettings.intSetting(server, player.getUUID(), HubSettings.CHAT_NOTIFY),
                 HubSettings.chatMutes(server, player.getUUID()),
                 HubSettings.duels(server, player.getUUID(), HubSettings.DUELS_SKIP_LOSS_WARNING),
-                HubSettings.duels(server, player.getUUID(), HubSettings.DUELS_PERSONAL_CHALLENGES)));
+                HubSettings.duels(server, player.getUUID(), HubSettings.DUELS_PERSONAL_CHALLENGES),
+                HubSettings.tabShows(server, player.getUUID())));
         // Only with Xaero's minimap on the server: otherwise the map switches would do nothing.
         if (net.ledok.eden_ld.compat.xaero.XaeroHook.LOADED
                 && ServerPlayNetworking.canSend(player, HubPayloads.MapSharingData.TYPE)) {
@@ -962,7 +982,9 @@ public final class HubServer {
             return;
         }
         boolean changed = HubSettings.set(server, player.getUUID(), change.key(), change.value());
-        if (changed && (HubSettings.PARTY_INVITES_FROM.equals(change.key()) || HubSettings.SHOW_GUILD_TAG.equals(change.key()))) {
+        // A new hub language: role icons' hovers (name styles) follow it.
+        if (changed && (HubSettings.PARTY_INVITES_FROM.equals(change.key()) || HubSettings.SHOW_GUILD_TAG.equals(change.key())
+                || HubSettings.HUB_LANGUAGE.equals(change.key()))) {
             // Who may invite this player changed: everyone's candidate lists and buttons follow.
             syncParties(server);
             syncNameStyles(server);

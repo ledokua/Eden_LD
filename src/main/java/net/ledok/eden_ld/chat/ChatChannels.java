@@ -345,35 +345,41 @@ public final class ChatChannels {
 
         ChatStyle.Content content = ChatStyle.content(sender, text);
         Component senderLine = ChatStyle.senderLine(sender, channel);
-        ChatType.Bound bound = ChatType.bind(CHAT_TYPE, server.registryAccess(), senderLine);
+        ChatType.Bound plainBound = ChatType.bind(CHAT_TYPE, server.registryAccess(), RoleIcons.plain(senderLine));
         if (signed != null) {
             // The signed text stays verifiable; clients show the styled (and prefix-free) text.
             PlayerChatMessage shown = content.decorated() || !text.equals(signed.signedContent())
                     ? signed.withUnsignedContent(content.component()) : signed;
             OutgoingChatMessage outgoing = OutgoingChatMessage.create(shown);
+            // The sender's role icon hover in each reader's language (RoleIcons): one bound per language.
+            Map<String, ChatType.Bound> bounds = new java.util.HashMap<>();
             for (ServerPlayer recipient : recipients) {
-                recipient.sendChatMessage(outgoing, sender.shouldFilterMessageTo(recipient), bound);
+                ChatType.Bound forReader = bounds.computeIfAbsent(RoleIcons.locale(recipient), locale ->
+                        ChatType.bind(CHAT_TYPE, server.registryAccess(), RoleIcons.localize(senderLine, locale)));
+                recipient.sendChatMessage(outgoing, sender.shouldFilterMessageTo(recipient), forReader);
             }
             if (channel == Channel.GLOBAL) {
                 // Other mods' chat listeners — Minestar's Discord bridge among them — see GLOBAL only,
                 // as Discord should read it: no "!g", and :name: emojis as <:name:id>.
                 String forDiscord = net.ledok.eden_ld.chat.emoji.EmojiRegistry.toDiscord(
-                        ChatFormat.toDiscord(ChatStyle.expandShortcuts(sender, text), ChatStyle.formatOptions()));
+                        ChatFormat.toDiscord(ChatStyle.expandShortcuts(sender, RoleIcons.stripForeign(text, sender)),
+                                ChatStyle.formatOptions()));
                 PlayerChatMessage relayed = forDiscord.equals(signed.signedContent()) ? shown
                         : PlayerChatMessage.unsigned(sender.getUUID(), forDiscord);
-                ServerMessageEvents.CHAT_MESSAGE.invoker().onChatMessage(relayed, sender, bound);
+                ServerMessageEvents.CHAT_MESSAGE.invoker().onChatMessage(relayed, sender, plainBound);
             }
         } else {
             Component line = Component.empty().append(senderLine).append(content.component());
             for (ServerPlayer recipient : recipients) {
-                recipient.sendSystemMessage(line);
+                recipient.sendSystemMessage(RoleIcons.localize(line, RoleIcons.locale(recipient)));
             }
         }
         if (channel == Channel.GLOBAL) {
             // For players joining later: the recent Global chat (Settings may hide it, like any Global line).
             ChatHistory.add(Component.empty().append(senderLine).append(content.component()));
         }
-        server.logChatMessage(content.component(), bound,
+        // The console reads role icons as "[Role]" (RoleIcons.plain), not a private-use character.
+        server.logChatMessage(content.component(), plainBound,
                 channel == Channel.GLOBAL ? null : channel.name().toLowerCase(Locale.ROOT));
 
         if (EdenLD.CONFIG.chat.mention_sound) {
@@ -548,13 +554,18 @@ public final class ChatChannels {
 
     /**
      * A system broadcast of {@code message} (the console logs it, other mods hear it as usual),
-     * each player's copy made by {@code copy}.
+     * each player's copy made by {@code copy}, role icons' hovers in their language. The console and other mods get
+     * role icons as "[Role]" text ({@link RoleIcons#plain}).
      */
     private static void broadcastTo(MinecraftServer server, Component message,
                                     java.util.function.Function<ServerPlayer, Component> copy) {
         announcing = true;
         try {
-            server.getPlayerList().broadcastSystemMessage(message, copy, false);
+            server.getPlayerList().broadcastSystemMessage(RoleIcons.plain(message),
+                    player -> {
+                        Component shown = copy.apply(player);
+                        return shown == null ? null : RoleIcons.localize(shown, RoleIcons.locale(player));
+                    }, false);
         } finally {
             announcing = false;
         }

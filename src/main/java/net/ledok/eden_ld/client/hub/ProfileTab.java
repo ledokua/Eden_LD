@@ -179,6 +179,15 @@ final class ProfileTab {
             nameLine.item(pill(tr("prime"), PRIME));
         }
         names.item(nameLine);
+        // Their title under the name (1.3.134), on a dark plate like above their head: title colors are made for that.
+        Component title = ClientTitles.render(data.title());
+        if (title != null) {
+            Flex plate = Flex.row().padding(Insets.of(2, 4, 1, 4)).alignItems(Align.CENTER);
+            plate.sizing(Sizing.content(), Sizing.content());
+            plate.background(rect -> Shapes.roundRect(0, 0, rect.width(), rect.height(), 3).fill(0x90000000));
+            plate.item(TextNode.of(title).color(0xFFFFFFFF).shadow(true));
+            names.item(plate);
+        }
         Flex tags = Flex.row().gap(4).alignItems(Align.CENTER);
         boolean anyTag = false;
         if (!data.group().isEmpty()) {

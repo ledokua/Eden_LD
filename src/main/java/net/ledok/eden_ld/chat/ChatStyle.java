@@ -25,8 +25,8 @@ import java.util.regex.Pattern;
 /**
  * How Eden's chat looks (it replaces Styled Chat). A player's display name everywhere the
  * server names them (chat, death and join messages, advancements) is
- * {@code prefix + name + suffix}: LuckPerms prefix/suffix, the name in its group's color
- * (meta {@code eden_ld.name_color}, else config). A chat line is
+ * {@code prefix + name + suffix}: LuckPerms prefix/suffix (a role icon, {@link RoleIcons}, in place of the prefix),
+ * the name in its group's color (meta {@code eden_ld.name_color}, else config). A chat line is
  * {@code [channel] [TAG] displayName » message} (the channel tag switches channel on click);
  * the message takes {@code eden_ld.chat_color}, and {@code :name:} Discord emojis
  * and gets clickable links and "@name" mentions.
@@ -78,7 +78,16 @@ public final class ChatStyle {
                 LuckPermsCompat.onUserDataChange(NAMES::clear));
         // Once they're out of the player list (review finding 91: removed on DISCONNECT, the name came straight back
         // with the "left the game" line); a rejoin in between keeps the new session's.
-        net.ledok.eden_ld.hub.HubServer.onLeft((server, id) -> NAMES.remove(id));
+        net.ledok.eden_ld.hub.HubServer.onLeft((server, id) -> {
+            NAMES.remove(id);
+            RoleIcons.forget(id);
+        });
+        // A changed client language reaches the hub's role hovers (RoleIcons).
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(server -> {
+            if (server.getTickCount() % 40 == 0) {
+                RoleIcons.checkLocales(server);
+            }
+        });
     }
 
     /**
@@ -104,11 +113,20 @@ public final class ChatStyle {
         return cached.styled().copy();
     }
 
+    /** Every cached name styled again on next use (a role icon became drawable or stopped being; see RoleIcons). */
+    public static void forgetNames() {
+        NAMES.clear();
+    }
+
     /** Gone or going: disconnected, or the connection closed while they are still in the player list. */
     private static boolean leaving(ServerPlayer player) {
         return player.hasDisconnected() || player.connection == null || !player.connection.isAcceptingMessages();
     }
 
+    /**
+     * A role icon ({@link RoleIcons}) goes first and stands in for the LuckPerms prefix when that prefix comes from a
+     * role group; another group's prefix stays after the icon. The suffix stays.
+     */
     private static Component styledName(ServerPlayer player, Component vanilla) {
         String[] parts = LuckPermsCompat.prefixSuffix(player);
         MutableComponent name = vanilla.copy();
@@ -116,10 +134,15 @@ public final class ChatStyle {
         if (color != null && vanilla.getStyle().getColor() == null) {
             name.withStyle(style -> style.withColor(color));
         }
-        if (parts[0].isEmpty() && parts[1].isEmpty()) {
+        RoleIcons.Look look = RoleIcons.look(player, parts[0]);
+        if (look.icon() == null && look.prefix().isEmpty() && parts[1].isEmpty()) {
             return name;
         }
-        return Component.empty().append(LegacyText.parse(parts[0])).append(name).append(LegacyText.parse(parts[1]));
+        MutableComponent styled = Component.empty();
+        if (look.icon() != null) {
+            styled.append(RoleIcons.prefix(look.icon()));
+        }
+        return styled.append(LegacyText.parse(look.prefix())).append(name).append(LegacyText.parse(parts[1]));
     }
 
     /**
@@ -391,6 +414,10 @@ public final class ChatStyle {
             if (matcher.group(3) != null || matcher.group(5) != null) {
                 // A pasted emoji image link: the emoji (fetched as a guest before delivery).
                 EmojiRegistry.Emoji emoji = EmojiRegistry.byId(matcher.group(3) != null ? matcher.group(3) : matcher.group(5));
+                if (emoji != null && !EmojiRegistry.canUse(sender, emoji)) {
+                    // A role icon (or a locked group's emoji) the sender may not use stays a link.
+                    emoji = null;
+                }
                 out.append(text.substring(last, matcher.start()));
                 out.append(emoji != null ? EmojiRegistry.glyph(emoji)
                         : ChatLinks.link(matcher.group(2) != null ? matcher.group(2) : matcher.group(4)));
@@ -415,6 +442,15 @@ public final class ChatStyle {
                 if (emoji == null) {
                     emoji = matcher.group(8) != null ? EmojiRegistry.glyphForName(matcher.group(8), sender)
                             : EmojiRegistry.glyphForCharacter(matcher.group(9).codePointAt(0), sender);
+                }
+                if (emoji == null && matcher.group(9) != null
+                        && EmojiRegistry.byCodepoint(matcher.group(9).codePointAt(0)) != null) {
+                    // A server emoji's character the sender may not use (a role icon, a locked group's): dropped, since
+                    // Eden clients would draw it as plain text too.
+                    out.append(text.substring(last, matcher.start()));
+                    last = matcher.end();
+                    decorated = true;
+                    continue;
                 }
                 if (emoji == null) {
                     continue;

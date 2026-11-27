@@ -677,8 +677,8 @@ runs as the server when the card is clicked (without it, the player is told ther
 
 ### Wardrobe
 
-Everything a player can wear, by category — **Backgrounds** and **Hub themes** for now (built to
-take character cosmetics later) — filtered **All · Owned · Shop**. Each card shows the picture (a
+Everything a player can wear, by category — **Backgrounds**, **Hub themes** and **Titles** (1.3.134, see
+[Titles](#titles); built to take character cosmetics later) — looks filtered **All · Owned · Shop**. Each card shows the picture (a
 drawn preview for themes) and **Worn ✔**, **Owned**, its price, or 🔒. Clicking one opens it big:
 
 - **Wear** it (backgrounds can be **taken off**), or **Buy** it when it's for sale (prices and who
@@ -686,6 +686,182 @@ drawn preview for themes) and **Worn ✔**, **Owned**, its price, or 🔒. Click
 - **Gift…** anything that has a price: type a player's name and an optional note; the giver pays,
   the other player gets it unlocked at once (online or not) and a mail — in their language — saying
   who it's from. Refused when they already have it, for yourself, or for unknown names.
+
+**Where wardrobes live (1.3.134).** What each player owns and picked, and the sale rules, are kept in their own
+folder **outside the world**, so a new world or a season wipe keeps them (the beta's wardrobes in `hub.dat` are no
+longer read — dropped, no migration). Default: `eden_ld_wardrobe/` in the server root, next to `world/` and `mods/`:
+
+```
+eden_ld_wardrobe/
+  README.txt               what the folder is and how to move it (written once)
+  players/<uuid>.json      per player: owned + picked, one block per type
+  themes/rules.json        hub themes: open/locked, groups, hidden, price (Moderation → Customization)
+  backgrounds/rules.json   profile backgrounds: the same
+  titles/definitions.json  title definitions (any other titles/*.json is merged in; see Titles)
+  grants/                  bulk title grant lists (.txt); applied lists move to grants/done/
+  grants/pending-by-name.json  titles given to names the server has never seen, until their next join
+```
+
+A player file is small, readable JSON (`name` is only for staff; the uuid in the file name counts):
+
+```json
+{
+  "name": "Le_Dok",
+  "themes":      { "owned": ["eden_ld:dark"],   "selected": "eden_ld:dark" },
+  "backgrounds": { "owned": ["eden_ld:aurora"], "selected": "eden_ld:aurora" },
+  "titles":      { "owned": ["beta_autumn_2026"], "active": "beta_autumn_2026", "passive": [] }
+}
+```
+
+(`titles.unseen` lists titles given while the player was offline that they haven't been told about yet; it empties at
+their next join.)
+
+Blocks a newer Eden adds are kept when an older one rewrites the file. A rule file maps each id to
+`{"locked", "groups", "hidden", "price"}`; it is read at the start and again on `/reload`, and written whenever staff
+change a rule.
+
+- **Loading and saving:** a player's file is read off the server thread when they join (their hub theme follows a
+  moment later) or when someone needs it (a gift, a staff unlock, their profile or card). Changes are written by a
+  background writer (temp file + move, so a file is never half-written): at most every 5 s while online, at once for
+  offline players, and always at leave and at the server stop. A write that fails (full disk, I/O error) is logged and
+  tried again every 5 s; what still fails at the stop is listed in the log. Gifts and
+  `/hub theme|background unlock|lock` work for offline players.
+- **Missing folder:** created empty at the start (everyone has the free looks only). **Missing player file:** they own
+  nothing yet; the file appears with their first change.
+- **Broken player file** (not valid JSON or not a wardrobe): renamed to `<uuid>.json.broken-<millis>` and logged as an
+  ERROR; that player has the defaults and nothing is written for them until the next start. Fix the file and rename it
+  back with the server stopped. **A disk error** reading it (I/O error, permissions) leaves the file where it is, with
+  the same in-memory defaults and no writes. While a player's wardrobe can't be saved, buying, gifting to them and staff
+  unlocks/locks are **refused** (a paid one is refunded), so nobody pays for a look that is gone at the restart.
+- **Broken `rules.json`:** renamed the same way at the start (no rules of that kind until it is fixed); a single bad
+  entry is skipped with a warning and the others apply. A disk error leaves the file alone and staff rule changes of
+  that kind are refused until a `/reload` reads it. On `/reload` an unusable file keeps the rules in use, and a kind
+  staff changed during the reload keeps their change.
+- **Config:** `config/eden_ld/wardrobe.json` → `folder` (default `"eden_ld_wardrobe"`): relative to the server root or
+  an absolute path; read at the start only. One running server per folder. If `wardrobe.json` itself can't be read,
+  the server does **not** fall back to the default folder: wardrobes aren't loaded or saved that session and sales,
+  gifts and unlocks are refused (ERROR in the log).
+
+**Moving it between seasons or worlds:** stop the server, copy `eden_ld_wardrobe/` to the new server root (or leave
+it where it is when only `world/` changes), start. Nothing in `world/` is needed. Keep it in the usual backups; to start
+everyone's wardrobe empty on purpose, move the folder away (e.g. to `backup/`) before the start. Edit player files only
+while the server is stopped (a running server writes over them).
+
+### Titles
+
+(1.3.134) A **title** is a short formatted text such as «Архітектор Едему · Осінь 2026», given for contests, events
+and seasons. A player can own many: they **show one** (or none) and may put others into **passive slots**. Titles can
+carry buffs (attribute modifiers): the shown title's `active` effects, and each slotted title's `passive` effects.
+
+**Where they show:** a smaller line above the player's name tag (only where the name tag shows; dimmed and hidden
+behind blocks while sneaking, like the name), under the name on their profile page and hover card, after the name on
+Friends-tab cards (smaller), and in the tab list for players who chose *Title* there. Never in chat. Each viewer reads
+titles in their hub language (Settings → Visual), else their game language; unknown languages fall back to `en_us`.
+
+**Wardrobe → Titles:** every owned title in its own look, its description and effects ("When shown: +3 Block
+Interaction Range", "In a passive slot: +1 …"), **Show / Hide**, and **Put in a passive slot / Take out of the slot**
+with the slots used (`Passive slots: 2 / 5`). A title can't be shown and slotted at once (showing a slotted one takes it
+out of its slot). The server checks every pick (owned, defined, free slot).
+
+**Definitions:** `eden_ld_wardrobe/titles/definitions.json`; every other `titles/*.json` (except `rules.json`, kept
+for sale rules later) is merged in, `definitions.json` first, then by file name (a later file wins a repeated id, with
+a warning). Read at the start and on `/reload`, off the server thread. The first start with a wardrobe folder writes
+the approved autumn 2026 titles into `definitions.json` when `titles/` has no `.json` yet, and leaves
+`titles/.defaults-written`: while that marker exists they are never written again (deleting the titles on purpose
+keeps them deleted). Only the effects that really apply (known, allowed attributes) are sent to clients and listed.
+
+```json
+{
+  "base_contest_autumn_2026_1": {
+    "name": { "uk_ua": "Архітектор Едему · Осінь 2026", "en_us": "Architect of Eden · Autumn 2026" },
+    "description": { "uk_ua": "1 місце «Конкурсу баз», осінь 2026", "en_us": "1st place, «Base contest», autumn 2026" },
+    "format": { "color": "#f0c040", "bold": false },
+    "active":  [ { "attribute": "minecraft:player.block_interaction_range", "amount": 3.0 } ],
+    "passive": [ { "attribute": "minecraft:player.block_interaction_range", "amount": 1.0 } ],
+    "sort": 10
+  },
+  "beta_autumn_2026": {
+    "name": { "uk_ua": "Бета Едему · Осінь 2026", "en_us": "Eden Autumn beta 2026" },
+    "description": { "uk_ua": "+0.33 удачі (~5% більше здобичі)", "en_us": "+0.33 Luck (~5% more loot)" },
+    "format": { "gradient": ["#5fd068", "#ff9a3c"] },
+    "active": [ { "attribute": "minecraft:generic.luck", "amount": 0.33, "operation": "add_value" } ],
+    "sort": 20
+  }
+}
+```
+
+- **id**: lowercase `a-z 0-9 _ . - /`, up to 64. Season titles get their own ids with the season in the name
+  («<Title> · <Season> <Year>», e.g. `base_contest_winter_2026_1`).
+- **name** (required) and **description** (optional): `{ "uk_ua": …, "en_us": … }`, or one string for every language.
+  Names longer than 36 visible characters are cut (a warning in the log); descriptions at 256.
+- **format**, one of three:
+  - `{ "color": "#rrggbb" }` with optional `"bold"`, `"italic"`, `"underlined"`;
+  - `{ "gradient": ["#5fd068", "#ff9a3c"] }` — 2 to 4 colors spread over the letters (the flags work too);
+  - `{ "legacy": "&6&l" }` — LuckPerms-style codes (`&c`, `&l`, `&#rrggbb`, tags like `<#ff8800>`) put before the
+    name, or around it with `{name}`: `"&#f0c040✦ &e{name}"`.
+  No format: plain text.
+- **active** / **passive**: effects `{ "attribute": id, "amount": number, "operation": "add_value" |
+  "add_multiplied_base" | "add_multiplied_total" }` (`add_value` when left out; an id without a namespace means
+  `minecraft:`). An unknown attribute, or one not in `config/eden_ld/wardrobe.json` → `title_attributes` when that list
+  isn't empty (it is empty = every attribute allowed, LeDok), is logged and left out. Block reach is
+  `minecraft:player.block_interaction_range` (placing and breaking). The shipped titles never touch
+  `minecraft:player.entity_interaction_range` (melee reach), but every attribute is allowed: **a title someone gives
+  `entity_interaction_range` changes melee reach, PvP included** (list allowed attributes in `title_attributes` to
+  rule that out). Luck (`minecraft:generic.luck`) always `add_value` (its base is 0, so a multiplied one does
+  nothing). A title raising `generic.max_health` keeps the player's health over a relog or respawn (the part the
+  login cut off goes back; full after a death).
+- **sort**: lower first in lists (then by id).
+- A broken title is skipped with a warning and the rest load; a file that isn't JSON is skipped at the start, and on
+  `/reload` the titles in use stay until it is fixed.
+- A title removed from the files stays owned, but isn't shown or applied (and frees its slot) until it is back.
+
+The autumn 2026 titles (written at the first start): `base_contest_autumn_2026_1` (gold, active +3 / passive +1
+block reach), `_2` «Майстер будівель» (silver, +2 / +0.5), `_3` «Будівничий Едему» (bronze, +1.5 / +0.5),
+`base_contest_autumn_2026_entrant` (grey, active +0.5), `beta_autumn_2026` (gradient green → orange, active +0.33
+luck ≈ 5% more loot). **The reach values of places 2 and 3 are proposals: LeDok can change them in the file and
+`/reload`.**
+
+**Effects** are attribute modifiers with stable ids (`eden_ld:title/<id>/active/<n>`, `…/passive/<n>`), transient (not
+saved with the player), so they never stack twice. They go on at the join (once the wardrobe file is read), after a
+respawn, on every change and on `/reload`, and come off when a title is hidden, unslotted, taken, or its definition
+removed. At a login or respawn any `eden_ld:title/…` modifier another mod saved on the player (even a permanent one)
+is removed first. They stay on everywhere — rentals, ranked duels and runs too (LeDok).
+
+**Passive slots:** 5, or the LuckPerms meta `eden_ld.title_passive_slots` (e.g. Prime 10; see
+[LUCKPERMS.md](docs/LUCKPERMS.md)). When the number drops (Prime ends) the extra titles stay listed but only the first
+ones work, until it rises again.
+
+**Giving** (`eden_ld.admin.titles`, op 2 without LuckPerms): `/eden title give|take <player> <id>`,
+`/eden title list [player]`, `/eden title set <player> active <id|none>`, `/eden title grants apply`. A player is a
+name (online, or known to this server's user cache — never a Mojang lookup) or a uuid (anyone: offline and never-seen
+players' files are written); `give`/`take` also take a selector (`@p`, online players). `give` to a name the server
+has never seen is **remembered** (`grants/pending-by-name.json`) and becomes theirs at that name's **next join**
+(whoever joins with that name; `take <name> <id>` cancels it, `list <name>` shows it). The server rewrites that file
+whole on every change, so edit it by hand only while the server is stopped. A player whose wardrobe file can't be read
+this session (README → Wardrobe) is never given or changed: the command answers in red, and a name's waiting grants
+stay waiting. Other mods: [API.md](API.md) → Wardrobe titles.
+
+**Bulk grant lists** (e.g. every beta player): a `.txt` file in `eden_ld_wardrobe/grants/`:
+
+```
+# beta_autumn_2026.txt — the title id from the file name, or from a "title:" line
+title: beta_autumn_2026
+0f3c2a6e-…-uuid  Le_Dok      (a uuid, with or without dashes; the name after it only helps staff)
+Demanis                      (a name alone: known players by name, else remembered for their next join)
+```
+
+Applied at every start and with `/eden title grants apply` (one run at a time): idempotent (owning it already is
+skipped), a summary per list in the log (`given / had it / remembered by name / not saveable now / bad lines`), then
+the list moves to `grants/done/` (the command says whether the move worked). Players whose wardrobe can't be saved
+right now get nothing; their lines go to a new `grants/<list>-retry-<time>.txt` to apply again later. A list for a
+title that isn't defined stays in `grants/` with an error. Lists can be dropped in before a season opens (no world
+needed).
+
+**Telling the player:** a chat line and a toast — «Ви отримали титул «…»! Оберіть його в Гардеробі.» — at once when
+online, else a few seconds after their next join.
+
+**Payloads (server and pack together):** `wardrobe_data` (+ titles), `profile_data` (+ shown title), `name_styles`
+(+ shown title), new `title_defs` (S2C, join and reload), `title_action` (C2S), `title_received` (S2C).
 
 ### Ranked PvP
 
@@ -1018,9 +1194,9 @@ which is set in the [Moderation window](#moderation-window)'s **Customization** 
 everyone (Twilight and Old Parchment until changed), or locked — then open to chosen LuckPerms groups,
 **hidden** from other players' lists (the default) or shown to them locked, and **for sale** when it
 has a price: the player clicks it, sees a big preview and "spend N LC on it?", and it's theirs (and
-on their profile) once paid. Per player, `/hub background unlock <players> <background>` /
+on their profile) once paid. Per player, `/hub background unlock <player> <background>` /
 `/hub background lock …` (`eden_ld.admin.backgrounds`; OPs by default) still work — e.g. a shop
-item.
+item — for offline players too (by name or uuid). Who owns what is kept in the [wardrobe folder](#wardrobe).
 
 **Making a background** works like a hub theme — a JSON file per background
 (`background.json`, may be just `{}`) in the background's folder of pictures,
@@ -1056,9 +1232,10 @@ from login). Who may use which is set like backgrounds, in the Moderation window
 **Customization → Hub themes** tab: open to everyone (Parchment and Dark until changed), or locked —
 then open to chosen LuckPerms groups, hidden from the picker or shown there with 🔒, and **for
 sale** when it has a price: the player picks it in Settings → Visual, sees a preview and "spend N
-on it?", and it's theirs (and on) once paid. Per player: `/hub theme unlock <players> <theme>` /
-`/hub theme lock <players> <theme>` (`eden_ld.admin.themes`; OPs by default), e.g.
-`/hub theme unlock @p eden_ld:stone_tablet` as a quest or shop reward.
+on it?", and it's theirs (and on) once paid. Per player: `/hub theme unlock <player> <theme>` /
+`/hub theme lock <player> <theme>` (`eden_ld.admin.themes`; OPs by default), e.g.
+`/hub theme unlock @p eden_ld:stone_tablet` as a quest or shop reward (offline players by name or uuid too). Owned and
+picked themes are kept in the [wardrobe folder](#wardrobe), outside the world.
 
 **Making a theme** needs only a resource pack (ship it with the modpack) — sizes and details for
 themes and profile backgrounds in [docs/THEMES.md](docs/THEMES.md):
@@ -1100,6 +1277,7 @@ a setting moved off its default gets a small reset arrow beside it (its tooltip 
   - **Allow party invites from** — *Anyone* (default), *Friends* (Minestar friends only; shown
     when Minestar is installed), or *No one*. Enforced for the hub and `/invite` alike.
   - **Show guild tag** — your `[TAG]` in chat, the tab list and above your head (off by default).
+  - **In the player list show** — *Guild tag* (default) or *Title*: what the tab list shows beside your name.
   - **Who can see my profile** — *Anyone* (default), *Friends*, or *No one*; others' Profile
     buttons follow it (you always see your own).
   - **Duels** (shown when Duels_LD is installed; Duels reads them through `EdenSettingsApi`):
@@ -1148,6 +1326,12 @@ a setting moved off its default gets a small reset arrow beside it (its tooltip 
   - **Notification style** — *Badge* (default), *Glow*, or *Badge and glow*.
   - **Notification color** — *Theme* (the theme's `notification` color; parchment's is red) or
     red, orange, yellow, green, cyan, blue, purple, pink.
+  - **Gear level badge** (Items) — loot gear shows its Dungeon Difficulty power level as a small "Lv. N" in the
+    bottom-left corner of its icon, in the inventory, chests and other container screens (not the hotbar, not EMI);
+    nothing on crafted or vanilla items. Colored by the gear's tier from the pack's loot tags
+    `falleneden:gear/<weapons|armor|jewelry|relics>/tier_0…5` (the gear-tier page's palette lightened for gray slots: 0 `#B8BCC3`,
+    1 `#B0BFCE`, 2 `#76D4DB`, 3 `#D6AEC9`, 4 `#C2ACF0`, 5 `#F4BE82`); gear in no tier tag takes its name's color. On by default;
+    a display preference of this computer, kept in `config/eden_ld/client.json` (not on the server).
 
 ### Friends
 
@@ -1403,6 +1587,39 @@ narrator, other mods). What it adds:
 - Typed chat stays signed player chat (reportable, "secure chat" compatible).
 
 **Format**: `[channel] [GUILD TAG] prefix Name suffix » message` (no guild tag in guild chat)
+- **Role icons** (1.3.134): staff and Prime show a small icon — a Discord emoji, one text line tall —
+  **instead of** their LuckPerms prefix, in chat, the tab list, the hub's names and above their head;
+  hovering it (chat, the hub's chat panels) names the role in the reader's language (hub language, else
+  the game's), and the Friends tab's hover card says it after the status. Set in `chat.json` →
+  `role_icons`, a list in priority order (the first entry whose LuckPerms group the player is in wins;
+  inherited groups count, so keep the highest role first):
+  ```json
+  "role_icons": [
+    { "group": "admin", "emoji": "1483920627651051620", "name": { "uk_ua": "Адміністратор", "en_us": "Admin" } },
+    { "group": "moderator", "emoji": "1483920589575159912", "name": { "uk_ua": "Модератор", "en_us": "Moderator" } },
+    { "group": "helper", "emoji": "1483920544377077771", "name": { "uk_ua": "Помічник", "en_us": "Helper" } },
+    { "group": "prime", "emoji": "1227381931973414963", "name": { "uk_ua": "Prime", "en_us": "Prime" } }
+  ]
+  ```
+  `emoji` is a Discord custom emoji id (Copy Emoji ID). It doesn't have to be in `emoji.json`: an id that
+  isn't listed is fetched as a guest emoji at start, kept for good and sent to every player. Until its image
+  is ready (or when Discord has none) the player keeps their text prefix. The icon replaces the prefix only
+  when the prefix comes from a group listed in `role_icons` (LuckPerms tells where it is inherited from); a
+  prefix from any other group (e.g. a `[YT]` youtuber prefix on a Prime player) stays, after the icon. Groups
+  without an icon (e.g. media) keep their text prefix; the suffix always stays. Normal players: no icon.
+  Changes need a restart. Players without Eden on their client see an empty box instead of the icon.
+  - **Nobody poses as staff**: a role icon's emoji (by `:name:`, its character or a pasted emoji link) works in
+    chat, DMs and the hub's party/guild chat only for members of its group, and stays out of everyone else's
+    picker and favorites (a refused character is dropped, a link stays a link). Discord lines never show one.
+    Guild and party names, MOTDs and notes refuse role icons ("illegal characters"); DM group names drop the
+    ones the creator may not use. Note: `:diamondsword:` (the Prime icon) is now Prime-only too. Text Eden
+    doesn't handle (signs, books, renamed items) can still carry the raw character.
+  - **Hover language**: in the reader's language for Eden's chat channels, the recent chat on join, deaths,
+    advancements, joins/leaves and Discord lines, and the hub; text other mods or vanilla send (`/msg`,
+    `/say`, `/me`, command feedback) shows the English hover. The hub follows a changed game language within
+    a few seconds.
+  - **Console and Discord bridge** read the icon as `[Admin]` (English role name) instead of the icon's
+    private-use character, for chat lines, deaths, advancements and joins/leaves.
 - **Name**: LuckPerms prefix and suffix around the name, drawn in its group's color. Prefixes take
   `&` codes, `&#rrggbb` and TAB-style tags — `<#ff8800>[A]</#ff8800>`, gradients
   `<#ffffff>…</#ffff00>`, `<red>`, `<b>` (see [docs/LUCKPERMS.md](docs/LUCKPERMS.md)). The same
@@ -1567,9 +1784,14 @@ narrator, other mods). What it adds:
 ### Tab list
 
 Eden also replaces **Styled Player List** (remove it — the log warns while it's installed):
-- **Names** as in chat: `[GUILD TAG] prefix Name suffix` — the guild tag only for players who
-  turned on Settings → Show guild tag (`tab_list.guild_tags` turns it off for everyone), the
-  name in its group color (`eden_ld.name_color`).
+- **Names** as in chat: `[GUILD TAG] prefix Name suffix` (a role icon in place of the prefix, see *Chat*) —
+  the guild tag only for players who turned on Settings → Show guild tag (`tab_list.guild_tags` turns it off for
+  everyone), the name in its group color (`eden_ld.name_color`).
+- **Guild tag or title** (1.3.134): each player picks what the list shows beside their name — Settings →
+  Privacy → **In the player list show**: *Guild tag* (default; still only with Show guild tag on) or *Title*
+  (their shown [title](#titles) after the name, in its format; with no title to show, the guild tag as for *Guild
+  tag*). The tab list name is one component for every viewer,
+  so the server writes the title in English and marks it; each Eden client swaps it for the viewer's language.
 - **Sorted by rank**, highest first, then by name (spectators stay at the bottom). The rank is
   the weight of the player's highest-weight LuckPerms group, or the meta `eden_ld.tab_weight`
   when set:
@@ -1618,7 +1840,8 @@ a broken one shows nothing and says so in the log. Needs Eden on the client (it'
 ## Configuration
 
 **World data** (per world, saved by the server) lives in **`<world>/data/eden_ld/`**:
-`hub.dat` (per-player hub data: settings and themes, daily quests, activity stats), `guilds.dat` (guilds,
+`hub.dat` (per-player hub data: settings, daily quests, activity stats; owned and picked themes and backgrounds
+moved to the [wardrobe folder](#wardrobe) outside the world in 1.3.134), `guilds.dat` (guilds,
 their banks, XP and quest boards), and `claim_times.dat` (OPAC claim times, only with Open Parties and Claims).
 Back up or move the folder as a whole, with the server stopped.
 
@@ -1749,7 +1972,8 @@ changed into the new files, then delete it). Below, each top-level key is the fi
     "emoji_favorites": 5,
     "sticker_favorites": 5,
     "rate_limit_messages": 6,
-    "rate_limit_seconds": 5
+    "rate_limit_seconds": 5,
+    "role_icons": [ { "group": "admin", "emoji": "1483920627651051620", "name": { "uk_ua": "Адміністратор", "en_us": "Admin" } }, "…" ]
   },
   "chat_system_only": {
     "keys": [],
@@ -1836,8 +2060,8 @@ is the player's name.
 | Command | Who | What |
 | --- | --- | --- |
 | `/hub` | any player | Opens the Eden Hub screen (same as the F4 key). |
-| `/hub theme unlock <players> <theme>` | `eden_ld.admin.themes` | Unlocks a hub theme (e.g. `eden_ld:stone_tablet`) for players. |
-| `/hub theme lock <players> <theme>` | `eden_ld.admin.themes` | Removes an unlocked theme (free themes stay). |
+| `/hub theme unlock <player> <theme>` | `eden_ld.admin.themes` | Unlocks a hub theme (e.g. `eden_ld:stone_tablet`) for a player: a name (online or known here) or uuid — offline players too, never a Mojang lookup (1.3.134) — or a selector (online players). |
+| `/hub theme lock <player> <theme>` | `eden_ld.admin.themes` | Removes an unlocked theme (free themes stay). |
 | `/hub profile` | any player | Opens the hub on your profile. |
 | `/hub mail` | any player | Opens the hub on the Mail tab (the website-purchases and unread-mail join messages link here). |
 | `/hub reports` | `eden_ld.admin.reports` | Opens the Moderation window on Reports (the staff chat lines about reports link here). |
@@ -1846,8 +2070,8 @@ is the player's name.
 | `/poll stop` | `eden_ld.admin.poll` | Ends the running poll now; everyone gets the result. |
 | `/poll vote <id> <n>` | everyone | What the poll's chat line's [answers] run. |
 | `/kits` | any player | With Kits_LD: opens the hub on the Kits tab (vanilla clients: Kits_LD's chat list). |
-| `/hub background unlock <players> <background>` | `eden_ld.admin.backgrounds` | Unlocks a profile background (e.g. `eden_ld:aurora`) for players. |
-| `/hub background lock <players> <background>` | `eden_ld.admin.backgrounds` | Removes an unlocked background (free ones stay). |
+| `/hub background unlock <player> <background>` | `eden_ld.admin.backgrounds` | Unlocks a profile background (e.g. `eden_ld:aurora`) for a player (name or uuid, offline too; or a selector). |
+| `/hub background lock <player> <background>` | `eden_ld.admin.backgrounds` | Removes an unlocked background (free ones stay). |
 | `/invite <player>` | any player | Invites to your party — or, when solo, starts one (created when they accept). |
 | `/ignore [player]` | any player | Ignores a player (online, or anyone who has played here) — see [Ignoring players](#ignoring-players); without a name, lists who you ignore. |
 | `/unignore <player>` | any player | Stops ignoring them (suggests the names on your list). |
@@ -1881,6 +2105,11 @@ is the player's name.
 | `/eden tutorial finish <players>` | `eden_ld.admin.tutorial`, console | Ends their tutorial: everything back, the finish spot. The guide's cleanup runs it last. |
 | `/eden tutorial status <player>` | `eden_ld.admin.tutorial` | Not started, in the tutorial, or finished. |
 | `/eden gamerule <dimension> [<rule>]` | `eden_ld.admin.world` | Shows a rule's value in that dimension and where it comes from, or lists everything the dimension changes. |
+| `/eden title give <player> <id>` | `eden_ld.admin.titles` | Gives a [title](#titles): a name or uuid (offline and never-seen players too; a name never seen is remembered until its next join), or a selector. |
+| `/eden title take <player> <id>` | `eden_ld.admin.titles` | Takes a title away (also from the shown spot and the slots), and cancels one waiting for that name's next join. |
+| `/eden title list [player]` | `eden_ld.admin.titles` | Every defined title (and grants waiting for a name), or a player's titles (★ shown, ◆ passive slot, ? not defined) and those waiting for that name. |
+| `/eden title set <player> active <id\|none>` | `eden_ld.admin.titles` | Sets which owned title a player shows, or none. |
+| `/eden title grants apply` | `eden_ld.admin.titles` | Applies the grant lists in `eden_ld_wardrobe/grants/` now (also done at every start). |
 | `/eden commands dump` | `eden_ld.admin.commands` | Writes every command on the server, by mod, with the op level each needs (and subcommands needing a different one) to `eden_ld-commands.md` in the server folder — for deciding what players get. |
 
 **Admin permissions.** A command with a node in "Who" is for players with that LuckPerms node;

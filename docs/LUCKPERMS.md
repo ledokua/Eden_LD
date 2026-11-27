@@ -106,6 +106,18 @@ one.
 The prefix shows in chat, the tab list and the hub's player names; a change shows within a
 second, no relog.
 
+### Role icons (Eden_LD 1.3.134)
+
+Admin, moderator, helper and Prime show a **role icon** (a Discord emoji, the role's name on hover) **instead of
+the prefix**. The icons are not LuckPerms meta: they come from `config/eden_ld/chat.json` → `role_icons`, a list of
+LuckPerms group → Discord emoji id + the role's name in Ukrainian and English (README → Chat). A player gets the icon
+of the first listed group they are in, directly or through a parent group. The icon replaces the prefix only when
+the prefix they get comes from a listed group (by where LuckPerms inherits it from); a prefix from another group
+(e.g. `media`, a youtuber group) stays and shows after the icon, and a player's own prefix (`/lp user … setprefix`)
+stays too. While an icon's image can't be loaded, the prefix shows alone. Moving a player in or out of a group
+switches the icon within a second, like a prefix. Keep the prefixes set anyway: they are the fallback, and other mods
+(placeholders, Discord bridges) may still read them.
+
 ## 3. Eden_LD meta keys
 
 Meta is a key with a value, set per group (or per player):
@@ -129,6 +141,7 @@ player wins over every group.
 | `eden_ld.sticker_favorites` | a number | `chat.sticker_favorites` (5) | Saved sticker slots. Level perks and `/emojis bonus` add on top. |
 | `eden_ld.daily_free_rerolls` | a number | `dailies.free_rerolls` (1) | Free daily quest rerolls per day. Level perks and `/dailies give-rerolls` add on top. |
 | `eden_ld.waystone_cooldown` | seconds | `hub.waystone_cooldown_seconds` (30) | Cooldown between hub waystone teleports; `0` = none. |
+| `eden_ld.title_passive_slots` | a number (0–64) | 5 | Passive title slots (Wardrobe → Titles, 1.3.134): how many owned titles besides the shown one give their passive effects. When it drops, the extra slotted titles stay listed but stop working until it rises again. |
 
 Examples:
 
@@ -141,6 +154,7 @@ Examples:
 /lp group prime meta set eden_ld.daily_free_rerolls 3
 /lp group prime meta set eden_ld.waystone_cooldown 10
 /lp group admin meta set eden_ld.waystone_cooldown 0
+/lp group prime meta set eden_ld.title_passive_slots 10
 lp group media meta set eden_ld.tab_weight 60
 lp group prime meta set economy_ld.auction_max_listings 25
 lp group default meta set xaero.pac_max_claims 20
@@ -179,7 +193,7 @@ them without OP, set to `false` an OP loses them. Changes apply live.
 
 | Node | Commands |
 | --- | --- |
-| `eden_ld.admin.themes` | `/hub theme unlock\|lock`, the Moderation window's Customization → Hub themes tab, and the player page's Unlocks tab |
+| `eden_ld.admin.themes` | `/hub theme unlock\|lock` (a player name or uuid, offline too, or a selector), the Moderation window's Customization → Hub themes tab, and the player page's Unlocks tab |
 | `eden_ld.admin.backgrounds` | `/hub background unlock\|lock`, the Moderation window's Customization → Backgrounds tab and the Unlocks tab |
 | `eden_ld.admin.emojis` | `/emojis reload`, `/emojis bonus …`, the Emojis tab and Server → Reload emojis |
 | `eden_ld.admin.dailies` | `/dailies give-rerolls`, `/dailies reset`, and the Dailies tab |
@@ -196,6 +210,7 @@ them without OP, set to `false` an OP loses them. Changes apply live.
 | `eden_ld.admin.reports` | Moderation → Reports (players' own reports, complaints and ideas from the hub's «Звернення» tab, and other mods' reports and suggestions): status, reply, `/hub reports`, and the chat lines about new and open ones |
 | `eden_ld.admin.poll` | Polls for every online player: `/poll start <seconds> "question" [answers]`, `/poll stop`, and Moderation → Polls (who voted what) |
 | `eden_ld.report.submit` | Not an admin node: filing from the hub's «Звернення» tab and `/report`. **On for everyone unless set to false** (take it away from a player who abuses it) |
+| `eden_ld.admin.titles` | `/eden title give\|take\|list\|set\|grants apply` (wardrobe titles, 1.3.134: give and take titles, offline players and names never seen too, and apply the grant lists in `eden_ld_wardrobe/grants/`). No Moderation section yet, so alone it doesn't open the Moderation window |
 | `eden_ld.admin.guild_chat` | Moderation → Guilds → Chat: reading a guild's stored chat (with `eden_ld.admin.guilds`; without it the sub-tab is hidden) |
 | `eden_ld.admin.*` | all of the above |
 
@@ -435,6 +450,7 @@ lp group prime meta set eden_ld.sticker_favorites 20
 lp group prime meta set eden_ld.daily_free_rerolls 3
 lp group prime meta set eden_ld.waystone_cooldown 10
 lp group admin meta set eden_ld.waystone_cooldown 0
+lp group prime meta set eden_ld.title_passive_slots 10
 lp group default meta set arenas_ld.raid_loot_rolls 2
 lp group default meta set arenas_ld.dungeon_loot_rolls 2
 lp group default meta set arenas_ld.arena_loot_rolls 2

@@ -83,7 +83,7 @@ assets/mypack/textures/gui/themes/frost/
 - Everything is optional: a theme can be only a palette over the parchment textures, or only
   textures. `name` defaults to the lang key `hub_theme.<ns>.<name>`.
 - Who may use it: Moderation → Customization → Hub themes (open, groups, hidden, price — like
-  backgrounds); per player: `/hub theme unlock <players> <id>`.
+  backgrounds); per player: `/hub theme unlock <player> <id>` (a name or uuid, offline too, or a selector).
 - Built in: `eden_ld:parchment` (default), `eden_ld:dark`, `eden_ld:stone_tablet`, and
   `eden_ld:overgrown` (Overgrown Ruins — the example of everything below).
 

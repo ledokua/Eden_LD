@@ -115,11 +115,13 @@ public final class ProfileServer {
             ServerPlayNetworking.send(viewer, empty(target, name, HubPayloads.ProfileData.PRIVATE));
             return;
         }
-        MinestarHook.fetchProfile(server, target, profile -> serverPlaytimeTicks(server, target, ticks -> {
-            if (!viewer.hasDisconnected()) {
-                ServerPlayNetworking.send(viewer, build(server, viewer.getUUID(), target, name, profile, ticks));
-            }
-        }));
+        // The background is in the target's wardrobe file, read first when they are offline and not in memory.
+        MinestarHook.fetchProfile(server, target, profile -> serverPlaytimeTicks(server, target, ticks ->
+                net.ledok.eden_ld.hub.wardrobe.WardrobeStore.whenLoaded(server, target, () -> {
+                    if (!viewer.hasDisconnected()) {
+                        ServerPlayNetworking.send(viewer, build(server, viewer.getUUID(), target, name, profile, ticks));
+                    }
+                })));
     }
 
     private static HubPayloads.ProfileData build(MinecraftServer server, UUID viewer, UUID target, String name,
@@ -144,13 +146,13 @@ public final class ProfileServer {
                 self ? HubSettings.availableBackgrounds(server, target) : List.of(),
                 self ? LookRules.get(server, LookRules.Kind.BACKGROUND).offersFor(HubSettings.availableBackgrounds(server, target)) : List.of(),
                 guild == null ? "" : guild.name, guild == null ? "" : guild.tag, guild == null ? 0 : guild.color,
-                perks, MinestarHook.local());
+                perks, MinestarHook.local(), net.ledok.eden_ld.hub.title.Titles.shown(server, target));
     }
 
     private static HubPayloads.ProfileData empty(UUID target, String name, int access) {
         return new HubPayloads.ProfileData(target, name, access, false, false, "", -1, false, 0, 0, 0, 0, 0, 0, -1,
                 -1, List.of(), HubSettings.DEFAULT_BACKGROUND, List.of(), List.of(), "", "", 0, List.of(),
-                MinestarHook.local());
+                MinestarHook.local(), "");
     }
 
     @Nullable

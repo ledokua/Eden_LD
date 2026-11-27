@@ -128,6 +128,16 @@ public final class LuckPermsCompat {
     }
 
     /**
+     * The group the player's shown prefix comes from (the highest-priority prefix node with that text, by its inheritance
+     * origin), or null when it is their own, there is none, it can't be told (meta stacking) or LuckPerms is absent.
+     * Role icons ({@code chat.RoleIcons}) replace only a prefix from a role group.
+     */
+    @org.jetbrains.annotations.Nullable
+    public static String prefixGroup(ServerPlayer player, String prefix) {
+        return LOADED && !prefix.isEmpty() ? Hook.prefixGroup(player.getUUID(), prefix) : null;
+    }
+
+    /**
      * Runs {@code onChange} on the server thread after an online player's data was recalculated — group, prefix, or
      * meta edits — once for a whole burst of recalculations; users who aren't online are ignored (review finding 42).
      * Call once the server started (the API is up then); listeners are dropped when the server stops.
@@ -293,6 +303,34 @@ public final class LuckPermsCompat {
                         .anyMatch(g -> g.getName().equalsIgnoreCase(group));
             } catch (IllegalStateException e) {
                 return false;
+            }
+        }
+
+        static String prefixGroup(java.util.UUID player, String prefix) {
+            try {
+                net.luckperms.api.model.user.User user = net.luckperms.api.LuckPermsProvider.get()
+                        .getUserManager().getUser(player);
+                if (user == null) {
+                    return null;
+                }
+                net.luckperms.api.node.types.PrefixNode best = null;
+                for (net.luckperms.api.node.types.PrefixNode node : user.resolveInheritedNodes(
+                        net.luckperms.api.node.NodeType.PREFIX, user.getQueryOptions())) {
+                    if (prefix.equals(node.getMetaValue()) && (best == null || node.getPriority() > best.getPriority())) {
+                        best = node;
+                    }
+                }
+                if (best == null) {
+                    return null;
+                }
+                return best.getMetadata(net.luckperms.api.node.metadata.types.InheritanceOriginMetadata.KEY)
+                        .map(net.luckperms.api.node.metadata.types.InheritanceOriginMetadata::getOrigin)
+                        .filter(origin -> net.luckperms.api.model.PermissionHolder.Identifier.GROUP_TYPE
+                                .equals(origin.getType()))
+                        .map(net.luckperms.api.model.PermissionHolder.Identifier::getName)
+                        .orElse(null);
+            } catch (IllegalStateException e) {
+                return null;
             }
         }
 

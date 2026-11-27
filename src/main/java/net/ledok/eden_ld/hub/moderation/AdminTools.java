@@ -91,6 +91,15 @@ public final class AdminTools {
             return;
         }
         MinecraftServer server = admin.server;
+        // An offline target's wardrobe is read from their file first (a moment), after any change queued before.
+        if (UNLOCKS.equals(area) && target != null && !net.ledok.eden_ld.hub.wardrobe.WardrobeStore.isLoaded(target)) {
+            net.ledok.eden_ld.hub.wardrobe.WardrobeStore.whenLoaded(server, target, () -> {
+                if (!admin.hasDisconnected()) {
+                    send(admin, area, target);
+                }
+            });
+            return;
+        }
         CompoundTag data = switch (area) {
             case UNLOCKS -> unlocks(admin, server, target);
             case DAILIES -> dailies(server, target);
@@ -307,6 +316,44 @@ public final class AdminTools {
 
     // ---------------------------------------------------------------- actions
 
+    /**
+     * Moderation → Unlocks: a theme or background unlocked or locked for the target, refused while their wardrobe can't
+     * be saved. The view shown before waited for their wardrobe, so the outcome is known at once; if not (evicted
+     * meanwhile) or it is refused, the result is its own notice and this returns null.
+     */
+    @org.jetbrains.annotations.Nullable
+    private static Component unlock(ServerPlayer admin, UUID target, boolean theme, String id, boolean on) {
+        MinecraftServer server = admin.server;
+        Component[] result = {null};
+        boolean[] answered = {false};
+        HubSettings.unlock(server, target, theme, id, on, outcome -> {
+            Component message;
+            if (outcome == HubSettings.Unlock.UNSAVED) {
+                message = Component.translatable("message.eden_ld.wardrobe.unsaved_admin", target.toString());
+            } else {
+                EdenLD.LOGGER.info("{} {} {} {} for {}", admin.getGameProfile().getName(), on ? "unlocked" : "locked",
+                        theme ? "theme" : "background", id, target);
+                if (theme) {
+                    HubServer.pushSettings(server, target);
+                } else {
+                    ServerPlayer player = server.getPlayerList().getPlayer(target);
+                    if (player != null) {
+                        ProfileServer.send(player, target);
+                    }
+                }
+                message = Component.translatable(on ? "message.eden_ld.admin.unlocked" : "message.eden_ld.admin.locked");
+            }
+            // A refusal is always its own (red) notice; the caller's notice is a success one.
+            if (answered[0] || outcome == HubSettings.Unlock.UNSAVED) {
+                notice(admin, message, outcome != HubSettings.Unlock.UNSAVED);
+            } else {
+                result[0] = message;
+            }
+        });
+        answered[0] = true;
+        return result[0];
+    }
+
     private static void act(ServerPlayer admin, HubPayloads.AdminAction action) {
         String area = action.area();
         if (!allowed(admin, area)) {
@@ -323,23 +370,14 @@ public final class AdminTools {
                     yield null;
                 }
                 boolean on = args.getBoolean("on");
-                HubSettings.setThemeUnlocked(server, target, args.getString("id"), on);
-                HubServer.pushSettings(server, target);
-                EdenLD.LOGGER.info("{} {} theme {} for {}", name, on ? "unlocked" : "locked", args.getString("id"), target);
-                yield Component.translatable(on ? "message.eden_ld.admin.unlocked" : "message.eden_ld.admin.locked");
+                yield unlock(admin, target, true, args.getString("id"), on);
             }
             case "unlocks/background" -> {
                 if (!may(admin, EdenPermissions.BACKGROUNDS)) {
                     yield null;
                 }
                 boolean on = args.getBoolean("on");
-                HubSettings.setBackgroundUnlocked(server, target, args.getString("id"), on);
-                ServerPlayer player = server.getPlayerList().getPlayer(target);
-                if (player != null) {
-                    ProfileServer.send(player, target);
-                }
-                EdenLD.LOGGER.info("{} {} background {} for {}", name, on ? "unlocked" : "locked", args.getString("id"), target);
-                yield Component.translatable(on ? "message.eden_ld.admin.unlocked" : "message.eden_ld.admin.locked");
+                yield unlock(admin, target, false, args.getString("id"), on);
             }
             case "dailies/rerolls" -> {
                 int amount = Math.max(1, Math.min(100, args.getInt("amount")));

@@ -61,7 +61,7 @@ public final class Wardrobe {
                         HubSettings.background(server, uuid)),
                 items(server, LookRules.Kind.THEME, HubSettings.availableThemes(server, uuid),
                         HubSettings.theme(server, uuid)),
-                EconomyCompat.available()));
+                EconomyCompat.available(), net.ledok.eden_ld.hub.title.Titles.view(player)));
     }
 
     private static List<WardrobeItem> items(MinecraftServer server, LookRules.Kind kind, List<String> available, String worn) {
@@ -102,12 +102,6 @@ public final class Wardrobe {
             return;
         }
         UUID to = recipient.getId();
-        List<String> theirs = kind == LookRules.Kind.THEME ? HubSettings.availableThemes(server, to)
-                : HubSettings.availableBackgrounds(server, to);
-        if (theirs.contains(gift.id())) {
-            notice(giver, Component.translatable("message.eden_ld.gift.has_it", recipient.getName()), false);
-            return;
-        }
         String note = gift.note().strip();
         if (note.length() > MAX_NOTE) {
             note = note.substring(0, MAX_NOTE);
@@ -126,42 +120,83 @@ public final class Wardrobe {
         if (!GIFTING.add(pending)) {
             return;
         }
+        // An offline recipient's wardrobe is read from their file first (a moment), so "has it" is checked for real.
+        net.ledok.eden_ld.hub.wardrobe.WardrobeStore.whenLoaded(server, to, () ->
+                pay(giver, recipient, kind, gift, rule, message, pending));
+    }
+
+    /** The gift once the recipient's wardrobe is in memory: refused when they have it, else paid, unlocked and mailed. */
+    private static void pay(ServerPlayer giver, GameProfile recipient, LookRules.Kind kind, HubPayloads.LookGift gift,
+                            LookRule rule, String message, String pending) {
+        MinecraftServer server = giver.server;
+        UUID to = recipient.getId();
+        List<String> theirs = kind == LookRules.Kind.THEME ? HubSettings.availableThemes(server, to)
+                : HubSettings.availableBackgrounds(server, to);
+        if (giver.hasDisconnected() || theirs.contains(gift.id())) {
+            GIFTING.remove(pending);
+            if (!giver.hasDisconnected()) {
+                notice(giver, Component.translatable("message.eden_ld.gift.has_it", recipient.getName()), false);
+            }
+            return;
+        }
+        // Their wardrobe file couldn't be read (or there is no wardrobe folder): the gift would be gone at the restart.
+        if (!net.ledok.eden_ld.hub.wardrobe.WardrobeStore.canSave(to)) {
+            GIFTING.remove(pending);
+            notice(giver, Component.translatable("message.eden_ld.gift.unsaved", recipient.getName()), false);
+            return;
+        }
         EconomyCompat.take(giver, rule.price(), paid -> {
             GIFTING.remove(pending);
             if (!paid) {
                 notice(giver, Component.translatable("message.eden_ld.gift.cant_afford", rule.price()), false);
                 return;
             }
-            boolean unlocked = kind == LookRules.Kind.THEME
-                    ? HubSettings.setThemeUnlocked(server, to, gift.id(), true)
-                    : HubSettings.setBackgroundUnlocked(server, to, gift.id(), true);
-            if (!unlocked) {
-                // They got it meanwhile (bought it, another gift): the price goes back and no mail is sent.
-                EdenLD.LOGGER.info("{} gave the {} {} to {}, who already had it; refunding {} LC",
-                        giver.getGameProfile().getName(), kind.name().toLowerCase(java.util.Locale.ROOT), gift.id(),
-                        recipient.getName(), rule.price());
-                EconomyCompat.give(giver, rule.price());
-                notice(giver, Component.translatable("message.eden_ld.gift.has_it", recipient.getName()), false);
-                send(giver);
-                return;
-            }
-            EdenLD.LOGGER.info("{} gave the {} {} to {} for {} LC", giver.getGameProfile().getName(),
-                    kind.name().toLowerCase(java.util.Locale.ROOT), gift.id(), recipient.getName(), rule.price());
-            MailHub.giftMail(to, giver.getGameProfile().getName(), kind == LookRules.Kind.THEME, gift.id(), message);
-            notice(giver, Component.translatable("message.eden_ld.gift.sent", recipient.getName()), true);
-            ServerPlayer online = server.getPlayerList().getPlayer(to);
-            if (online != null) {
-                online.sendSystemMessage(Component.translatable("message.eden_ld.gift.received",
-                        giver.getGameProfile().getName()).withStyle(ChatFormatting.GOLD));
-                if (kind == LookRules.Kind.THEME) {
-                    HubServer.pushSettings(server, to);
-                } else {
-                    ProfileServer.send(online, to);
-                }
-                send(online);
-            }
-            send(giver);
+            HubSettings.unlock(server, to, kind == LookRules.Kind.THEME, gift.id(), true,
+                    outcome -> given(giver, recipient, kind, gift, rule, message, outcome));
         });
+    }
+
+    /**
+     * After the giver paid: the recipient has it (mail, live refresh), or the price goes back when they had it already
+     * or their wardrobe can't be saved.
+     */
+    private static void given(ServerPlayer giver, GameProfile recipient, LookRules.Kind kind, HubPayloads.LookGift gift,
+                              LookRule rule, String message, HubSettings.Unlock outcome) {
+        MinecraftServer server = giver.server;
+        UUID to = recipient.getId();
+        if (outcome == HubSettings.Unlock.UNSAVED) {
+            EdenLD.LOGGER.warn("{}'s wardrobe can't be saved; refunding {} LC to {} for the gift",
+                    recipient.getName(), rule.price(), giver.getGameProfile().getName());
+            EconomyCompat.give(giver, rule.price());
+            notice(giver, Component.translatable("message.eden_ld.gift.unsaved", recipient.getName()), false);
+            return;
+        }
+        if (outcome == HubSettings.Unlock.UNCHANGED) {
+            // They got it meanwhile (bought it, another gift): the price goes back and no mail is sent.
+            EdenLD.LOGGER.info("{} gave the {} {} to {}, who already had it; refunding {} LC",
+                    giver.getGameProfile().getName(), kind.name().toLowerCase(java.util.Locale.ROOT), gift.id(),
+                    recipient.getName(), rule.price());
+            EconomyCompat.give(giver, rule.price());
+            notice(giver, Component.translatable("message.eden_ld.gift.has_it", recipient.getName()), false);
+            send(giver);
+            return;
+        }
+        EdenLD.LOGGER.info("{} gave the {} {} to {} for {} LC", giver.getGameProfile().getName(),
+                kind.name().toLowerCase(java.util.Locale.ROOT), gift.id(), recipient.getName(), rule.price());
+        MailHub.giftMail(to, giver.getGameProfile().getName(), kind == LookRules.Kind.THEME, gift.id(), message);
+        notice(giver, Component.translatable("message.eden_ld.gift.sent", recipient.getName()), true);
+        ServerPlayer online = server.getPlayerList().getPlayer(to);
+        if (online != null) {
+            online.sendSystemMessage(Component.translatable("message.eden_ld.gift.received",
+                    giver.getGameProfile().getName()).withStyle(ChatFormatting.GOLD));
+            if (kind == LookRules.Kind.THEME) {
+                HubServer.pushSettings(server, to);
+            } else {
+                ProfileServer.send(online, to);
+            }
+            send(online);
+        }
+        send(giver);
     }
 
     /** A look's name in a language, for mail written once in every language. */

@@ -45,6 +45,14 @@ public final class HubSettings {
     private static final int MAP_HIDDEN_ALL = 0b11;
     public static final String THEME = "theme";
     public static final String SHOW_GUILD_TAG = "show_guild_tag";
+    /**
+     * What the tab list shows beside the player's name (plan 2026-11-27, option 2): {@link #TAB_SHOWS_GUILD_TAG} (the
+     * default; only while {@link #SHOW_GUILD_TAG} is on) or {@link #TAB_SHOWS_TITLE} (their active title, see
+     * {@code chat.TabList#title}).
+     */
+    public static final String TAB_SHOWS = "tab_shows";
+    public static final int TAB_SHOWS_GUILD_TAG = 0;
+    public static final int TAB_SHOWS_TITLE = 1;
     /** The player turned the theme's own icons off (Settings → Visual); default: on. */
     public static final String THEME_ICONS_OFF = "theme_icons_off";
     /** The chat channel the player types into (ChatChannels.Channel ordinal). */
@@ -149,16 +157,13 @@ public final class HubSettings {
     public static final String PVP = "pvp";
     /** When the player last switched their PvP themselves (epoch seconds; 0 = never): the switch cooldown. */
     public static final String PVP_SWITCHED = "pvp_switched";
-    public static final String PROFILE_BACKGROUND = "profile_background";
     /** No background: the profile, Home card and Friends card keep the hub theme's look. */
     public static final String DEFAULT_BACKGROUND = "";
-    private static final String UNLOCKED_BACKGROUNDS = "unlocked_backgrounds";
     /** Built-in profile backgrounds, for command suggestions (resource packs may add more). */
     public static final java.util.List<String> BUILT_IN_BACKGROUNDS = java.util.List.of("eden_ld:twilight",
             "eden_ld:parchment", "eden_ld:aurora", "eden_ld:ember", "eden_ld:forest", "eden_ld:ocean",
             "eden_ld:starfall", "eden_ld:blossom");
     public static final String DEFAULT_THEME = "eden_ld:parchment";
-    private static final String UNLOCKED_THEMES = "unlocked_themes";
     /** Built-in themes, for command suggestions (servers may add more through resource packs). */
     public static final java.util.List<String> BUILT_IN_THEMES =
             java.util.List.of("eden_ld:parchment", "eden_ld:dark", "eden_ld:stone_tablet");
@@ -332,28 +337,44 @@ public final class HubSettings {
         return HubData.get(server).peek(player).getCompound(TAG).getBoolean(SHOW_GUILD_TAG);
     }
 
+    /** What the tab list shows beside the player's name ({@link #TAB_SHOWS}); the guild tag while unset. */
+    public static int tabShows(MinecraftServer server, UUID player) {
+        int value = intSetting(server, player, TAB_SHOWS);
+        return value == TAB_SHOWS_TITLE ? TAB_SHOWS_TITLE : TAB_SHOWS_GUILD_TAG;
+    }
+
+    // ---------------------------------------------------------------- looks (themes, profile backgrounds)
+    // Owned and picked looks live in the player's wardrobe file (hub.wardrobe.WardrobeStore, outside the world) since
+    // 1.3.134, not in hub.dat: the beta's unlocked_themes / unlocked_backgrounds / theme / profile_background keys
+    // there are no longer read (no migration, LeDok). Reads see the defaults until the player's file is loaded;
+    // changes work for offline players too (applied once their file is read).
+
     /**
      * The default theme, the ones open to this player ({@link net.ledok.eden_ld.hub.profile.LookRules}: to
      * everyone or their groups), then the ones unlocked for them (given or bought).
      */
     public static java.util.List<String> availableThemes(MinecraftServer server, UUID player) {
-        return available(server, player, DEFAULT_THEME,
+        return available(DEFAULT_THEME,
                 net.ledok.eden_ld.hub.profile.LookRules.get(server, net.ledok.eden_ld.hub.profile.LookRules.Kind.THEME)
-                        .openFor(player), UNLOCKED_THEMES);
+                        .openFor(player), looks(server, player, true).owned());
     }
 
     /** The default, the free ones (config), then the ones unlocked for this player. */
-    private static java.util.List<String> available(MinecraftServer server, UUID player, String fallback,
-                                                     java.util.List<String> free, String unlockedKey) {
+    private static java.util.List<String> available(String fallback, java.util.List<String> free,
+                                                     java.util.Collection<String> owned) {
         java.util.LinkedHashSet<String> ids = new java.util.LinkedHashSet<>();
         ids.add(fallback);
         ids.addAll(free);
-        net.minecraft.nbt.ListTag unlocked = HubData.get(server).peek(player).getCompound(TAG)
-                .getList(unlockedKey, net.minecraft.nbt.Tag.TAG_STRING);
-        for (int i = 0; i < unlocked.size(); i++) {
-            ids.add(unlocked.getString(i));
-        }
+        ids.addAll(owned);
         return java.util.List.copyOf(ids);
+    }
+
+    /** The player's live (read-only) theme or background block. */
+    private static net.ledok.eden_ld.hub.wardrobe.PlayerWardrobe.Looks looks(MinecraftServer server, UUID player,
+                                                                             boolean theme) {
+        net.ledok.eden_ld.hub.wardrobe.PlayerWardrobe wardrobe =
+                net.ledok.eden_ld.hub.wardrobe.WardrobeStore.peek(server, player);
+        return theme ? wardrobe.themes() : wardrobe.backgrounds();
     }
 
     // ---------------------------------------------------------------- profile
@@ -369,83 +390,105 @@ public final class HubSettings {
      * to everyone or their groups), then the ones unlocked for them (given or bought).
      */
     public static java.util.List<String> availableBackgrounds(MinecraftServer server, UUID player) {
-        return available(server, player, DEFAULT_BACKGROUND,
+        return available(DEFAULT_BACKGROUND,
                 net.ledok.eden_ld.hub.profile.LookRules.get(server, net.ledok.eden_ld.hub.profile.LookRules.Kind.BACKGROUND)
-                        .openFor(player), UNLOCKED_BACKGROUNDS);
+                        .openFor(player), looks(server, player, false).owned());
     }
 
     /** The player's profile background, if still available to them; else the default. */
     public static String background(MinecraftServer server, UUID player) {
-        String chosen = HubData.get(server).peek(player).getCompound(TAG).getString(PROFILE_BACKGROUND);
+        String chosen = looks(server, player, false).selected();
         return !chosen.isEmpty() && availableBackgrounds(server, player).contains(chosen) ? chosen : DEFAULT_BACKGROUND;
     }
 
+    /** False when the background isn't available to the player (an online player's change applies at once). */
     public static boolean selectBackground(MinecraftServer server, UUID player, String background) {
         if (!availableBackgrounds(server, player).contains(background)) {
             return false;
         }
-        settings(server, player).putString(PROFILE_BACKGROUND, background);
+        net.ledok.eden_ld.hub.wardrobe.WardrobeStore.update(server, player,
+                wardrobe -> wardrobe.backgrounds().select(background), null);
         return true;
     }
 
     /** The backgrounds unlocked for this player alone (given or bought). */
     public static java.util.List<String> unlockedBackgrounds(MinecraftServer server, UUID player) {
-        return unlocked(server, player, UNLOCKED_BACKGROUNDS);
+        return java.util.List.copyOf(looks(server, player, false).owned());
     }
 
     /** The themes unlocked for this player alone. */
     public static java.util.List<String> unlockedThemes(MinecraftServer server, UUID player) {
-        return unlocked(server, player, UNLOCKED_THEMES);
+        return java.util.List.copyOf(looks(server, player, true).owned());
     }
 
-    private static java.util.List<String> unlocked(MinecraftServer server, UUID player, String key) {
-        net.minecraft.nbt.ListTag list = HubData.get(server).peek(player).getCompound(TAG)
-                .getList(key, net.minecraft.nbt.Tag.TAG_STRING);
-        java.util.List<String> ids = new java.util.ArrayList<>();
-        for (int i = 0; i < list.size(); i++) {
-            ids.add(list.getString(i));
-        }
-        return ids;
-    }
-
-    /** True when the unlock/lock changed anything. */
+    /**
+     * True when the unlock/lock changed anything — known only when the player's wardrobe is in memory (online, or read
+     * recently); for one still being read it is applied once read and this says true. Applied even when the wardrobe
+     * can't be saved: anything paid for or granted by staff goes through {@link #unlock} instead.
+     */
     public static boolean setBackgroundUnlocked(MinecraftServer server, UUID player, String background, boolean unlocked) {
-        return setUnlocked(server, player, UNLOCKED_BACKGROUNDS, background, unlocked);
+        return setUnlocked(server, player, false, background, unlocked, null);
+    }
+
+    /** What {@link #unlock} did. */
+    public enum Unlock {
+        CHANGED,
+        /** They had it already (unlock) or didn't have it (lock). */
+        UNCHANGED,
+        /** Refused: their wardrobe can't be saved this session ({@code WardrobeStore.canSave}); nothing changed. */
+        UNSAVED
+    }
+
+    /**
+     * Unlocks ({@code unlocked}) or locks a theme ({@code theme}) or background for a player, online or offline, once
+     * their wardrobe is read; {@code done} (server thread) gets the outcome. Refused while it can't be saved, so a
+     * purchase, a gift or a staff grant never lasts only until the restart.
+     */
+    public static void unlock(MinecraftServer server, UUID player, boolean theme, String id, boolean unlocked,
+                              java.util.function.Consumer<Unlock> done) {
+        net.ledok.eden_ld.hub.wardrobe.WardrobeStore.whenLoaded(server, player, () -> {
+            if (!net.ledok.eden_ld.hub.wardrobe.WardrobeStore.canSave(player)) {
+                done.accept(Unlock.UNSAVED);
+                return;
+            }
+            setUnlocked(server, player, theme, id, unlocked,
+                    changed -> done.accept(changed ? Unlock.CHANGED : Unlock.UNCHANGED));
+        });
     }
 
     /** The player's chosen theme, if still available to them; else the default. */
     public static String theme(MinecraftServer server, UUID player) {
-        String chosen = HubData.get(server).peek(player).getCompound(TAG).getString(THEME);
+        String chosen = looks(server, player, true).selected();
         return !chosen.isEmpty() && availableThemes(server, player).contains(chosen) ? chosen : DEFAULT_THEME;
     }
 
+    /** False when the theme isn't available to the player (an online player's change applies at once). */
     public static boolean selectTheme(MinecraftServer server, UUID player, String theme) {
         if (!availableThemes(server, player).contains(theme)) {
             return false;
         }
-        settings(server, player).putString(THEME, theme);
+        net.ledok.eden_ld.hub.wardrobe.WardrobeStore.update(server, player,
+                wardrobe -> wardrobe.themes().select(theme), null);
         return true;
     }
 
-    /** True when the unlock/lock changed anything. */
+    /** As {@link #setBackgroundUnlocked(MinecraftServer, UUID, String, boolean)}, for a theme. */
     public static boolean setThemeUnlocked(MinecraftServer server, UUID player, String theme, boolean unlocked) {
-        return setUnlocked(server, player, UNLOCKED_THEMES, theme, unlocked);
+        return setUnlocked(server, player, true, theme, unlocked, null);
     }
 
-    private static boolean setUnlocked(MinecraftServer server, UUID player, String key, String id, boolean unlocked) {
-        CompoundTag settings = settings(server, player);
-        net.minecraft.nbt.ListTag list = settings.getList(key, net.minecraft.nbt.Tag.TAG_STRING);
-        boolean present = list.stream().anyMatch(tag -> tag.getAsString().equals(id));
-        if (present == unlocked) {
-            return false;
-        }
-        if (unlocked) {
-            list.add(net.minecraft.nbt.StringTag.valueOf(id));
-        } else {
-            list.removeIf(tag -> tag.getAsString().equals(id));
-        }
-        settings.put(key, list);
-        return true;
+    private static boolean setUnlocked(MinecraftServer server, UUID player, boolean theme, String id, boolean unlocked,
+                                       @org.jetbrains.annotations.Nullable java.util.function.Consumer<Boolean> done) {
+        // True until the change ran: it runs inside update() when the wardrobe is loaded, else later.
+        boolean[] changed = {true};
+        net.ledok.eden_ld.hub.wardrobe.WardrobeStore.update(server, player,
+                wardrobe -> (theme ? wardrobe.themes() : wardrobe.backgrounds()).setOwned(id, unlocked), result -> {
+                    changed[0] = result;
+                    if (done != null) {
+                        done.accept(result);
+                    }
+                });
+        return changed[0];
     }
 
     /** The player's live settings tag (created and marked dirty). */
@@ -528,6 +571,13 @@ public final class HubSettings {
         }
         if (SHOW_GUILD_TAG.equals(key) || THEME_ICONS_OFF.equals(key)) {
             settings(server, player).putBoolean(key, value != 0);
+            return true;
+        }
+        if (TAB_SHOWS.equals(key)) {
+            if (value != TAB_SHOWS_GUILD_TAG && value != TAB_SHOWS_TITLE) {
+                return false;
+            }
+            settings(server, player).putInt(key, value);
             return true;
         }
         if (NOTIFY_STYLE.equals(key) || NOTIFY_COLOR.equals(key)) {

@@ -84,7 +84,8 @@ public final class ChatGuard {
         if (text.length() > MAX_LENGTH) {
             return Component.translatable("message.eden_ld.chat.too_long", MAX_LENGTH);
         }
-        if (!allowedText(text)) {
+        // Role icons in a line are sorted out per sender where it's styled (ChatStyle.content: only their own role's).
+        if (!allowedChatText(text)) {
             return Component.translatable("message.eden_ld.chat.illegal_characters");
         }
         if (mutedNow(sender.getUUID())) {
@@ -96,8 +97,16 @@ public final class ChatGuard {
         return null;
     }
 
-    /** No {@code §} and no control characters — what vanilla allows in chat. */
+    /**
+     * What vanilla allows in chat, and no role icon ({@code RoleIcons}): for names and notes others read (guild and
+     * party names, MOTDs, gift notes), where Eden clients would draw a staff icon's character as the icon.
+     */
     public static boolean allowedText(String text) {
+        return allowedChatText(text) && RoleIcons.stripForeign(text, null).equals(text);
+    }
+
+    /** No {@code §} and no control characters — what vanilla allows in chat. */
+    private static boolean allowedChatText(String text) {
         for (int i = 0; i < text.length(); i++) {
             if (!StringUtil.isAllowedChatCharacter(text.charAt(i))) {
                 return false;

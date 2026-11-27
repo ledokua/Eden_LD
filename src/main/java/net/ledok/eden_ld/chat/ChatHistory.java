@@ -51,8 +51,9 @@ public final class ChatHistory {
         }
         player.sendSystemMessage(ChatMarker.mark(Component.translatable("chat.eden_ld.history", recent.size())
                 .withStyle(ChatFormatting.DARK_GRAY, ChatFormatting.ITALIC), ChatMarker.Kind.GLOBAL, false));
+        String locale = RoleIcons.locale(player);
         for (Line line : recent) {
-            player.sendSystemMessage(line.text());
+            player.sendSystemMessage(RoleIcons.localize(line.text(), locale));
         }
     }
 }

@@ -42,6 +42,11 @@ public final class HubRateLimit {
      * request is dropped silently: the tab already has data that is kept up to date.
      */
     public static final HubRateLimit DAILIES_REQUEST = new HubRateLimit(10, 3.0);
+    /**
+     * Title picks in the Wardrobe (1.3.134): each one changes attribute modifiers, resyncs everyone's name styles and
+     * resends the Wardrobe. A burst of 6, then 2 a second: clicking through the list is never refused.
+     */
+    public static final HubRateLimit TITLE_ACTION = new HubRateLimit(6, 2.0);
 
     /** A refused player hears about it at most this often, so the refusal itself isn't a packet amplifier. */
     private static final long WARN_GAP_MS = 1_000;

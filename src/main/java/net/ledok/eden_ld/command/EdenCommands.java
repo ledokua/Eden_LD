@@ -28,54 +28,118 @@ public class EdenCommands {
             SharedSuggestionProvider.suggestResource(net.ledok.eden_ld.hub.activity.Activities
                     .all(context.getSource().getServer()).stream().map(net.ledok.eden_ld.hub.activity.Activity::id), builder);
 
+    /** Online names for a player argument (offline players are typed by name or uuid). */
+    private static final SuggestionProvider<CommandSourceStack> ONLINE_NAMES = (context, builder) ->
+            SharedSuggestionProvider.suggest(net.ledok.eden_ld.util.KnownPlayers.onlineNames(
+                    context.getSource().getServer()), builder);
+
+    /**
+     * Who {@code /hub theme|background unlock|lock} is for. It was a GameProfileArgument, whose unknown names were
+     * looked up at Mojang over HTTP on the server thread (review finding 22's class); now a typed {@code player} is a
+     * name (online or in this server's user cache) or a uuid, never a remote lookup, and a selector ({@code @p}, as
+     * quest and shop rewards use) still works through the {@code targets} branch (online players only). Brigadier tries
+     * the name branch first, so a plain name never goes to the selector. Empty after a failure message.
+     */
+    private static List<com.mojang.authlib.GameProfile> wardrobeTargets(CommandContext<CommandSourceStack> context,
+                                                                         boolean selector) throws CommandSyntaxException {
+        if (selector) {
+            return EntityArgument.getPlayers(context, "targets").stream().map(ServerPlayer::getGameProfile).toList();
+        }
+        String text = StringArgumentType.getString(context, "player");
+        var profile = net.ledok.eden_ld.util.KnownPlayers.byNameOrUuid(context.getSource().getServer(), text).orElse(null);
+        if (profile == null) {
+            context.getSource().sendFailure(Component.translatable("message.eden_ld.title.unknown_player", text));
+            return List.of();
+        }
+        return List.of(profile);
+    }
+
+    /** "Le_Dok, Demanis" (a uuid for a profile without a known name) for the command feedback. */
+    private static String targetNames(List<com.mojang.authlib.GameProfile> targets) {
+        return String.join(", ", targets.stream()
+                .map(target -> target.getName().isEmpty() ? target.getId().toString() : target.getName()).toList());
+    }
+
     private static com.mojang.brigadier.builder.ArgumentBuilder<CommandSourceStack, ?> themeCommand(
             String name, boolean unlock) {
-        return Commands.literal(name)
-                .then(Commands.argument("players", EntityArgument.players())
-                        .then(Commands.argument("theme", ResourceLocationArgument.id())
-                                .suggests((context, builder) -> SharedSuggestionProvider.suggest(
-                                        net.ledok.eden_ld.hub.HubSettings.BUILT_IN_THEMES, builder))
-                                .executes(context -> {
-                                    String theme = ResourceLocationArgument.getId(context, "theme").toString();
-                                    Collection<ServerPlayer> players = EntityArgument.getPlayers(context, "players");
-                                    var server = context.getSource().getServer();
-                                    for (ServerPlayer target : players) {
-                                        net.ledok.eden_ld.hub.HubSettings.setThemeUnlocked(
-                                                server, target.getUUID(), theme, unlock);
-                                        HubServer.pushSettings(server, target.getUUID());
-                                    }
-                                    context.getSource().sendSuccess(() -> Component.translatable(
-                                            unlock ? "message.eden_ld.theme.admin_unlocked"
-                                                    : "message.eden_ld.theme.admin_locked",
-                                            theme, players.size()), true);
-                                    return players.size();
-                                })));
+        var byName = Commands.argument("player", StringArgumentType.word()).suggests(ONLINE_NAMES);
+        var bySelector = Commands.argument("targets", EntityArgument.players());
+        for (boolean selector : new boolean[]{false, true}) {
+            (selector ? bySelector : byName).then(Commands.argument("theme", ResourceLocationArgument.id())
+                    .suggests((context, builder) -> SharedSuggestionProvider.suggest(
+                            net.ledok.eden_ld.hub.HubSettings.BUILT_IN_THEMES, builder))
+                    .executes(context -> {
+                        String theme = ResourceLocationArgument.getId(context, "theme").toString();
+                        var targets = wardrobeTargets(context, selector);
+                        var server = context.getSource().getServer();
+                        // Offline players too: their wardrobe file is changed.
+                        for (var target : targets) {
+                            java.util.UUID uuid = target.getId();
+                            net.ledok.eden_ld.hub.HubSettings.unlock(server, uuid, true, theme, unlock, outcome -> {
+                                if (outcome == net.ledok.eden_ld.hub.HubSettings.Unlock.UNSAVED) {
+                                    unsaved(context.getSource(), target);
+                                } else {
+                                    HubServer.pushSettings(server, uuid);
+                                }
+                            });
+                        }
+                        if (!targets.isEmpty()) {
+                            context.getSource().sendSuccess(() -> Component.translatable(
+                                    unlock ? "message.eden_ld.theme.admin_unlocked"
+                                            : "message.eden_ld.theme.admin_locked",
+                                    theme, targetNames(targets)), true);
+                        }
+                        return targets.size();
+                    }));
+        }
+        return Commands.literal(name).then(byName).then(bySelector);
+    }
+
+    /**
+     * A staff unlock/lock refused: that player's wardrobe can't be saved this session (unreadable file, no wardrobe
+     * folder; see the log). It may arrive after the success line when their file was still being read.
+     */
+    private static void unsaved(CommandSourceStack source, com.mojang.authlib.GameProfile target) {
+        source.sendFailure(Component.translatable("message.eden_ld.wardrobe.unsaved_admin",
+                target.getName().isEmpty() ? target.getId().toString() : target.getName()));
     }
 
     private static com.mojang.brigadier.builder.ArgumentBuilder<CommandSourceStack, ?> backgroundCommand(
             String name, boolean unlock) {
-        return Commands.literal(name)
-                .then(Commands.argument("players", EntityArgument.players())
-                        .then(Commands.argument("background", ResourceLocationArgument.id())
-                                .suggests((context, builder) -> SharedSuggestionProvider.suggest(
-                                        net.ledok.eden_ld.hub.HubSettings.BUILT_IN_BACKGROUNDS, builder))
-                                .executes(context -> {
-                                    String background = ResourceLocationArgument.getId(context, "background").toString();
-                                    Collection<ServerPlayer> players = EntityArgument.getPlayers(context, "players");
-                                    var server = context.getSource().getServer();
-                                    for (ServerPlayer target : players) {
-                                        if (net.ledok.eden_ld.hub.HubSettings.setBackgroundUnlocked(
-                                                server, target.getUUID(), background, unlock)) {
+        var byName = Commands.argument("player", StringArgumentType.word()).suggests(ONLINE_NAMES);
+        var bySelector = Commands.argument("targets", EntityArgument.players());
+        for (boolean selector : new boolean[]{false, true}) {
+            (selector ? bySelector : byName).then(Commands.argument("background", ResourceLocationArgument.id())
+                    .suggests((context, builder) -> SharedSuggestionProvider.suggest(
+                            net.ledok.eden_ld.hub.HubSettings.BUILT_IN_BACKGROUNDS, builder))
+                    .executes(context -> {
+                        String background = ResourceLocationArgument.getId(context, "background").toString();
+                        var targets = wardrobeTargets(context, selector);
+                        var server = context.getSource().getServer();
+                        for (var target : targets) {
+                            java.util.UUID uuid = target.getId();
+                            net.ledok.eden_ld.hub.HubSettings.unlock(server, uuid, false, background, unlock,
+                                    outcome -> {
+                                        ServerPlayer online = server.getPlayerList().getPlayer(uuid);
+                                        if (outcome == net.ledok.eden_ld.hub.HubSettings.Unlock.UNSAVED) {
+                                            unsaved(context.getSource(), target);
+                                        } else if (outcome == net.ledok.eden_ld.hub.HubSettings.Unlock.CHANGED
+                                                && online != null) {
                                             // An open Profile tab shows the new choice at once.
-                                            net.ledok.eden_ld.hub.profile.ProfileServer.send(target, target.getUUID());
+                                            net.ledok.eden_ld.hub.profile.ProfileServer.send(online, uuid);
                                         }
-                                    }
-                                    context.getSource().sendSuccess(() -> Component.translatable(
-                                            unlock ? "message.eden_ld.background.admin_unlocked"
-                                                    : "message.eden_ld.background.admin_locked",
-                                            background, players.size()), true);
-                                    return players.size();
-                                })));
+                                    });
+                        }
+                        if (!targets.isEmpty()) {
+                            context.getSource().sendSuccess(() -> Component.translatable(
+                                    unlock ? "message.eden_ld.background.admin_unlocked"
+                                            : "message.eden_ld.background.admin_locked",
+                                    background, targetNames(targets)), true);
+                        }
+                        return targets.size();
+                    }));
+        }
+        return Commands.literal(name).then(byName).then(bySelector);
     }
 
     /** /activities complete: a won run for each player (stats, the complete_dungeon daily objective; not the run history). */
@@ -104,7 +168,10 @@ public class EdenCommands {
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         dispatcher.register(Commands.literal("eden")
                 .requires(EdenPermissions.require(EdenPermissions.COMMANDS).or(EdenPermissions.require(EdenPermissions.WORLD))
-                        .or(EdenPermissions.require(EdenPermissions.TUTORIAL)))
+                        .or(EdenPermissions.require(EdenPermissions.TUTORIAL))
+                        .or(EdenPermissions.require(EdenPermissions.TITLES)))
+                // Wardrobe titles: give, take, list, set the shown one, bulk grant lists.
+                .then(net.ledok.eden_ld.hub.title.TitleCommand.node())
                 // The tutorial: put players in, finish it for them (the guide's cleanup does), see where they are.
                 .then(net.ledok.eden_ld.tutorial.TutorialCommand.node())
                 // Rental builds: a player's session, ending a stuck one, testing a loadout.

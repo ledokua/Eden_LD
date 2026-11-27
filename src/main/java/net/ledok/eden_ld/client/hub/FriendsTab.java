@@ -135,7 +135,7 @@ final class FriendsTab {
         Button requestsBar = requestsBar(data, open);
         center.item(requestsBar);
         if (requests) {
-            Flex panel = requestsColumn(data);
+            Flex panel = requestsColumn(screen, data);
             if (open) {
                 panel.id(HubSpotlights.FRIENDS_REQUESTS);
             }
@@ -511,7 +511,7 @@ final class FriendsTab {
         return bar;
     }
 
-    private static Flex requestsColumn(FriendsData data) {
+    private static Flex requestsColumn(HubScreen screen, FriendsData data) {
         Flex list = Flex.column().gap(2);
         float panelWidth = REQUESTS_WIDTH - 6;
         float rowWidth = panelWidth - LANE;
@@ -524,9 +524,11 @@ final class FriendsTab {
             boolean ignored = HubState.ignores(request.uuid());
             Flex row = Flex.row().gap(2).alignItems(Align.CENTER);
             row.item(PlayerFace.of(request.uuid(), request.name(), 10));
-            Label name = Label.of(rowWidth - 10 - 14 * 2 - 6, ignored
+            java.util.function.Supplier<Component> shown = () -> ignored
                     ? Component.literal(Ignoring.MARK).append(PlayerNames.of(request.uuid(), request.name()))
-                    : PlayerNames.of(request.uuid(), request.name()));
+                    : PlayerNames.of(request.uuid(), request.name());
+            Label name = Label.of(rowWidth - 10 - 14 * 2 - 6, shown.get());
+            screen.nameShown(request.uuid(), name, () -> name.text(shown.get()));
             name.color(ignored ? EdenParchment.INK_DIM : EdenParchment.INK);
             name.pickable(true);
             name.tooltip(tr("sent_ago", ago(request.sentAt())));
@@ -548,6 +550,7 @@ final class FriendsTab {
             Flex row = Flex.row().gap(2).alignItems(Align.CENTER);
             row.item(PlayerFace.of(request.uuid(), request.name(), 10));
             Label name = Label.of(rowWidth - 10 - 14 - 4, PlayerNames.of(request.uuid(), request.name()));
+            screen.nameShown(request.uuid(), name, () -> name.text(PlayerNames.of(request.uuid(), request.name())));
             name.color(EdenParchment.INK_DIM);
             name.pickable(true);
             name.tooltip(tr("sent_ago", ago(request.sentAt())));

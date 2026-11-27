@@ -1006,9 +1006,15 @@ public final class HubPayloads {
      * A player's LuckPerms prefix/suffix, raw (legacy {@code &} codes; the client parses them),
      * and their guild tag + RGB color when they chose to show it (empty otherwise).
      */
-    /** {@code nameColor}: RGB from the LuckPerms meta {@code eden_ld.name_color}, -1 when unset. */
+    /**
+     * {@code nameColor}: RGB from the LuckPerms meta {@code eden_ld.name_color}, -1 when unset. {@code roleIcon}
+     * (1.3.134): the role icon's emoji character in Eden's emoji font ({@code chat.RoleIcons}), "" for none — then
+     * {@code prefix} is "" when it came from a role group (the icon stands in for it), else that other prefix; {@code roleName}: the role's name in the receiver's language,
+     * for the icon's hover. {@code title} (1.3.134): the id of the title the player shows ("" none; clients render it
+     * from {@link TitleDefs} in their own language) for the line above the head, the hover card and friends' cards.
+     */
     public record NameStyle(java.util.UUID uuid, String prefix, String suffix, String guildTag, int guildColor,
-                            int nameColor) {
+                            int nameColor, String roleIcon, String roleName, String title) {
         static void write(RegistryFriendlyByteBuf buf, NameStyle style) {
             buf.writeUUID(style.uuid);
             buf.writeUtf(style.prefix, 256);
@@ -1016,11 +1022,14 @@ public final class HubPayloads {
             buf.writeUtf(style.guildTag, 16);
             buf.writeInt(style.guildColor);
             buf.writeInt(style.nameColor);
+            buf.writeUtf(style.roleIcon, 8);
+            buf.writeUtf(style.roleName, 64);
+            buf.writeUtf(style.title, 64);
         }
 
         static NameStyle read(RegistryFriendlyByteBuf buf) {
             return new NameStyle(buf.readUUID(), buf.readUtf(256), buf.readUtf(256), buf.readUtf(16), buf.readInt(),
-                    buf.readInt());
+                    buf.readInt(), buf.readUtf(8), buf.readUtf(64), buf.readUtf(64));
         }
     }
 
@@ -1359,8 +1368,33 @@ public final class HubPayloads {
         }
     }
 
-    /** S2C: the Wardrobe — every look per category, and whether there's an economy (buying, gifts). */
-    public record WardrobeData(List<WardrobeItem> backgrounds, List<WardrobeItem> themes, boolean economy)
+    /**
+     * The player's titles for the Wardrobe (1.3.134): the ones they own whose definitions are loaded (in the
+     * definitions' order), the shown one ("" none), those in passive slots (slot order), and the slot limit
+     * (LuckPerms meta {@code eden_ld.title_passive_slots}).
+     */
+    public record TitlesView(List<String> owned, String active, List<String> passive, int limit) {
+        public static final TitlesView EMPTY = new TitlesView(List.of(), "", List.of(), 0);
+
+        static void write(RegistryFriendlyByteBuf buf, TitlesView view) {
+            writeList(buf, view.owned, (b, id) -> b.writeUtf(id, 64));
+            buf.writeUtf(view.active, 64);
+            writeList(buf, view.passive, (b, id) -> b.writeUtf(id, 64));
+            buf.writeVarInt(view.limit);
+        }
+
+        static TitlesView read(RegistryFriendlyByteBuf buf) {
+            return new TitlesView(readList(buf, b -> b.readUtf(64)), buf.readUtf(64), readList(buf, b -> b.readUtf(64)),
+                    buf.readVarInt());
+        }
+    }
+
+    /**
+     * S2C: the Wardrobe — every look per category, whether there's an economy (buying, gifts), and the player's
+     * titles (1.3.134).
+     */
+    public record WardrobeData(List<WardrobeItem> backgrounds, List<WardrobeItem> themes, boolean economy,
+                               TitlesView titles)
             implements CustomPacketPayload {
         public static final Type<WardrobeData> TYPE = new Type<>(id("wardrobe_data"));
         public static final StreamCodec<RegistryFriendlyByteBuf, WardrobeData> CODEC = StreamCodec.of(
@@ -1368,9 +1402,124 @@ public final class HubPayloads {
                     writeList(buf, p.backgrounds, WardrobeItem::write);
                     writeList(buf, p.themes, WardrobeItem::write);
                     buf.writeBoolean(p.economy);
+                    TitlesView.write(buf, p.titles);
                 },
                 buf -> new WardrobeData(readList(buf, WardrobeItem::read), readList(buf, WardrobeItem::read),
-                        buf.readBoolean()));
+                        buf.readBoolean(), TitlesView.read(buf)));
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    /**
+     * S2C (1.3.134): every title definition (sent at join and after {@code /reload}); clients render titles from it
+     * in their own language. {@code net.ledok.eden_ld.hub.title.TitleDefinition} is plain data, written field by field.
+     */
+    public record TitleDefs(List<net.ledok.eden_ld.hub.title.TitleDefinition> titles) implements CustomPacketPayload {
+        public static final Type<TitleDefs> TYPE = new Type<>(id("title_defs"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, TitleDefs> CODEC = StreamCodec.of(
+                (buf, p) -> writeList(buf, p.titles, HubPayloads::writeTitle),
+                buf -> new TitleDefs(readList(buf, HubPayloads::readTitle)));
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    private static void writeTexts(RegistryFriendlyByteBuf buf, java.util.Map<String, String> texts, int max) {
+        buf.writeVarInt(texts.size());
+        for (java.util.Map.Entry<String, String> entry : texts.entrySet()) {
+            buf.writeUtf(entry.getKey(), 16);
+            buf.writeUtf(entry.getValue(), max);
+        }
+    }
+
+    private static java.util.Map<String, String> readTexts(RegistryFriendlyByteBuf buf, int max) {
+        int count = listCount(buf);
+        java.util.Map<String, String> texts = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < count; i++) {
+            texts.put(buf.readUtf(16), buf.readUtf(max));
+        }
+        return texts;
+    }
+
+    private static void writeEffect(RegistryFriendlyByteBuf buf, net.ledok.eden_ld.hub.title.TitleDefinition.Effect e) {
+        buf.writeUtf(e.attribute(), 128);
+        buf.writeDouble(e.amount());
+        buf.writeVarInt(e.operation().ordinal());
+    }
+
+    private static net.ledok.eden_ld.hub.title.TitleDefinition.Effect readEffect(RegistryFriendlyByteBuf buf) {
+        String attribute = buf.readUtf(128);
+        double amount = buf.readDouble();
+        var operations = net.ledok.eden_ld.hub.title.TitleDefinition.Operation.values();
+        int operation = buf.readVarInt();
+        return new net.ledok.eden_ld.hub.title.TitleDefinition.Effect(attribute, amount,
+                operations[Math.floorMod(operation, operations.length)]);
+    }
+
+    private static void writeTitle(RegistryFriendlyByteBuf buf, net.ledok.eden_ld.hub.title.TitleDefinition t) {
+        buf.writeUtf(t.id(), 64);
+        writeTexts(buf, t.name(), 512);
+        writeTexts(buf, t.description(), 1024);
+        var format = t.format();
+        buf.writeVarInt(format.kind().ordinal());
+        buf.writeInt(format.color());
+        writeList(buf, format.stops(), (b, stop) -> b.writeInt(stop));
+        buf.writeBoolean(format.bold());
+        buf.writeBoolean(format.italic());
+        buf.writeBoolean(format.underlined());
+        writeList(buf, t.active(), HubPayloads::writeEffect);
+        writeList(buf, t.passive(), HubPayloads::writeEffect);
+        buf.writeInt(t.sort());
+    }
+
+    private static net.ledok.eden_ld.hub.title.TitleDefinition readTitle(RegistryFriendlyByteBuf buf) {
+        String id = buf.readUtf(64);
+        java.util.Map<String, String> name = readTexts(buf, 512);
+        java.util.Map<String, String> description = readTexts(buf, 1024);
+        var kinds = net.ledok.eden_ld.hub.title.TitleDefinition.Kind.values();
+        var kind = kinds[Math.floorMod(buf.readVarInt(), kinds.length)];
+        int color = buf.readInt();
+        List<Integer> stops = readList(buf, b -> b.readInt());
+        var format = new net.ledok.eden_ld.hub.title.TitleDefinition.Format(kind, color, stops, buf.readBoolean(),
+                buf.readBoolean(), buf.readBoolean());
+        List<net.ledok.eden_ld.hub.title.TitleDefinition.Effect> active = readList(buf, HubPayloads::readEffect);
+        List<net.ledok.eden_ld.hub.title.TitleDefinition.Effect> passive = readList(buf, HubPayloads::readEffect);
+        return new net.ledok.eden_ld.hub.title.TitleDefinition(id, name, description, format, active, passive,
+                buf.readInt());
+    }
+
+    /**
+     * C2S (1.3.134): a title pick in the Wardrobe — {@link #SHOW} {@code id} ("" = show none), or put it in
+     * ({@link #PASSIVE_ON}) or take it out of ({@link #PASSIVE_OFF}) a passive slot. The server checks ownership and
+     * the slot limit.
+     */
+    public record TitleAction(int action, String id) implements CustomPacketPayload {
+        public static final int SHOW = 0, PASSIVE_ON = 1, PASSIVE_OFF = 2;
+        public static final Type<TitleAction> TYPE = new Type<>(HubPayloads.id("title_action"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, TitleAction> CODEC = StreamCodec.of(
+                (buf, p) -> {
+                    buf.writeVarInt(p.action);
+                    buf.writeUtf(p.id, 64);
+                },
+                buf -> new TitleAction(buf.readVarInt(), buf.readUtf(64)));
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    /** S2C (1.3.134): the player was given a title — a toast with its name in their language (the chat line is separate). */
+    public record TitleReceived(String id) implements CustomPacketPayload {
+        public static final Type<TitleReceived> TYPE = new Type<>(HubPayloads.id("title_received"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, TitleReceived> CODEC = StreamCodec.of(
+                (buf, p) -> buf.writeUtf(p.id, 64),
+                buf -> new TitleReceived(buf.readUtf(64)));
 
         @Override
         public Type<? extends CustomPacketPayload> type() {
@@ -3029,7 +3178,8 @@ public final class HubPayloads {
      * a {@code HubSettings.NotifyStyle} ordinal, {@code notifyColor} 0 (theme) or a fixed color,
      * {@code notifyOff} the turned-off notification kinds and {@code seenTabs} the opened tabs, as bits;
      * {@code mentionVolume} the mention ping's volume, 0-100; {@code duelsSkipLossWarning} /
-     * {@code duelsPersonalChallenges} Duels_LD's wager switches (1.3.11).
+     * {@code duelsPersonalChallenges} Duels_LD's wager switches (1.3.11); {@code tabShows} what the tab list shows
+     * beside their name ({@code HubSettings.TAB_SHOWS}, 1.3.134).
      */
     public record SettingsData(int partyInvitesFrom, boolean friendsAvailable, String theme,
                                List<String> themes, boolean inGuild, boolean showGuildTag,
@@ -3037,7 +3187,7 @@ public final class HubPayloads {
                                int mentionVolume, int profileVisibleTo, int notifyStyle, int notifyColor,
                                int notifyOff, int seenTabs, int hubLanguage, List<LookOffer> themeOffers,
                                boolean themeIconsOff, int chatNotify, List<Integer> chatMutes,
-                               boolean duelsSkipLossWarning, boolean duelsPersonalChallenges)
+                               boolean duelsSkipLossWarning, boolean duelsPersonalChallenges, int tabShows)
             implements CustomPacketPayload {
         public static final Type<SettingsData> TYPE = new Type<>(id("settings_data"));
         public static final StreamCodec<RegistryFriendlyByteBuf, SettingsData> CODEC = StreamCodec.of(
@@ -3065,13 +3215,14 @@ public final class HubPayloads {
                     writeList(buf, p.chatMutes, (b, minutes) -> b.writeInt(minutes));
                     buf.writeBoolean(p.duelsSkipLossWarning);
                     buf.writeBoolean(p.duelsPersonalChallenges);
+                    buf.writeVarInt(p.tabShows);
                 },
                 buf -> new SettingsData(buf.readVarInt(), buf.readBoolean(), buf.readUtf(), readStrings(buf),
                         buf.readBoolean(), buf.readBoolean(), buf.readVarInt(), buf.readVarInt(), buf.readVarInt(),
                         buf.readBoolean(), buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), buf.readVarInt(),
                         buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), readList(buf, LookOffer::read),
                         buf.readBoolean(), buf.readVarInt(), readList(buf, b -> b.readInt()), buf.readBoolean(),
-                        buf.readBoolean()));
+                        buf.readBoolean(), buf.readVarInt()));
 
         @Override
         public Type<? extends CustomPacketPayload> type() {
@@ -3644,13 +3795,14 @@ public final class HubPayloads {
      * (-1 unknown). {@code backgrounds} and {@code perks} only come with the viewer's own profile. {@code local}: the
      * server runs without the Minestar platform; the profile is this server's own (Eden's activity level with no XP,
      * this server's playtime, no rewards), and the page drops the Minestar wording and XP lines (review finding 87).
+     * {@code title} (1.3.134): the id of the title they show ("" none), drawn under the name from {@link TitleDefs}.
      */
     public record ProfileData(java.util.UUID uuid, String name, int access, boolean self, boolean platform,
                               String group, int groupColor, boolean prime, int level, long totalXp, long levelXp,
                               long levelXpNeeded, long xpToNextLevel, long playtimeSeconds, long serverPlaytimeTicks,
                               long registeredAt, List<ProfileReward> rewards, String background,
                               List<String> backgrounds, List<LookOffer> offers, String guildName,
-                              String guildTag, int guildColor, List<PerkRule> perks, boolean local)
+                              String guildTag, int guildColor, List<PerkRule> perks, boolean local, String title)
             implements CustomPacketPayload {
         public static final int SHOWN = 0;
         public static final int PRIVATE = 1;
@@ -3686,6 +3838,7 @@ public final class HubPayloads {
                     buf.writeInt(p.guildColor);
                     writeList(buf, p.perks, PerkRule::write);
                     buf.writeBoolean(p.local);
+                    buf.writeUtf(p.title, 64);
                 },
                 buf -> new ProfileData(buf.readUUID(), buf.readUtf(64), buf.readVarInt(), buf.readBoolean(),
                         buf.readBoolean(), buf.readUtf(128), buf.readInt(), buf.readBoolean(), buf.readVarInt(),
@@ -3693,7 +3846,7 @@ public final class HubPayloads {
                         buf.readLong(), buf.readLong(), readList(buf, ProfileReward::read), buf.readUtf(128),
                         readStrings(buf), readList(buf, LookOffer::read),
                         buf.readUtf(128), buf.readUtf(32), buf.readInt(), readList(buf, PerkRule::read),
-                        buf.readBoolean()));
+                        buf.readBoolean(), buf.readUtf(64)));
 
         @Override
         public Type<? extends CustomPacketPayload> type() {
@@ -4314,6 +4467,9 @@ public final class HubPayloads {
         PayloadTypeRegistry.playC2S().register(PunishLogRequest.TYPE, PunishLogRequest.CODEC);
         PayloadTypeRegistry.playS2C().register(PunishLog.TYPE, PunishLog.CODEC);
         PayloadTypeRegistry.playS2C().register(NameStyles.TYPE, NameStyles.CODEC);
+        PayloadTypeRegistry.playS2C().register(TitleDefs.TYPE, TitleDefs.CODEC);
+        PayloadTypeRegistry.playC2S().register(TitleAction.TYPE, TitleAction.CODEC);
+        PayloadTypeRegistry.playS2C().register(TitleReceived.TYPE, TitleReceived.CODEC);
         PayloadTypeRegistry.playS2C().register(GuildData.TYPE, GuildData.CODEC);
         PayloadTypeRegistry.playS2C().register(GuildChatLine.TYPE, GuildChatLine.CODEC);
         PayloadTypeRegistry.playC2S().register(GuildDataRequest.TYPE, GuildDataRequest.CODEC);

@@ -452,6 +452,8 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
     // ---------------------------------------------------------------- layout
 
     void rebuild() {
+        // A push (a new report, a poll's votes) rebuilds the section: the field being typed in stays focused (#40).
+        TypingKeeper.Snapshot typing = TypingKeeper.take(input() != null ? input().focusedNode() : null, root);
         root.clear();
         root.item(sidebar());
         main.clear();
@@ -485,6 +487,7 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
         }
         root.item(main);
         root.layoutIn(WIDTH, HEIGHT);
+        TypingKeeper.restore(typing, canvas(), root);
     }
 
     /** Where Esc goes from this window. */

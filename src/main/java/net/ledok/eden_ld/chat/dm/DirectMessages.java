@@ -505,7 +505,8 @@ public final class DirectMessages {
         if (server == null) {
             return;
         }
-        String name = DmRules.cleanName(rawName);
+        // Only the creator's own role icon may be in it (RoleIcons).
+        String name = DmRules.cleanName(rawName == null ? null : net.ledok.eden_ld.chat.RoleIcons.stripForeign(rawName, player));
         if (name == null) {
             return;
         }
@@ -620,7 +621,7 @@ public final class DirectMessages {
 
     private static void rename(MinecraftServer server, ConversationStore store, Conversation conv, ServerPlayer player,
                                String raw) {
-        String name = DmRules.cleanName(raw);
+        String name = DmRules.cleanName(raw == null ? null : net.ledok.eden_ld.chat.RoleIcons.stripForeign(raw, player));
         if (!conv.group || name == null || !conv.owner.equals(player.getUUID()) || name.equals(conv.name)) {
             return;
         }

@@ -33,6 +33,8 @@ final class PlayerCard extends Widget {
     private static final float FACE = 24;
     private static final float STRIPE = 2;
     private static final float HOVER_W = 160;
+    /** A title on the card and the hover card is drawn this much smaller than the name. */
+    private static final float TITLE_SCALE = 0.75f;
 
     /** Status colors on dark cards (Steam's) and on light themes (darker, to read on paper). */
     private static final int HERE_DARK = 0xFF8FD14F;
@@ -70,6 +72,8 @@ final class PlayerCard extends Widget {
         this.fullStatus = fullStatus;
         this.alt = alt;
         sizing(Sizing.fixed(width), Sizing.fixed(HEIGHT));
+        // Role icon and title follow the player's look without the page rebuilding (report #40).
+        screen.nameShown(uuid, this, this::refresh);
     }
 
     /** A right-click action (after "Open profile"). */
@@ -119,8 +123,20 @@ final class PlayerCard extends Widget {
                 : presence == FriendEntry.OFFLINE ? EdenParchment.INK_MID : textColor(presence);
         int statusColor = textColor(presence);
         boolean shadow = EdenParchment.TEXT_SHADOW;
-        add(TextNode.of(Component.literal((ignored ? Ignoring.MARK : "") + name)).at(textX, 3).maxWidth(textWidth)
+        // The role icon (PlayerNames: players on this server) before the name; its meaning is on the hover card.
+        Component shownName = Component.literal(ignored ? Ignoring.MARK : "").append(PlayerNames.roleIcon(uuid)).append(name);
+        add(TextNode.of(shownName).at(textX, 3).maxWidth(textWidth)
                 .ellipsis(true).color(nameColor).shadow(shadow));
+        // Their title (1.3.134, players on this server), smaller, after the name where there is room.
+        Component title = ClientTitles.of(uuid);
+        if (title != null) {
+            float titleX = textX + net.minecraft.client.Minecraft.getInstance().font.width(shownName) + 5;
+            float room = width - 3 - titleX;
+            if (room > 24) {
+                add(TextNode.of(title).scale(TITLE_SCALE).at(titleX, 4.5f).maxWidth((int) (room / TITLE_SCALE))
+                        .ellipsis(true).color(nameColor).shadow(true));
+            }
+        }
         add(TextNode.of(status).at(textX, 13).maxWidth(textWidth).ellipsis(true)
                 .color(statusColor).shadow(shadow));
     }
@@ -207,13 +223,26 @@ final class PlayerCard extends Widget {
         card.add(Shapes.rect(5.5f, 5.5f, 29, 29).stroke(Stroke.of(stripe, 1)));
         card.add(PlayerFace.of(uuid, name, 28).at(6, 6));
         // A dark plate under the name and status: a bright picture must not swallow white text.
-        Component presenceLabel = Component.translatable("gui.eden_ld.hub.friends.presence." + presence);
-        float plateWidth = Math.min(HOVER_W - 42, Math.max(font.width(name), font.width(presenceLabel)) + 6);
-        card.add(Shapes.roundRect(37, 6, plateWidth, 26, 3).fill(0xA0000000));
-        card.add(TextNode.of(Component.literal(name)).at(40, 9).maxWidth((int) HOVER_W - 46).ellipsis(true)
+        // A role icon's meaning follows the presence ("Online · Admin"): the card is where its hover lives.
+        String role = PlayerNames.roleName(uuid);
+        Component presenceLabel = role.isEmpty()
+                ? Component.translatable("gui.eden_ld.hub.friends.presence." + presence)
+                : Component.translatable("gui.eden_ld.hub.friends.presence." + presence).append(" · " + role);
+        Component shownName = Component.empty().append(PlayerNames.roleIcon(uuid)).append(name);
+        // Their title under the name (1.3.134), smaller; the plate grows to hold it.
+        Component title = ClientTitles.of(uuid);
+        float titleWidth = title == null ? 0 : font.width(title) * TITLE_SCALE;
+        float plateWidth = Math.min(HOVER_W - 42, Math.max(Math.max(font.width(shownName), font.width(presenceLabel)),
+                titleWidth) + 6);
+        card.add(Shapes.roundRect(37, title == null ? 6 : 4, plateWidth, title == null ? 26 : 32, 3).fill(0xA0000000));
+        card.add(TextNode.of(shownName).at(40, title == null ? 9 : 6).maxWidth((int) HOVER_W - 46).ellipsis(true)
                 .color(0xFFFFFFFF).shadow(true));
+        if (title != null) {
+            card.add(TextNode.of(title).scale(TITLE_SCALE).at(40, 16).maxWidth((int) ((HOVER_W - 46) / TITLE_SCALE))
+                    .ellipsis(true).color(0xFFFFFFFF).shadow(true));
+        }
         card.add(TextNode.of(presenceLabel)
-                .at(40, 21).maxWidth((int) HOVER_W - 46).ellipsis(true).color(stripe).shadow(true));
+                .at(40, title == null ? 21 : 25).maxWidth((int) HOVER_W - 46).ellipsis(true).color(stripe).shadow(true));
         float lineY = header + 6;
         card.add(TextNode.of(fullStatus).at(6, lineY).maxWidth((int) HOVER_W - 12).color(0xFFE0E0E0));
         lineY += detail.size() * 10 + 4;

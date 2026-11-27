@@ -48,7 +48,11 @@ public class EdenLD implements ModInitializer {
         net.ledok.eden_ld.hub.mail.MailStaff.initialize();
         net.ledok.eden_ld.hub.moderation.ModerationMenu.register();
         net.ledok.eden_ld.hub.news.NewsBoard.initialize();
+        // Wardrobes and look rules live in their own folder outside the world (1.3.134); it loads LookRules at start.
+        net.ledok.eden_ld.hub.wardrobe.WardrobeStore.initialize();
         net.ledok.eden_ld.hub.profile.LookRules.initialize();
+        // Titles (1.3.134): definitions and grant lists in the wardrobe folder; after the store (it needs the folder).
+        net.ledok.eden_ld.hub.title.Titles.initialize();
         net.ledok.eden_ld.hub.moderation.AdminTools.initialize();
         net.ledok.eden_ld.hub.moderation.PunishStaff.initialize();
         net.ledok.eden_ld.hub.moderation.ReportDesk.initialize();

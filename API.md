@@ -222,6 +222,26 @@ boolean challengeable = EdenSettingsApi.getBoolean(server, target.getUUID(),
   tab would — for a mod's own "Don't ask again" box — and refreshes an open Settings tab. False for
   any other key.
 
+## Wardrobe titles
+
+`net.ledok.eden_ld.api.hub.EdenWardrobeApi` (1.3.134+) — server thread; works for offline players and uuids the
+server has never seen. Gives or takes a title defined in `eden_ld_wardrobe/titles/` (README → Titles), e.g. as an
+event reward:
+
+```java
+if (!EdenWardrobeApi.giveTitle(server, player.getUUID(), "base_contest_winter_2026_1",
+        isNew -> LOGGER.info("title given: {}", isNew))) {
+    LOGGER.warn("no such title");
+}
+EdenWardrobeApi.takeTitle(server, uuid, "base_contest_winter_2026_1", null);
+boolean defined = EdenWardrobeApi.titleExists("beta_autumn_2026");
+```
+
+- `giveTitle` returns false for an id that isn't defined (nothing happens); the callback (may be null) gets true when
+  the title was new to the player. An online player gets the chat line and toast at once, others at their next join.
+- `takeTitle` also clears it from the shown spot and the passive slots; the callback gets whether they had it.
+- Titles have no "for sale" yet; the shown title and the slots are the player's own pick (Wardrobe → Titles).
+
 ## Moderation reports
 
 `net.ledok.eden_ld.api.hub.EdenModerationApi` — server thread. A player's complaint about something

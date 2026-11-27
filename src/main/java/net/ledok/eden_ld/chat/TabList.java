@@ -9,6 +9,7 @@ import net.ledok.eden_ld.compat.LuckPermsCompat;
 import net.ledok.eden_ld.compat.PlaceholdersCompat;
 import net.ledok.eden_ld.config.EdenConfig;
 import net.ledok.eden_ld.hub.HubPayloads;
+import net.ledok.eden_ld.hub.HubSettings;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket;
@@ -28,7 +29,8 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Eden's tab list (it replaces Styled Player List): every name as chat shows it — opt-in guild
- * tag, LuckPerms prefix, the name in its group color, suffix — plus a header and footer from
+ * tag (or the title, per the player's choice), role icon or LuckPerms prefix, the name in its group color, suffix —
+ * plus a header and footer from
  * config, and players sorted by rank (the client sorts; see {@link HubPayloads.TabOrder}).
  * <p>
  * Names reach clients through vanilla's own field ({@code ServerPlayer#getTabListDisplayName},
@@ -90,10 +92,19 @@ public final class TabList {
         return NAMES.computeIfAbsent(player.getUUID(), uuid -> compute(player));
     }
 
+    /**
+     * Role icon (or LuckPerms prefix), name and suffix as chat shows them, plus what the player picked for the tab
+     * (Settings → "In the player list show", {@link HubSettings#TAB_SHOWS}): their guild tag before the name (when
+     * they show it at all), or their title after it. Title picked but none to show (none shown, or its definition
+     * gone): the guild tag, as if they had picked it.
+     */
     private static Component compute(ServerPlayer player) {
         MutableComponent line = Component.empty();
         MinecraftServer server = player.getServer();
-        if (server != null && config().guild_tags) {
+        Component title = server != null
+                && HubSettings.tabShows(server, player.getUUID()) == HubSettings.TAB_SHOWS_TITLE ? title(player) : null;
+        boolean showsTitle = title != null;
+        if (server != null && config().guild_tags && !showsTitle) {
             Component tag = ChatStyle.guildTag(server, player);
             if (tag != null) {
                 line.append(tag);
@@ -101,7 +112,23 @@ public final class TabList {
         }
         // Plain name with its scoreboard team look (no hover card or click: nothing to click here).
         Component plain = PlayerTeam.formatNameForTeam(player.getTeam(), Component.literal(player.getGameProfile().getName()));
-        return line.append(ChatStyle.displayName(player, plain));
+        line.append(ChatStyle.displayName(player, plain));
+        if (showsTitle) {
+            line.append(" ").append(title);
+        }
+        return line;
+    }
+
+    /**
+     * The player's shown title after their name (wardrobe titles, plan 2026-11-27), or null for none. Asked for
+     * players who chose "title" in Settings, every {@code update_ticks}: in-memory only
+     * ({@link net.ledok.eden_ld.hub.title.Titles#tabTitle}). The tab list name is one component for every viewer, so
+     * this part is English and marked; Eden clients redraw it in the viewer's own language
+     * ({@code client.hub.ClientTitles#localizeTab}, from the PlayerTabOverlay mixin).
+     */
+    @org.jetbrains.annotations.Nullable
+    public static Component title(ServerPlayer player) {
+        return net.ledok.eden_ld.hub.title.Titles.tabTitle(player);
     }
 
     private static void refresh(MinecraftServer server) {

@@ -38,4 +38,28 @@ public final class KnownPlayers {
         GameProfile profile = entry == null ? null : ((GameProfileInfoAccessor) entry).eden_ld$profile();
         return profile == null || profile.getId() == null ? Optional.empty() : Optional.of(profile);
     }
+
+    /**
+     * A player typed in a command as a name ({@link #byName}) or a uuid (with or without dashes): any uuid counts, even
+     * one this server has never seen — for staff commands that work on offline wardrobes. The profile's name is the
+     * known one, else "" (only the user cache is asked, never Mojang: review finding 22).
+     */
+    public static Optional<GameProfile> byNameOrUuid(MinecraftServer server, String text) {
+        java.util.UUID uuid = text == null ? null : net.ledok.eden_ld.hub.title.TitleGrantList.uuid(text);
+        if (uuid == null) {
+            return byName(server, text);
+        }
+        ServerPlayer online = server.getPlayerList().getPlayer(uuid);
+        if (online != null) {
+            return Optional.of(online.getGameProfile());
+        }
+        GameProfileCache cache = server.getProfileCache();
+        String name = cache == null ? "" : cache.get(uuid).map(GameProfile::getName).orElse("");
+        return Optional.of(new GameProfile(uuid, name));
+    }
+
+    /** Names for command suggestions: everyone online. */
+    public static java.util.List<String> onlineNames(MinecraftServer server) {
+        return java.util.Arrays.asList(server.getPlayerNames());
+    }
 }

@@ -54,7 +54,7 @@ final class WardrobeTab {
     private static final float PICTURE_H = 62;
     private static final float CARD_H = PICTURE_H + 22;
 
-    enum Category { BACKGROUNDS, THEMES }
+    enum Category { BACKGROUNDS, THEMES, TITLES }
 
     enum Filter { ALL, OWNED, SHOP }
 
@@ -91,6 +91,15 @@ final class WardrobeTab {
         categories.id(HubSpotlights.WARDROBE_CATEGORIES);
         header.item(categories);
         header.spacer();
+        if (category == Category.TITLES) {
+            // Titles have no shop yet: the slot count stands where the filters are.
+            HubPayloads.TitlesView titles = data.titles();
+            header.item(EdenParchment.text(Component.translatable("gui.eden_ld.hub.titles.slots", titles.passive().size(),
+                    titles.limit()), EdenParchment.INK_MID));
+            content.item(header);
+            content.item(titles(screen, titles));
+            return;
+        }
         var filters = EdenParchment.tabs(List.of(Filter.values()),
                 candidate -> tr("filter." + candidate.name().toLowerCase(Locale.ROOT)), filter, candidate -> {
                     filter = candidate;
@@ -132,6 +141,116 @@ final class WardrobeTab {
         panel.id(HubSpotlights.WARDROBE_GRID);
         panel.sizing(Sizing.fill(), Sizing.expand());
         content.item(panel);
+    }
+
+    // ---------------------------------------------------------------- titles
+
+    private static Component titleTr(String key, Object... args) {
+        return Component.translatable("gui.eden_ld.hub.titles." + key, args);
+    }
+
+    /**
+     * The player's titles (1.3.134): each in its own look on a dark plate (as above the head), what it says and does,
+     * and Show / Hide and the passive slot toggle. Shown first, then the slotted ones, then the rest in the
+     * definitions' order. Titles this client has no definition for (removed from the server's files) aren't listed.
+     */
+    private static CanvasNode titles(HubScreen screen, HubPayloads.TitlesView view) {
+        float width = HubScreen.innerWidth() - LANE;
+        List<net.ledok.eden_ld.hub.title.TitleDefinition> owned = new ArrayList<>();
+        for (var title : ClientTitles.definitions().values()) {
+            if (view.owned().contains(title.id())) {
+                owned.add(title);
+            }
+        }
+        owned.sort(Comparator.comparingInt(title -> title.id().equals(view.active()) ? 0
+                : view.passive().contains(title.id()) ? 1 : 2));
+        if (owned.isEmpty()) {
+            return EdenParchment.text(titleTr("empty"), EdenParchment.INK_DIM, (int) width);
+        }
+        Flex list = Flex.column().gap(4);
+        boolean slotFree = view.passive().size() < view.limit();
+        for (var title : owned) {
+            list.item(titleRow(title, view, slotFree, width));
+        }
+        ScrollPanel panel = HubScroll.panel("wardrobe/titles", HubScreen.innerWidth(), 100, list);
+        panel.sizing(Sizing.fill(), Sizing.expand());
+        return panel;
+    }
+
+    private static Flex titleRow(net.ledok.eden_ld.hub.title.TitleDefinition title, HubPayloads.TitlesView view,
+                                 boolean slotFree, float width) {
+        String id = title.id();
+        boolean shown = id.equals(view.active());
+        boolean slotted = view.passive().contains(id);
+        Flex row = Flex.column().gap(3).padding(Insets.of(4, 6, 4, 6));
+        row.sizing(Sizing.fixed(width), Sizing.content());
+        row.background(EdenParchment.framed(EdenParchment.ROW_BG, shown ? EdenParchment.GOOD : EdenParchment.HAIRLINE));
+        int textWidth = (int) width - 12;
+
+        Flex top = Flex.row().gap(6).alignItems(Align.CENTER);
+        top.sizing(Sizing.fill(), Sizing.content());
+        Flex plate = Flex.row().padding(Insets.of(2, 4, 1, 4)).alignItems(Align.CENTER);
+        plate.sizing(Sizing.content(), Sizing.content());
+        plate.background(rect -> Shapes.roundRect(0, 0, rect.width(), rect.height(), 3).fill(0xC0000000));
+        Component name = ClientTitles.render(id);
+        plate.item(TextNode.of(name == null ? Component.literal(id) : name).color(0xFFFFFFFF).shadow(true));
+        top.item(plate);
+        top.spacer();
+        if (shown || slotted) {
+            top.item(EdenParchment.text(titleTr(shown ? "state.shown" : "state.passive"),
+                    shown ? EdenParchment.GOOD : EdenParchment.ACCENT));
+        }
+        row.item(top);
+
+        String description = ClientTitles.description(title);
+        if (!description.isEmpty()) {
+            row.item(EdenParchment.text(Component.literal(description), EdenParchment.INK_MID, textWidth));
+        }
+        row.item(EdenParchment.text(effects(titleTr("when_shown"), title.active()), EdenParchment.INK_DIM, textWidth));
+        row.item(EdenParchment.text(effects(titleTr("when_passive"), title.passive()), EdenParchment.INK_DIM, textWidth));
+
+        Flex buttons = Flex.row().gap(6).justify(Justify.END);
+        buttons.sizing(Sizing.fill(), Sizing.content());
+        buttons.item(EdenParchment.fitButton(titleTr(shown ? "hide" : "show"), 50, 14, () -> ClientPlayNetworking.send(
+                new HubPayloads.TitleAction(HubPayloads.TitleAction.SHOW, shown ? "" : id))));
+        Button slot = EdenParchment.fitButton(titleTr(slotted ? "slot_off" : "slot_on"), 60, 14, () ->
+                ClientPlayNetworking.send(new HubPayloads.TitleAction(slotted ? HubPayloads.TitleAction.PASSIVE_OFF
+                        : HubPayloads.TitleAction.PASSIVE_ON, id)));
+        if (!slotted && (shown || !slotFree)) {
+            slot.enabled(false);
+            slot.tooltip(titleTr(shown ? "slot_shown" : "slot_full"));
+        }
+        buttons.item(slot);
+        row.item(buttons);
+        return row;
+    }
+
+    /** "When shown: +3 Block Interaction Range, +15% Max Health" (or "none"). */
+    private static Component effects(Component label, List<net.ledok.eden_ld.hub.title.TitleDefinition.Effect> effects) {
+        net.minecraft.network.chat.MutableComponent line = Component.empty().append(label).append(" ");
+        if (effects.isEmpty()) {
+            return line.append(titleTr("no_effects"));
+        }
+        for (int i = 0; i < effects.size(); i++) {
+            if (i > 0) {
+                line.append(", ");
+            }
+            line.append(effect(effects.get(i)));
+        }
+        return line;
+    }
+
+    private static Component effect(net.ledok.eden_ld.hub.title.TitleDefinition.Effect effect) {
+        boolean percent = effect.operation() != net.ledok.eden_ld.hub.title.TitleDefinition.Operation.ADD_VALUE;
+        double amount = percent ? effect.amount() * 100 : effect.amount();
+        String number = new java.text.DecimalFormat("0.##", java.text.DecimalFormatSymbols.getInstance(Locale.ROOT))
+                .format(amount);
+        String sign = amount >= 0 ? "+" : "";
+        ResourceLocation id = ResourceLocation.tryParse(effect.attribute());
+        var attribute = id == null ? null : net.minecraft.core.registries.BuiltInRegistries.ATTRIBUTE.get(id);
+        Component name = attribute == null ? Component.literal(effect.attribute())
+                : Component.translatable(attribute.getDescriptionId());
+        return Component.literal(sign + number + (percent ? "% " : " ")).append(name);
     }
 
     // ---------------------------------------------------------------- looks

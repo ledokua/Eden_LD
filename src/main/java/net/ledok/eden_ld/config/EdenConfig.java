@@ -33,6 +33,7 @@ public class EdenConfig {
     public Saving saving = new Saving();
     public Hoppers hoppers = new Hoppers();
     public Rental rental = new Rental();
+    public Wardrobe wardrobe = new Wardrobe();
 
     public static class Minestar {
         /**
@@ -268,6 +269,38 @@ public class EdenConfig {
         public int rate_limit_messages = 6;
         /** …and as many again every this many seconds. */
         public int rate_limit_seconds = 5;
+        /**
+         * Role icons (1.3.134, {@code chat.RoleIcons}): a player in one of these LuckPerms groups (inherited groups
+         * count) shows the group's Discord emoji instead of their LuckPerms prefix in chat, the tab list, the hub and
+         * above their head; the first entry that matches wins, so keep the highest role first. Groups not listed keep
+         * their text prefix. Needs a restart.
+         */
+        public List<RoleIcon> role_icons = defaultRoleIcons();
+
+        /** One role icon: the LuckPerms group, its Discord emoji id, and the role's name per language (the hover). */
+        public static class RoleIcon {
+            public String group = "";
+            public String emoji = "";
+            public java.util.Map<String, String> name = new java.util.LinkedHashMap<>();
+
+            static RoleIcon of(String group, String emoji, String ukrainian, String english) {
+                RoleIcon icon = new RoleIcon();
+                icon.group = group;
+                icon.emoji = emoji;
+                icon.name.put("uk_ua", ukrainian);
+                icon.name.put("en_us", english);
+                return icon;
+            }
+        }
+
+        /** LeDok's roles (2026-11-27), highest first. */
+        private static List<RoleIcon> defaultRoleIcons() {
+            return new ArrayList<>(List.of(
+                    RoleIcon.of("admin", "1483920627651051620", "Адміністратор", "Admin"),
+                    RoleIcon.of("moderator", "1483920589575159912", "Модератор", "Moderator"),
+                    RoleIcon.of("helper", "1483920544377077771", "Помічник", "Helper"),
+                    RoleIcon.of("prime", "1227381931973414963", "Prime", "Prime")));
+        }
     }
 
     /**
@@ -438,6 +471,24 @@ public class EdenConfig {
             if (spell_max_tier == null) spell_max_tier = new java.util.LinkedHashMap<>();
             if (spell_tiers == null) spell_tiers = new ArrayList<>();
         }
+    }
+
+    /**
+     * Where the Wardrobe keeps what players own and picked, and the sale rules ({@code hub.wardrobe.WardrobeStore},
+     * 1.3.134): a folder outside the world, so a new world or season wipe keeps it.
+     */
+    public static class Wardrobe {
+        /**
+         * The wardrobe folder: relative to the server root (next to {@code world/} and {@code mods/}) or an absolute
+         * path. Read at server start only. One running server per folder.
+         */
+        public String folder = "eden_ld_wardrobe";
+        /**
+         * Attributes title effects may change (ids like {@code "minecraft:generic.luck"}); empty = every attribute
+         * (LeDok, 2026-11-27). A title effect on an attribute not listed is logged at load and left out. Read at the
+         * server start only.
+         */
+        public List<String> title_attributes = new ArrayList<>();
     }
 
     public static class Hoppers {
@@ -904,6 +955,14 @@ public class EdenConfig {
      */
     private final transient java.util.Set<String> unreadable = new java.util.HashSet<>();
 
+    /**
+     * Whether a section's file couldn't be parsed at load (its defaults are in use): for settings where a default would
+     * do harm (the wardrobe folder: a default path would start everyone empty and sell looks twice).
+     */
+    public boolean isUnreadable(String section) {
+        return unreadable.contains(section);
+    }
+
     public static EdenConfig load() {
         EdenConfig config = new EdenConfig();
         if (Files.exists(OLD_FILE)) {
@@ -931,6 +990,8 @@ public class EdenConfig {
         }
         if (config.chat.discord_bot_token == null) config.chat.discord_bot_token = "";
         if (config.chat.discord_guild_id == null) config.chat.discord_guild_id = "";
+        if (config.chat.role_icons == null) config.chat.role_icons = new ArrayList<>();
+        if (config.wardrobe.title_attributes == null) config.wardrobe.title_attributes = new ArrayList<>();
         if (config.dailies.bonus == null) config.dailies.bonus = new Dailies.Bonus();
         if (config.hub.guild_tab_costs == null) config.hub.guild_tab_costs = new ArrayList<>();
         if (config.hub.guild_member_upgrade_costs == null) config.hub.guild_member_upgrade_costs = new ArrayList<>();

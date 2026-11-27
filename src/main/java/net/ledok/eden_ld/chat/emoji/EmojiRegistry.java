@@ -495,7 +495,38 @@ public final class EmojiRegistry {
                 EdenLD.LOGGER.info("[Emoji] {} of {} emojis ready ({} guests).", list.size(), all.size(),
                         GUESTS.all().size());
             }
+            net.ledok.eden_ld.chat.RoleIcons.emojisChanged(server);
+            fetchRoleIcons(server);
         });
+    }
+
+    /**
+     * Role icons ({@link net.ledok.eden_ld.chat.RoleIcons}) that emoji.json doesn't list and no guest has yet: fetched
+     * as guests (kept for good, see {@link #allFavorites}), then sent to everyone and the names re-styled. Server
+     * thread; the download runs on the {@link #FETCHER}, outside the guest budgets (a few config ids, once).
+     */
+    private static void fetchRoleIcons(MinecraftServer server) {
+        Map<String, String> missing = net.ledok.eden_ld.chat.RoleIcons.missingEmojis();
+        List<Mention> unknown = new ArrayList<>();
+        missing.forEach((id, group) -> {
+            if (!failedRecently(id)) {
+                unknown.add(new Mention(id, "role_" + group, false));
+            }
+        });
+        if (unknown.isEmpty()) {
+            return;
+        }
+        Set<String> keep = allFavorites(server);
+        try {
+            CompletableFuture.supplyAsync(() -> fetchNew(unknown, keep), FETCHER)
+                    .exceptionally(error -> List.of())
+                    .thenAcceptAsync(added -> {
+                        announceGuests(server, added);
+                        net.ledok.eden_ld.chat.RoleIcons.emojisChanged(server);
+                    }, server);
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            EdenLD.LOGGER.warn("[Emoji] Role icons not fetched yet (the fetcher is busy); the next reload tries again.");
+        }
     }
 
     private static HubPayloads.EmojiRef ref(Emoji emoji, Image image) {
@@ -586,8 +617,14 @@ public final class EmojiRegistry {
         return object.has(key) && object.get(key).isJsonPrimitive() ? object.get(key).getAsString().trim() : fallback;
     }
 
-    /** Whether the player may use (and pick) this emoji: its group's permission, if any. */
+    /**
+     * Whether the player may use (and pick) this emoji: never a role icon of a group they aren't in (nobody poses as
+     * staff; null — the Discord bridge — never), else its group's permission, if any.
+     */
     public static boolean canUse(@Nullable ServerPlayer player, Emoji emoji) {
+        if (!net.ledok.eden_ld.chat.RoleIcons.mayUse(player, emoji.id())) {
+            return false;
+        }
         if (player == null || emoji.guest()) {
             return true;
         }
@@ -659,7 +696,10 @@ public final class EmojiRegistry {
         }
         List<String> favorites = favorites(player);
         List<HubPayloads.EmojiRef> list = new ArrayList<>(ready);
-        for (String id : favorites) {
+        // Role icons that are guests go to everyone (others' names show them), like the favorited guests.
+        Set<String> guests = new java.util.LinkedHashSet<>(favorites);
+        guests.addAll(net.ledok.eden_ld.chat.RoleIcons.emojiIds());
+        for (String id : guests) {
             GuestEmojis.Guest guest = listedById.containsKey(id) ? null : GUESTS.get(id);
             Image image = guest == null ? null : IMAGES.get(id);
             if (image != null) {
@@ -680,6 +720,12 @@ public final class EmojiRegistry {
                 tabs.add(new HubPayloads.EmojiGroup(group.id(), group.name(), group.icon(), ids));
             } else {
                 locked.addAll(ids);
+            }
+        }
+        // Role icons of roles the player doesn't have: drawn (others' names), but not in their picker or favorites.
+        for (String id : net.ledok.eden_ld.chat.RoleIcons.emojiIds()) {
+            if (!net.ledok.eden_ld.chat.RoleIcons.mayUse(player, id) && !locked.contains(id)) {
+                locked.add(id);
             }
         }
         ServerPlayNetworking.send(player, new HubPayloads.EmojiList(list, favorites, favoritesLimit(player), tabs, locked,
@@ -795,9 +841,9 @@ public final class EmojiRegistry {
         send(player);
     }
 
-    /** Every player's favorites (guests they star are never evicted). */
+    /** Every player's favorites and the role icons (guests they star, and role icons, are never evicted). */
     private static Set<String> allFavorites(MinecraftServer server) {
-        Set<String> ids = new HashSet<>();
+        Set<String> ids = new HashSet<>(net.ledok.eden_ld.chat.RoleIcons.emojiIds());
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             ids.addAll(favorites(player));
         }
@@ -825,6 +871,11 @@ public final class EmojiRegistry {
         }
         GuestEmojis.Guest guest = GUESTS.get(id);
         return guest == null ? null : asEmoji(guest);
+    }
+
+    /** Whether the server holds this emoji's image (so clients can get it): listed or guest. */
+    public static boolean hasImage(String id) {
+        return IMAGES.containsKey(id);
     }
 
     /** The emoji (listed or guest) whose character this is, or null. */
@@ -1240,12 +1291,14 @@ public final class EmojiRegistry {
         while (matcher.find()) {
             Component replacement;
             if (matcher.group(3) != null || matcher.group(5) != null) {
+                // Role icons stay what they were (canUse: no author here), so a Discord line can't show a staff icon.
                 Emoji emoji = byId(matcher.group(3) != null ? matcher.group(3) : matcher.group(5));
-                replacement = emoji != null ? glyph(emoji)
+                replacement = emoji != null && canUse(null, emoji) ? glyph(emoji)
                         : ChatLinks.link(matcher.group(2) != null ? matcher.group(2) : matcher.group(4));
             } else if (matcher.group(8) != null) {
                 Emoji emoji = byId(matcher.group(8));
-                replacement = emoji != null ? glyph(emoji) : Component.literal(":" + matcher.group(7) + ":");
+                replacement = emoji != null && canUse(null, emoji) ? glyph(emoji)
+                        : Component.literal(":" + matcher.group(7) + ":");
             } else if (matcher.group(9) != null) {
                 replacement = glyphForName(matcher.group(9));
                 if (replacement == null) {
@@ -1259,6 +1312,10 @@ public final class EmojiRegistry {
                 replacement = ChatLinks.masked(matcher.group(15), matcher.group(16));
             } else {
                 replacement = glyphForCharacter(matcher.group(14).codePointAt(0));
+                if (replacement == null && byCodepoint(matcher.group(14).codePointAt(0)) != null) {
+                    // A role icon's character: dropped (Eden clients would draw it as plain text too).
+                    replacement = Component.empty();
+                }
                 if (replacement == null) {
                     continue;
                 }

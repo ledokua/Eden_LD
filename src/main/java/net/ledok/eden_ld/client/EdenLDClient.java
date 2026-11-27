@@ -96,11 +96,20 @@ public class EdenLDClient implements ClientModInitializer {
             net.ledok.eden_ld.client.chat.Conversations.tick();
         });
 
+        // The gear level badge's tier colors follow the pack's tags (report #18): read again whenever they sync.
+        net.fabricmc.fabric.api.event.lifecycle.v1.CommonLifecycleEvents.TAGS_LOADED.register((registries, client) -> {
+            if (client) {
+                GearLevelBadge.clearTiers();
+            }
+        });
         ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {
             HubState.resetOnJoin();
+            // Another server may tag gear differently (TAGS_LOADED clears it too; this is the safety net).
+            GearLevelBadge.clearTiers();
             ClientCombatTag.reset();
             net.ledok.eden_ld.client.hub.ClientPvp.reset();
             net.ledok.eden_ld.client.hub.PlayerNames.reset();
+            net.ledok.eden_ld.client.hub.ClientTitles.reset();
             net.ledok.eden_ld.client.chat.ClientChatChannel.reset();
             net.ledok.eden_ld.client.chat.Conversations.reset();
             // Only the new look keeps system-only lines apart (the System tab), so only it caps them.
@@ -229,11 +238,21 @@ public class EdenLDClient implements ClientModInitializer {
                 net.ledok.eden_ld.client.chat.ClientTabList.onOrder(payload));
 
         ClientPlayNetworking.registerGlobalReceiver(HubPayloads.NameStyles.TYPE, (payload, context) -> {
-            net.ledok.eden_ld.client.hub.PlayerNames.onStyles(payload);
-            if (context.client().screen instanceof HubScreen screen) {
-                screen.onNameStyles();
+            java.util.Set<java.util.UUID> restyled = net.ledok.eden_ld.client.hub.PlayerNames.onStyles(payload);
+            if (context.client().screen instanceof HubScreen screen && !restyled.isEmpty()) {
+                screen.onNameStyles(restyled);
             }
         });
+
+        // Titles (1.3.134): the definitions (join, /reload) and "you received a title".
+        ClientPlayNetworking.registerGlobalReceiver(HubPayloads.TitleDefs.TYPE, (payload, context) -> {
+            net.ledok.eden_ld.client.hub.ClientTitles.onDefinitions(payload);
+            if (context.client().screen instanceof HubScreen screen) {
+                screen.onTitleDefinitions();
+            }
+        });
+        ClientPlayNetworking.registerGlobalReceiver(HubPayloads.TitleReceived.TYPE, (payload, context) ->
+                net.ledok.eden_ld.client.hub.ClientTitles.onReceived(payload));
 
         ClientPlayNetworking.registerGlobalReceiver(HubPayloads.HubNotice.TYPE, (payload, context) -> {
             if (!payload.ok()) {
