@@ -1,5 +1,6 @@
 package net.ledok.eden_ld.client.hub;
 
+import net.ledok.eden_ld.client.EdenParchment;
 import net.ledok.eden_ld.hub.HubSettings;
 import net.ledok.vectorlib.client.canvas.CanvasNode;
 import net.ledok.vectorlib.client.canvas.Icons;
@@ -15,10 +16,10 @@ import net.minecraft.network.chat.Component;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
- * One hub bookmark: an icon only, the same width open or closed (the open one stands taller and
- * the page shows its name as a title; every bookmark names itself in a tooltip). News shows as a Discord-style badge in the top right
+ * A labeled hub destination with a theme icon and a persistent selected state. News shows as a badge in the top right
  * corner — a count, or a dot for a tab never opened — or as a glow around the bookmark, in the
  * player's notification color (Settings → Visual, Notifications). Live: it redraws itself when
  * a count changes while the hub is open.
@@ -27,9 +28,9 @@ final class TabBookmark extends Widget {
 
     /** Placeholder shapes; drawn icons are bigger. */
     private static final float ICON = 8;
-    private static final float ART = 16;
-    /** A bookmark's width: just the icon. */
-    private static final float CLOSED_WIDTH = 24;
+    private static final float ART = 13;
+    private static final float LABEL_X = 21;
+    private static final float LABEL_INSET = 8;
     private static final int OUTLINE = 0xC0000000;
 
     private final HubTab tab;
@@ -38,7 +39,7 @@ final class TabBookmark extends Widget {
     private boolean pressed;
 
     TabBookmark(HubTab tab, boolean active, float height, Runnable onClick, WidgetStyle activeStyle) {
-        super(width(tab, active), height);
+        super(width(tab), height);
         this.tab = tab;
         this.active = active;
         this.onClick = onClick;
@@ -52,10 +53,9 @@ final class TabBookmark extends Widget {
                 tab == HubTab.MAIL && HubIcons.mailUnread()));
     }
 
-    /** Every bookmark is icon-only and the same width, so no tab moves when another opens (the open
-     *  tab's name is the page title instead). */
-    static float width(HubTab tab, boolean active) {
-        return CLOSED_WIDTH;
+    /** The label width at the current font and language, with space for the icon and text insets. */
+    static float width(HubTab tab) {
+        return Math.min(128, LABEL_X + LABEL_INSET + Minecraft.getInstance().font.width(tab.displayName()));
     }
 
     private static float iconSize(HubTab tab) {
@@ -66,7 +66,7 @@ final class TabBookmark extends Widget {
         List<Component> lines = new ArrayList<>();
         lines.add(tab.displayName());
         int count = HubNotifications.count(tab);
-        String newsKey = "gui.eden_ld.hub.tab.news." + tab.name().toLowerCase();
+        String newsKey = "gui.eden_ld.hub.tab.news." + tab.name().toLowerCase(Locale.ROOT);
         if (count > 0) {
             // A tab whose news line has no translation shows no line rather than the raw key (review finding 80).
             if (net.minecraft.client.resources.language.I18n.exists(newsKey)) {
@@ -81,14 +81,23 @@ final class TabBookmark extends Widget {
     @Override
     protected void rebuild() {
         boolean lit = hovered || focused;
-        WidgetStyle.Skin skin = pressed ? style.buttonPressed() : lit ? style.buttonHover() : style.button();
-        add(skin.create(0, 0, width, height));
+        if (active || lit || pressed) {
+            WidgetStyle.Skin skin = pressed ? style.buttonPressed() : lit ? style.buttonHover() : style.button();
+            add(skin.create(0, 0, width, height));
+        } else {
+            add(Shapes.rect(0, 0, width, height).fill(EdenParchment.ROW_BG));
+        }
         if (lit && !pressed && (!active || focused)) {
             add(Shapes.rect(0.5f, 0.5f, width - 1, height - 1).stroke(Stroke.of(style.accent(), 1)));
         }
         int text = lit ? style.textHover() : style.text();
         float size = iconSize(tab);
-        add(icon(text).at((width - size) / 2, (height - size) / 2));
+        add(icon(text).at(5 + (ART - size) / 2, (height - size) / 2));
+        add(TextNode.of(tab.displayName()).at(LABEL_X, textY(height)).maxWidth((int) (width - LABEL_X - LABEL_INSET))
+                .ellipsis(true).color(text).shadow(style.textShadow()));
+        if (active) {
+            add(Shapes.rect(5, height - 2, width - 10, 1).fill(style.accent()));
+        }
         news();
     }
 
@@ -115,8 +124,7 @@ final class TabBookmark extends Widget {
         int color = HubNotifications.color();
         HubSettings.NotifyStyle style = HubNotifications.style();
         if (style != HubSettings.NotifyStyle.BADGE) {
-            // A glow inside the frame (bookmarks touch, so an outer one would run into the next),
-            // fading one unit further in.
+            // Keep the glow inside the tile, clear of adjacent labels.
             add(Shapes.rect(1.5f, 1.5f, width - 3, height - 3).stroke(Stroke.of(color, 1)));
             add(Shapes.rect(2.5f, 2.5f, width - 5, height - 5).stroke(Stroke.of((color & 0x00FFFFFF) | 0x60000000, 1)));
         }
@@ -124,7 +132,7 @@ final class TabBookmark extends Widget {
             return;
         }
         if (fresh) {
-            add(Shapes.circle(width - 3, 3, 3).fill(color).stroke(OUTLINE, 1));
+            add(Shapes.circle(width - 3, 1, 2.5f).fill(color).stroke(OUTLINE, 1));
             return;
         }
         String number = count > 9 ? "9+" : String.valueOf(count);
@@ -132,8 +140,8 @@ final class TabBookmark extends Widget {
         float textWidth = Minecraft.getInstance().font.width(number) * scale;
         float badgeHeight = 9;
         float badgeWidth = Math.max(badgeHeight, textWidth + 5);
-        float x = width - badgeWidth + 2;
-        float y = -3;
+        float x = width - badgeWidth + 1;
+        float y = -4;
         add(Shapes.roundRect(x, y, badgeWidth, badgeHeight, badgeHeight / 2).fill(color).stroke(OUTLINE, 1));
         add(TextNode.of(number).scale(scale).align(TextNode.Align.CENTER)
                 .at(x + badgeWidth / 2 + 0.5f, y + 2).color(0xFFFFFFFF).shadow(false));
