@@ -10,9 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 /**
- * The hub's size on this computer: what the player dragged it to, and whether it's maximized. A display
- * setting (it depends on the game window and GUI scale), so it lives in this client's config folder rather
- * than in the server-side hub settings.
+ * The hub's layout and window size are display preferences saved in the client's config folder.
  */
 final class HubWindow {
 
@@ -22,6 +20,7 @@ final class HubWindow {
     private static float width = -1;
     private static float height = -1;
     private static boolean maximized;
+    private static boolean compact;
     /** The player resized or toggled the hub at least once (their choice is saved and wins over the default). */
     private static boolean chosen;
 
@@ -51,6 +50,19 @@ final class HubWindow {
         return maximized;
     }
 
+    static boolean compact() {
+        load();
+        return compact;
+    }
+
+    static void setCompact(boolean value) {
+        load();
+        if (compact != value) {
+            compact = value;
+            write();
+        }
+    }
+
     static void save(float newWidth, float newHeight, boolean newMaximized) {
         load();
         if (chosen && newWidth == width && newHeight == height && newMaximized == maximized) {
@@ -60,15 +72,22 @@ final class HubWindow {
         width = newWidth;
         height = newHeight;
         maximized = newMaximized;
+        write();
+    }
+
+    private static void write() {
         JsonObject json = new JsonObject();
-        json.addProperty("width", width);
-        json.addProperty("height", height);
-        json.addProperty("maximized", maximized);
+        if (chosen) {
+            json.addProperty("width", width);
+            json.addProperty("height", height);
+            json.addProperty("maximized", maximized);
+        }
+        json.addProperty("compact", compact);
         try {
             Files.createDirectories(FILE.getParent());
             Files.writeString(FILE, json.toString(), StandardCharsets.UTF_8);
         } catch (Exception e) {
-            EdenLD.LOGGER.warn("[Hub] Couldn't save the hub size to {}.", FILE, e);
+            EdenLD.LOGGER.warn("[Hub] Couldn't save the hub window preferences to {}.", FILE, e);
         }
     }
 
@@ -86,8 +105,9 @@ final class HubWindow {
             height = json.has("height") ? json.get("height").getAsFloat() : -1;
             maximized = json.has("maximized") && json.get("maximized").getAsBoolean();
             chosen = json.has("maximized");
+            compact = json.has("compact") && json.get("compact").getAsBoolean();
         } catch (Exception e) {
-            EdenLD.LOGGER.warn("[Hub] Couldn't read the hub size from {}; using the default.", FILE, e);
+            EdenLD.LOGGER.warn("[Hub] Couldn't read the hub window preferences from {}.", FILE, e);
         }
     }
 }

@@ -19,6 +19,7 @@ import net.ledok.vectorlib.client.canvas.layout.Sizing;
 import net.ledok.vectorlib.client.presentation.CanvasScreen;
 import net.ledok.vectorlib.client.presentation.Placement;
 import net.ledok.vectorlib.client.canvas.widget.Button;
+import net.ledok.vectorlib.client.canvas.widget.Label;
 import net.ledok.vectorlib.client.canvas.widget.ScrollPanel;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.inventory.InventoryScreen;
@@ -32,7 +33,7 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * The hub shell: a labeled navigation area above the open page. Reopens on the tab the
+ * The hub shell: navigation above the open page. Reopens on the tab the
  * player last used this session ({@link HubState#lastTab}); Home after a fresh join.
  * <p>
  * The player can drag the panel's sides and bottom to resize the hub, or maximize it from the tab
@@ -45,6 +46,9 @@ public class HubScreen extends CanvasScreen {
     static final float MIN_WIDTH = 440;
     static final float MIN_HEIGHT = 292;
     private static final float TAB_HEIGHT = 19;
+    private static final float COMPACT_MIN_HEIGHT = 262;
+    private static final float COMPACT_TAB_HEIGHT = 20;
+    private static final float COMPACT_ACTIVE_HEIGHT = 24;
     private static final float NAV_GAP = 4;
     private static final Insets NAV_PADDING = Insets.of(7, 12, 6, 12);
     private static final List<HubTab> NAVIGATION = List.of(
@@ -67,6 +71,7 @@ public class HubScreen extends CanvasScreen {
     private final Flex pageTitle;
     /** The tab content was built once (the first size is known); later sizes rebuild it. */
     private boolean built;
+    private boolean layoutChangePending;
     private boolean relayoutPending;
     /** The pending rebuild comes from a drag still going on (a split divider): keep it to a few a second. */
     private boolean relayoutLive;
@@ -148,22 +153,19 @@ public class HubScreen extends CanvasScreen {
 
     private HubScreen(boolean backToInventory) {
         super(Component.translatable("gui.eden_ld.hub.title"),
-                VectorCanvas.create(MIN_WIDTH, MIN_HEIGHT), Placement.Screen.center());
+                VectorCanvas.create(MIN_WIDTH, minHeight()), Placement.Screen.center());
         this.backToInventory = backToInventory;
         // The hub's own language (Settings → Visual) before anything is built.
         HubLanguage.apply();
         canvas().theme(EdenParchment.THEME);
         // The panel's sides and bottom resize it (the tab row's top stays clickable); a theme's
         // decorations may run off the window's edge rather than shrink every theme's text.
-        resizable(MIN_WIDTH, MIN_HEIGHT);
+        configureSize();
         windowMargin(Insets.of(4));
         resizeEdges(EDGE_LEFT | EDGE_RIGHT | EDGE_BOTTOM);
-        if (HubWindow.width() > 0 && HubWindow.height() > 0) {
-            canvasSize(HubWindow.width(), HubWindow.height());
-        }
         maximized(HubWindow.maximized());
 
-        navigation = Flex.column().gap(NAV_GAP).padding(NAV_PADDING);
+        navigation = Flex.column();
         navigation.sizing(Sizing.fill(), Sizing.content());
         navigation.id(HubSpotlights.TABS);
 
@@ -182,9 +184,9 @@ public class HubScreen extends CanvasScreen {
         // Pin the root to the canvas: a content-sized root arranges at its measured
         // (smaller) size and the panel ends up off-center inside the canvas.
         root.sizing(Sizing.fill(), Sizing.fill());
-        root.background(EdenParchment.panel());
         root.item(navigation);
         root.item(page);
+        updatePanelStyle();
         decorationsBehind.pickable(false);
         decorationsFront.pickable(false);
         canvas().add(decorationsBehind);
@@ -193,6 +195,27 @@ public class HubScreen extends CanvasScreen {
         hoverLayer.pickable(false);
         canvas().add(hoverLayer);
         // The tabs are built on the first init(), once the hub's size on this window is known.
+    }
+
+    private static float minHeight() {
+        return HubWindow.compact() ? COMPACT_MIN_HEIGHT : MIN_HEIGHT;
+    }
+
+    private void configureSize() {
+        resizable(MIN_WIDTH, minHeight());
+        if (HubWindow.width() > 0 && HubWindow.height() > 0) {
+            canvasSize(HubWindow.width(), HubWindow.height());
+        } else {
+            // Set the default explicitly when switching layouts on an already sized canvas.
+            canvasSize(MIN_WIDTH, minHeight());
+        }
+    }
+
+    void setCompactLayout(boolean compact) {
+        if (HubWindow.compact() != compact) {
+            HubWindow.setCompact(compact);
+            layoutChangePending = true;
+        }
     }
 
     @Override
@@ -232,6 +255,15 @@ public class HubScreen extends CanvasScreen {
 
     @Override
     protected void onCanvasFrame(float partialTick) {
+        if (layoutChangePending) {
+            layoutChangePending = false;
+            updatePanelStyle();
+            buildPageTitle(HubState.lastTab);
+            configureSize();
+            super.init();
+            rebuildNavigation();
+            decorate();
+        }
         // A drag resizes every frame: the open tab follows a few times a second, and once more on release.
         long now = System.currentTimeMillis();
         if (relayoutPending && (!(isResizing() || relayoutLive) || now - lastRelayout >= RELAYOUT_MS)) {
@@ -362,7 +394,8 @@ public class HubScreen extends CanvasScreen {
             return;
         }
         boolean max = maximized();
-        HubIconButton button = new HubIconButton(max ? "tab_restore" : "tab_maximize", max ? "❐" : "□", 24, TAB_HEIGHT,
+        HubIconButton button = new HubIconButton(max ? "tab_restore" : "tab_maximize", max ? "❐" : "□", 24,
+                HubWindow.compact() ? COMPACT_TAB_HEIGHT : TAB_HEIGHT,
                 Component.translatable(max ? "gui.eden_ld.hub.restore" : "gui.eden_ld.hub.maximize"),
                 () -> maximized(!maximized()));
         button.id(HubSpotlights.MAXIMIZE);
@@ -554,7 +587,41 @@ public class HubScreen extends CanvasScreen {
         String focusedId = focused == null ? null : focused.id();
         List<CanvasNode> controls = new ArrayList<>();
         navigation.clear();
+        boolean compact = HubWindow.compact();
+        navigation.padding(compact ? Insets.ZERO : NAV_PADDING).gap(compact ? 0 : NAV_GAP);
+        if (compact) {
+            buildCompactNavigation(controls);
+        } else {
+            buildLabeledNavigation(controls);
+        }
+        navigationHeight = navigation.measure(canvas().width(), -1)[1];
+        resizeFrame(Insets.of(navigationHeight, 0, 0, 0));
+        if (focusedId != null) {
+            controls.stream().filter(node -> Objects.equals(focusedId, node.id())).findFirst().ifPresent(canvas()::focus);
+        }
+    }
 
+    private void buildCompactNavigation(List<CanvasNode> controls) {
+        Flex row = Flex.row().alignItems(Align.END);
+        row.sizing(Sizing.fill(), Sizing.fixed(COMPACT_ACTIVE_HEIGHT));
+        HubTab active = HubState.lastTab;
+        for (HubTab candidate : HubTab.values()) {
+            if (candidate != HubTab.SETTINGS && available(candidate)) {
+                addNavigationControl(row, controls, tabButton(candidate, active));
+            }
+        }
+        row.spacer();
+        addMaximizeButton(row, controls);
+        HubIconButton help = new HubIconButton("tab_help", "?", 24, COMPACT_TAB_HEIGHT,
+                Component.translatable("gui.eden_ld.hub.help.button"), () -> HubHelp.open(this, HubState.lastTab));
+        help.id(HubSpotlights.HELP);
+        addNavigationControl(row, controls, help);
+        addNavigationControl(row, controls, tabButton(HubTab.SETTINGS, active));
+        addCloseButton(row, controls, COMPACT_TAB_HEIGHT);
+        navigation.item(row);
+    }
+
+    private void buildLabeledNavigation(List<CanvasNode> controls) {
         Flex toolbar = navigationRow();
         toolbar.item(EdenParchment.text(getTitle(), EdenParchment.INK).scale(1.18f));
         toolbar.spacer();
@@ -569,10 +636,7 @@ public class HubScreen extends CanvasScreen {
         help.tooltip(Component.translatable("gui.eden_ld.hub.help.button"));
         addNavigationControl(toolbar, controls, help);
         addMaximizeButton(toolbar, controls);
-        HubIconButton close = new HubIconButton("close_clear", "✖", 24, TAB_HEIGHT,
-                Component.translatable("gui.eden_ld.hub.close"), this::onClose);
-        close.id(HubSpotlights.CLOSE);
-        addNavigationControl(toolbar, controls, close);
+        addCloseButton(toolbar, controls, TAB_HEIGHT);
         navigation.item(toolbar);
 
         List<TabBookmark> bookmarks = new ArrayList<>();
@@ -597,11 +661,13 @@ public class HubScreen extends CanvasScreen {
             remaining -= bookmark.width() + NAV_GAP;
         }
         navigation.item(EdenParchment.hairline());
-        navigationHeight = navigation.measure(canvas().width(), -1)[1];
-        resizeFrame(Insets.of(navigationHeight, 0, 0, 0));
-        if (focusedId != null) {
-            controls.stream().filter(node -> Objects.equals(focusedId, node.id())).findFirst().ifPresent(canvas()::focus);
-        }
+    }
+
+    private void addCloseButton(Flex row, List<CanvasNode> controls, float height) {
+        HubIconButton close = new HubIconButton("close_clear", "✖", 24, height,
+                Component.translatable("gui.eden_ld.hub.close"), this::onClose);
+        close.id(HubSpotlights.CLOSE);
+        addNavigationControl(row, controls, close);
     }
 
     /** Balance two rows when both fit, so a wide hub does not leave a single tab on the second row. */
@@ -657,7 +723,9 @@ public class HubScreen extends CanvasScreen {
     /** Keeps the same spotlight and tab action in every navigation row. */
     private TabBookmark tabButton(HubTab candidate, HubTab active) {
         boolean isActive = candidate == active;
-        TabBookmark bookmark = new TabBookmark(candidate, isActive, TAB_HEIGHT, () -> {
+        boolean compact = HubWindow.compact();
+        float height = compact ? (isActive ? COMPACT_ACTIVE_HEIGHT : COMPACT_TAB_HEIGHT) : TAB_HEIGHT;
+        TabBookmark bookmark = new TabBookmark(candidate, isActive, compact, height, () -> {
             if (candidate == HubTab.MODERATION) {
                 HubNotifications.markSeen(candidate);
                 ModerationScreen.openFrom(this);
@@ -799,11 +867,23 @@ public class HubScreen extends CanvasScreen {
         }
     }
 
-    /** The page heading leads, with actions aligned at its opposite edge. */
     private void buildPageTitle(HubTab tab) {
         pageTitle.clear();
-        pageTitle.item(EdenParchment.text(tab.displayName(), EdenParchment.INK).scale(1.2f));
-        pageTitle.spacer();
+        if (HubWindow.compact()) {
+            pageTitle.item(titleLine());
+            pageTitle.item(EdenParchment.text(tab.displayName(), EdenParchment.INK_MID));
+            pageTitle.item(titleLine());
+        } else {
+            pageTitle.item(EdenParchment.text(tab.displayName(), EdenParchment.INK).scale(1.2f));
+            pageTitle.spacer();
+        }
+    }
+
+    private static Flex titleLine() {
+        Flex line = Flex.column();
+        line.sizing(Sizing.expand(), Sizing.fixed(1));
+        line.backgroundFill(EdenParchment.HAIRLINE);
+        return line;
     }
 
     private void buildPlaceholder(HubTab tab) {
@@ -830,9 +910,16 @@ public class HubScreen extends CanvasScreen {
         Flex card = playerStrip(data);
         card.id(HubSpotlights.HOME_CARD);
         content.item(card);
+        boolean compact = HubWindow.compact();
+        if (compact) {
+            content.item(EdenParchment.spacer(2));
+        }
         Flex actions = attention(data);
         actions.id(HubSpotlights.HOME_ACTIONS);
         content.item(actions);
+        if (compact) {
+            content.item(EdenParchment.spacer(2));
+        }
         Flex news = news(data);
         news.id(HubSpotlights.HOME_NEWS);
         content.item(news);
@@ -843,14 +930,16 @@ public class HubScreen extends CanvasScreen {
      * dailies and playtime — over the player's profile background (like their profile page).
      */
     private Flex playerStrip(HubPayloads.HomeData data) {
+        boolean compact = HubWindow.compact();
         Minecraft mc = Minecraft.getInstance();
         // Light text over a picked background; the theme's card look without one.
         boolean pictured = net.ledok.eden_ld.client.profile.ProfileBackgrounds.shown(data.background());
         var palette = net.ledok.eden_ld.client.profile.ProfileBackgrounds.palette(data.background());
         int text = pictured ? palette.text() : EdenParchment.INK;
-        int dim = pictured ? palette.textDim() : EdenParchment.INK_MID;
+        int dim = pictured ? palette.textDim() : compact ? EdenParchment.INK_DIM : EdenParchment.INK_MID;
         boolean shadow = pictured ? palette.shadow() : EdenParchment.TEXT_SHADOW;
-        Flex strip = Flex.row().gap(8).padding(Insets.of(7, 10, 7, 10)).alignItems(Align.CENTER);
+        Insets padding = compact ? Insets.of(5, 8, 5, 8) : Insets.of(7, 10, 7, 10);
+        Flex strip = Flex.row().gap(8).padding(padding).alignItems(Align.CENTER);
         strip.sizing(Sizing.fill(), Sizing.content());
         strip.background(pictured ? ProfileTab.picture(data.background(), ProfileTab.Surface.HOME)
                 : EdenParchment.framed(EdenParchment.ROW_BG, EdenParchment.HAIRLINE));
@@ -868,8 +957,9 @@ public class HubScreen extends CanvasScreen {
         if (mc.player != null) {
             ResourceLocation skin = mc.player.getSkin().texture();
             CanvasGroup face = new CanvasGroup();
-            face.add(ImageNode.of(skin, 0, 0, 26, 26, 64, 64).region(8, 8, 8, 8));
-            face.add(ImageNode.of(skin, 0, 0, 26, 26, 64, 64).region(40, 8, 8, 8));
+            int size = compact ? 22 : 26;
+            face.add(ImageNode.of(skin, 0, 0, size, size, 64, 64).region(8, 8, 8, 8));
+            face.add(ImageNode.of(skin, 0, 0, size, size, 64, 64).region(40, 8, 8, 8));
             strip.item(face);
         }
 
@@ -878,7 +968,7 @@ public class HubScreen extends CanvasScreen {
         Component decorated = mc.player != null ? PlayerNames.of(mc.player.getUUID(), playerName)
                 : Component.literal(playerName);
         // No separate prime badge: the role icon (or LuckPerms prefix) already says it.
-        TextNode nameNode = TextNode.of(decorated).color(text).shadow(shadow).scale(1.18f).ellipsis(true);
+        TextNode nameNode = TextNode.of(decorated).color(text).shadow(shadow).scale(compact ? 1 : 1.18f).ellipsis(true);
         names.item(nameNode);
         if (mc.player != null) {
             java.util.UUID self = mc.player.getUUID();
@@ -920,6 +1010,7 @@ public class HubScreen extends CanvasScreen {
     }
 
     private Flex attention(HubPayloads.HomeData data) {
+        boolean compact = HubWindow.compact();
         Flex box = Flex.column().gap(4);
         box.sizing(Sizing.fill(), Sizing.content());
         List<HomeAction> actions = new ArrayList<>();
@@ -927,22 +1018,33 @@ public class HubScreen extends CanvasScreen {
         int friendRequests = HubState.friendsAvailable() ? HubState.friendRequestCount() : 0;
         int unreadMail = HubState.mailData == null ? 0
                 : (int) HubState.mailData.mails().stream().filter(mail -> !mail.read()).count();
-        int unreadReports = HubNotifications.count(HubTab.REPORTS);
+        int guildInvites = HubState.guildInvites();
+        int dailiesClaimable = HubState.dailiesClaimable();
+        if (compact) {
+            addAttention(actions, "guild_invites", guildInvites, HubTab.GUILD);
+        }
         addAttention(actions, "unread_mail", unreadMail, HubTab.MAIL);
-        addAttention(actions, "unread_reports", unreadReports, HubTab.REPORTS);
-        addAttention(actions, "party_invites", partyInvites, HubTab.PARTY);
-        addAttention(actions, "guild_invites", HubState.guildInvites(), HubTab.GUILD);
-        addAttention(actions, "friend_requests", friendRequests, HubTab.FRIENDS);
-        addAttention(actions, "dailies_claimable", HubState.dailiesClaimable(), HubTab.DAILIES);
+        if (!compact) {
+            addAttention(actions, "unread_reports", HubNotifications.count(HubTab.REPORTS), HubTab.REPORTS);
+            addAttention(actions, "party_invites", partyInvites, HubTab.PARTY);
+            addAttention(actions, "guild_invites", guildInvites, HubTab.GUILD);
+            addAttention(actions, "friend_requests", friendRequests, HubTab.FRIENDS);
+            addAttention(actions, "dailies_claimable", dailiesClaimable, HubTab.DAILIES);
+        }
 
         List<Component> unlocks = HubNotifications.enabled(HubNotifications.Kind.ACTIVITIES) ? HubState.activityUnlocks : List.of();
         if (!unlocks.isEmpty()) {
-            actions.add(new HomeAction(ActivitiesTab.homeLine(unlocks), HubTab.ACTIVITIES.displayName(),
+            actions.add(new HomeAction(ActivitiesTab.homeLine(unlocks), attentionVerb(HubTab.ACTIVITIES),
                     () -> selectTab(HubTab.ACTIVITIES)));
         }
         HubPayloads.DuelsStatus duels = HubNotifications.enabled(HubNotifications.Kind.DUELS) ? HubState.duelsStatus : null;
         if (duels != null && duels.searching()) {
-            actions.add(0, duelAction(duels));
+            actions.add(compact ? actions.size() : 0, duelAction(duels));
+        }
+        if (compact) {
+            addAttention(actions, "dailies_claimable", dailiesClaimable, HubTab.DAILIES);
+            addAttention(actions, "friend_requests", friendRequests, HubTab.FRIENDS);
+            addAttention(actions, "party_invites", partyInvites, HubTab.PARTY);
         }
         if (data.shopPending() > 0) {
             actions.add(new HomeAction(Component.translatable("gui.eden_ld.hub.home.shop_pending", data.shopPending()),
@@ -955,7 +1057,14 @@ public class HubScreen extends CanvasScreen {
                     }));
         }
         if (actions.isEmpty()) {
-            box.item(EdenParchment.text(Component.translatable("gui.eden_ld.hub.home.caught_up"), EdenParchment.INK_MID));
+            box.item(EdenParchment.text(Component.translatable("gui.eden_ld.hub.home.caught_up"),
+                    compact ? EdenParchment.INK_DIM : EdenParchment.INK_MID));
+            return box;
+        }
+        if (compact) {
+            for (HomeAction action : actions) {
+                box.item(compactAttentionRow(action));
+            }
             return box;
         }
 
@@ -986,9 +1095,24 @@ public class HubScreen extends CanvasScreen {
 
     private void addAttention(List<HomeAction> actions, String key, int count, HubTab tab) {
         if (count > 0 && available(tab)) {
-            actions.add(new HomeAction(Component.translatable("gui.eden_ld.hub.home." + key, count), tab.displayName(),
+            actions.add(new HomeAction(Component.translatable("gui.eden_ld.hub.home." + key, count), attentionVerb(tab),
                     () -> selectTab(tab)));
         }
+    }
+
+    private static Component attentionVerb(HubTab tab) {
+        return HubWindow.compact() ? Component.translatable("gui.eden_ld.hub.home.view") : tab.displayName();
+    }
+
+    private static Flex compactAttentionRow(HomeAction action) {
+        Flex row = Flex.row().gap(8).padding(Insets.of(4, 6, 4, 6)).alignItems(Align.CENTER);
+        row.sizing(Sizing.fill(), Sizing.content());
+        row.background(EdenParchment.framed(EdenParchment.ROW_BG_ALT, EdenParchment.HAIRLINE));
+        float textInset = MIN_WIDTH - PAGE_PADDING.horizontal() - 260;
+        row.item(Label.of(innerWidth - textInset, action.description()).color(EdenParchment.INK));
+        row.spacer();
+        row.item(EdenParchment.fitButton(action.verb(), 60, 14, action.run()));
+        return row;
     }
 
     private HomeAction duelAction(HubPayloads.DuelsStatus status) {
@@ -1214,11 +1338,17 @@ public class HubScreen extends CanvasScreen {
 
     public void onThemeChanged() {
         canvas().theme(EdenParchment.THEME);
-        root.background(EdenParchment.panel());
+        updatePanelStyle();
         decorate();
         rebuildNavigation();
         buildPageTitle(HubState.lastTab);
         relayout();
+    }
+
+    private void updatePanelStyle() {
+        boolean compact = HubWindow.compact();
+        root.background(compact ? null : EdenParchment.panel());
+        page.background(compact ? EdenParchment.panel() : null);
     }
 
     // ------------------------------------------------------------------ theme decorations
@@ -1248,7 +1378,8 @@ public class HubScreen extends CanvasScreen {
         float fx = anchor.endsWith("left") ? 0 : anchor.endsWith("right") ? 1 : 0.5f;
         float fy = anchor.startsWith("top") ? 0 : anchor.startsWith("bottom") ? 1 : 0.5f;
         float x = canvas().width() * fx - decoration.width() * fx + decoration.x();
-        float y = canvas().height() * fy - decoration.height() * fy + decoration.y();
+        float top = HubWindow.compact() ? COMPACT_ACTIVE_HEIGHT : 0;
+        float y = top + (canvas().height() - top) * fy - decoration.height() * fy + decoration.y();
         return new float[]{x, y};
     }
 

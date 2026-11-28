@@ -497,6 +497,8 @@
   "gui.eden_ld.hub.settings.theme_icons": "Іконки теми",
   "gui.eden_ld.hub.settings.theme_icons.hint": "Деякі теми мають власні іконки вкладок. Вимкнено: завжди стандартні іконки.",
   "gui.eden_ld.hub.settings.theme_icons.toggle": "Використовувати",
+  "gui.eden_ld.hub.settings.compact_layout": "Компактний вигляд",
+  "gui.eden_ld.hub.settings.compact_layout.hint": "Повертає вкладки лише зі значками та попередній вигляд головної сторінки.",
   "gui.eden_ld.hub.settings.section.items": "Предмети",
   "gui.eden_ld.hub.settings.gear_level_badge": "Рівень на значку спорядження",
   "gui.eden_ld.hub.settings.gear_level_badge.toggle": "Показувати",

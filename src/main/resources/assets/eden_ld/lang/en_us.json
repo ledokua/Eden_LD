@@ -494,6 +494,8 @@
   "gui.eden_ld.hub.settings.section.look": "Appearance",
   "gui.eden_ld.hub.settings.theme": "Hub theme",
   "gui.eden_ld.hub.settings.theme.hint": "How this hub looks — only for you.",
+  "gui.eden_ld.hub.settings.compact_layout": "Compact layout",
+  "gui.eden_ld.hub.settings.compact_layout.hint": "Use the original icon-only tabs and Home layout.",
   "gui.eden_ld.hub.settings.theme_icons": "Theme icons",
   "gui.eden_ld.hub.settings.theme_icons.hint": "Some themes bring their own tab icons. Off: always the standard icons.",
   "gui.eden_ld.hub.settings.theme_icons.toggle": "Use",

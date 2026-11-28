@@ -19,7 +19,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * A labeled hub destination with a theme icon and a persistent selected state. News shows as a badge in the top right
+ * A hub destination with a theme icon and a tooltip. News shows as a badge in the top right
  * corner — a count, or a dot for a tab never opened — or as a glow around the bookmark, in the
  * player's notification color (Settings → Visual, Notifications). Live: it redraws itself when
  * a count changes while the hub is open.
@@ -29,19 +29,23 @@ final class TabBookmark extends Widget {
     /** Placeholder shapes; drawn icons are bigger. */
     private static final float ICON = 8;
     private static final float ART = 13;
+    private static final float COMPACT_ART = 16;
+    private static final float COMPACT_WIDTH = 24;
     private static final float LABEL_X = 21;
     private static final float LABEL_INSET = 8;
     private static final int OUTLINE = 0xC0000000;
 
     private final HubTab tab;
     private final boolean active;
+    private final boolean compact;
     private final Runnable onClick;
     private boolean pressed;
 
-    TabBookmark(HubTab tab, boolean active, float height, Runnable onClick, WidgetStyle activeStyle) {
-        super(width(tab), height);
+    TabBookmark(HubTab tab, boolean active, boolean compact, float height, Runnable onClick, WidgetStyle activeStyle) {
+        super(compact ? COMPACT_WIDTH : labeledWidth(tab), height);
         this.tab = tab;
         this.active = active;
+        this.compact = compact;
         this.onClick = onClick;
         sizing(Sizing.fixed(width), Sizing.fixed(height));
         if (active) {
@@ -54,12 +58,8 @@ final class TabBookmark extends Widget {
     }
 
     /** The label width at the current font and language, with space for the icon and text insets. */
-    static float width(HubTab tab) {
+    private static float labeledWidth(HubTab tab) {
         return Math.min(128, LABEL_X + LABEL_INSET + Minecraft.getInstance().font.width(tab.displayName()));
-    }
-
-    private static float iconSize(HubTab tab) {
-        return HubIcons.tab(tab) != null ? ART : ICON;
     }
 
     private List<Component> newsTooltip() {
@@ -81,7 +81,7 @@ final class TabBookmark extends Widget {
     @Override
     protected void rebuild() {
         boolean lit = hovered || focused;
-        if (active || lit || pressed) {
+        if (compact || active || lit || pressed) {
             WidgetStyle.Skin skin = pressed ? style.buttonPressed() : lit ? style.buttonHover() : style.button();
             add(skin.create(0, 0, width, height));
         } else {
@@ -91,21 +91,25 @@ final class TabBookmark extends Widget {
             add(Shapes.rect(0.5f, 0.5f, width - 1, height - 1).stroke(Stroke.of(style.accent(), 1)));
         }
         int text = lit ? style.textHover() : style.text();
-        float size = iconSize(tab);
-        add(icon(text).at(5 + (ART - size) / 2, (height - size) / 2));
-        add(TextNode.of(tab.displayName()).at(LABEL_X, textY(height)).maxWidth((int) (width - LABEL_X - LABEL_INSET))
-                .ellipsis(true).color(text).shadow(style.textShadow()));
-        if (active) {
-            add(Shapes.rect(5, height - 2, width - 10, 1).fill(style.accent()));
+        HubIcons.Icon art = HubIcons.tab(tab);
+        float size = art == null ? ICON : compact ? COMPACT_ART : ART;
+        float x = compact ? (width - size) / 2 : 5 + (ART - size) / 2;
+        add(icon(art, size, text).at(x, (height - size) / 2));
+        if (!compact) {
+            add(TextNode.of(tab.displayName()).at(LABEL_X, textY(height))
+                    .maxWidth((int) (width - LABEL_X - LABEL_INSET))
+                    .ellipsis(true).color(text).shadow(style.textShadow()));
+            if (active) {
+                add(Shapes.rect(5, height - 2, width - 10, 1).fill(style.accent()));
+            }
         }
         news();
     }
 
     /** The tab's drawn icon; until one exists a colored square or circle; the settings bookmark keeps its gear. */
-    private CanvasNode icon(int textColor) {
-        HubIcons.Icon art = HubIcons.tab(tab);
+    private CanvasNode icon(HubIcons.Icon art, float size, int textColor) {
         if (art != null) {
-            return art.node(ART);
+            return art.node(size);
         }
         if (tab == HubTab.SETTINGS) {
             return Icons.gear(ICON, textColor);
@@ -132,7 +136,7 @@ final class TabBookmark extends Widget {
             return;
         }
         if (fresh) {
-            add(Shapes.circle(width - 3, 1, 2.5f).fill(color).stroke(OUTLINE, 1));
+            add(Shapes.circle(width - 3, compact ? 3 : 1, compact ? 3 : 2.5f).fill(color).stroke(OUTLINE, 1));
             return;
         }
         String number = count > 9 ? "9+" : String.valueOf(count);
@@ -140,8 +144,8 @@ final class TabBookmark extends Widget {
         float textWidth = Minecraft.getInstance().font.width(number) * scale;
         float badgeHeight = 9;
         float badgeWidth = Math.max(badgeHeight, textWidth + 5);
-        float x = width - badgeWidth + 1;
-        float y = -4;
+        float x = width - badgeWidth + (compact ? 2 : 1);
+        float y = compact ? -3 : -4;
         add(Shapes.roundRect(x, y, badgeWidth, badgeHeight, badgeHeight / 2).fill(color).stroke(OUTLINE, 1));
         add(TextNode.of(number).scale(scale).align(TextNode.Align.CENTER)
                 .at(x + badgeWidth / 2 + 0.5f, y + 2).color(0xFFFFFFFF).shadow(false));
