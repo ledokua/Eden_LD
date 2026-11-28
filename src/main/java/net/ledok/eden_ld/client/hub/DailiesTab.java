@@ -98,7 +98,22 @@ final class DailiesTab {
 
         // Sized so the default four quests fill the list without a scrollbar.
         Flex list = Flex.column().gap(3);
-        for (DailyEntry quest : data.quests()) {
+        var quests = data.quests();
+        if (!HubWindow.compact()) {
+            var ready = quests.stream().filter(DailiesTab::readyToClaim).toList();
+            var remaining = quests.stream().filter(quest -> !readyToClaim(quest)).toList();
+            if (!ready.isEmpty()) {
+                HubRewardRows.readyHeading(list, ready.size());
+                for (DailyEntry quest : ready) {
+                    list.item(card(quest, data));
+                }
+                if (!remaining.isEmpty()) {
+                    list.item(EdenParchment.text(tr("other_quests"), EdenParchment.INK_MID));
+                }
+            }
+            quests = remaining;
+        }
+        for (DailyEntry quest : quests) {
             list.item(card(quest, data));
         }
         ScrollPanel panel = HubScroll.panel("dailies", width, 100, list);
@@ -152,13 +167,15 @@ final class DailiesTab {
                 : tr("resets_minutes", Math.max(1, (seconds + 59) / 60)));
     }
 
+    private static boolean readyToClaim(DailyEntry quest) {
+        return !quest.claimed() && quest.progress() >= quest.count();
+    }
+
     private static Flex card(DailyEntry quest, DailiesData data) {
-        boolean complete = quest.progress() >= quest.count();
+        boolean compact = HubWindow.compact();
+        boolean ready = readyToClaim(quest);
         // 38 units tall: four cards fill the list exactly (rewards on the title line, 16 px icons).
-        Flex card = Flex.row().gap(6).padding(Insets.of(4, 6, 4, 6)).alignItems(Align.CENTER);
-        card.sizing(Sizing.fixed(cardWidth), Sizing.content());
-        card.background(EdenParchment.framed(quest.claimed() ? EdenParchment.ROW_BG_ALT : EdenParchment.ROW_BG,
-                EdenParchment.HAIRLINE));
+        Flex card = HubRewardRows.card(cardWidth, !compact && ready, quest.claimed());
 
         ItemStack icon = new ItemStack(BuiltInRegistries.ITEM.getOptional(quest.icon()).orElse(Items.PAPER));
         card.item(ItemStackNode.of(icon, 0, 0, ICON).decorations(false).stackTooltip(false));
@@ -204,8 +221,13 @@ final class DailiesTab {
 
         if (quest.claimed()) {
             card.item(claimedMark(actionWidth));
-        } else if (complete) {
-            card.item(new Button(actionWidth, 14, claimLabel, () -> send(DailyAction.Action.CLAIM, quest.slot())));
+        } else if (ready) {
+            Button claim = EdenParchment.button(claimLabel, actionWidth, compact ? 14 : HubRewardRows.ACTION_HEIGHT,
+                    () -> send(DailyAction.Action.CLAIM, quest.slot()));
+            if (!compact) {
+                claim.style(EdenParchment.TAB_ACTIVE);
+            }
+            card.item(claim);
         } else {
             card.item(rerollButton(quest, data, actionWidth));
         }

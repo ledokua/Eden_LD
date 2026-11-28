@@ -32,8 +32,8 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * The Party tab: members + selected-member card (left), party chat (center),
- * invites and join requests (right); a no-party state with create + invites;
+ * The Party tab: members, party chat, and a drawer for pending invites;
+ * a no-party view with invites and public parties;
  * a settings dialog for leader/vice. Every action is a payload the server
  * re-validates; the server answers with fresh {@link PartyData} for everyone.
  */
@@ -45,10 +45,12 @@ final class PartyTab {
     private static final float CHAT_MIN = 150;
     /** The invites column (the emoji picker takes its place while open). */
     private static final float SIDE_WIDTH = 108;
+    private static final float PENDING_WIDTH = 124;
     private static final float GAP = 8;
     private static final float LANE = 6;
 
     private static UUID selectedMember;
+    private static boolean pendingOpen;
     /** The chat field and its unsent text survive rebuilds (pushes land while typing). */
     private static TextField chatInput;
     private static boolean refocusChat;
@@ -80,6 +82,7 @@ final class PartyTab {
         if (data.inParty()) {
             buildInParty(screen, content, data);
         } else {
+            pendingOpen = false;
             buildNoParty(screen, content, data);
         }
     }
@@ -87,94 +90,144 @@ final class PartyTab {
     // ---------------------------------------------------------------- no party
 
     private static void buildNoParty(HubScreen screen, Flex content, PartyData data) {
-        Flex box = Flex.column().gap(8).alignItems(Align.CENTER).justify(Justify.CENTER);
-        box.sizing(Sizing.fill(), Sizing.expand());
+        boolean compact = HubWindow.compact();
+        boolean hasLists = !data.myInvites().isEmpty() || !data.outgoingInvites().isEmpty() || !data.joinable().isEmpty();
+        boolean centered = compact || !hasLists;
+        float width = HubScreen.innerWidth() - LANE;
+        Flex box = Flex.column().gap(8);
+        if (centered) {
+            box.alignItems(Align.CENTER).justify(Justify.CENTER);
+            box.sizing(Sizing.fill(), Sizing.expand());
+        } else {
+            box.sizing(Sizing.fixed(width), Sizing.content());
+        }
 
         box.item(EdenParchment.text(tr("no_party"), EdenParchment.INK_MID));
         // There is no explicit create: inviting someone creates the party on acceptance.
-        box.item(EdenParchment.text(tr("no_party_hint"), EdenParchment.INK_DIM, 260));
+        box.item(EdenParchment.text(tr("no_party_hint"), EdenParchment.INK_DIM, centered ? 260 : (int) width));
 
-        Button inviteButton = new Button(120, 16, tr("invite_menu"),
-                () -> openInviteMenu(screen, data));
+        Button inviteButton = inviteButton(screen, data, 120, 16, !compact);
         inviteButton.id(HubSpotlights.PARTY_INVITE);
-        inviteButton.enabled(!data.busy() && !data.inviteCandidates().isEmpty());
-        if (data.busy()) {
-            inviteButton.tooltip(tr("busy"));
+        if (compact) {
+            box.item(inviteButton);
+        } else {
+            screen.titleActions(inviteButton);
         }
-        box.item(inviteButton);
 
         if (data.busy()) {
             box.item(EdenParchment.text(tr("busy"), EdenParchment.WARN));
         }
 
-        if (!data.outgoingInvites().isEmpty()) {
-            box.item(EdenParchment.spacer(2));
-            box.item(EdenParchment.text(
-                    tr("pending", data.outgoingInvites().size()), EdenParchment.INK_MID));
-            for (PartyMember pending : data.outgoingInvites()) {
-                Flex row = Flex.row().gap(4).alignItems(Align.CENTER);
-                row.item(PlayerFace.of(pending.uuid(), pending.name(), 10));
-                row.item(Label.of(96, Component.literal(pending.name())).color(EdenParchment.INK));
-                row.item(new Button(14, 12, Component.literal("✖"),
-                        () -> send(PartyAction.of(Action.CANCEL_INVITE, pending.uuid()))));
-                box.item(row);
-            }
+        if (compact) {
+            addNoPartyOutgoing(box, data, width, true);
         }
-
         if (!data.myInvites().isEmpty()) {
-            box.item(EdenParchment.spacer(2));
-            box.item(EdenParchment.text(tr("invites", data.myInvites().size()), EdenParchment.INK));
+            Flex section = listSection(box, tr("invites", data.myInvites().size()), EdenParchment.INK, compact);
             for (HubPayloads.InviteRef invite : data.myInvites()) {
                 Flex row = Flex.row().gap(4).alignItems(Align.CENTER);
                 row.item(PlayerFace.of(invite.inviter(), invite.inviterName(), 10));
                 Component label = invite.partyName().isEmpty()
                         ? Component.literal(invite.inviterName())
                         : Component.literal(invite.inviterName() + " — " + invite.partyName());
-                row.item(Label.of(140, label).color(EdenParchment.INK));
+                row.item(Label.of(compact ? 140 : width - 66, label).color(EdenParchment.INK));
                 Button accept = new Button(16, 14, Component.literal("✔"),
                         () -> send(PartyAction.of(Action.ACCEPT_INVITE, invite.inviter())));
                 accept.enabled(!data.busy());
                 row.item(accept);
                 row.item(new Button(16, 14, Component.literal("✖"),
                         () -> send(PartyAction.of(Action.DECLINE_INVITE, invite.inviter()))));
-                box.item(row);
+                section.item(row);
             }
         }
-
+        if (!compact) {
+            addNoPartyOutgoing(box, data, width, false);
+        }
         if (!data.joinable().isEmpty()) {
-            box.item(EdenParchment.spacer(2));
-            box.item(EdenParchment.text(tr("joinable", data.joinable().size()), EdenParchment.INK));
+            Flex section = listSection(box, tr("joinable", data.joinable().size()), EdenParchment.INK, compact);
             for (HubPayloads.PartyRef open : data.joinable()) {
                 Flex row = Flex.row().gap(6).alignItems(Align.CENTER);
-                row.item(Label.of(140, partyName(open.name(), open.leader()).copy()
-                        .append(" (" + open.members() + "/" + open.max() + ")")).color(EdenParchment.INK));
                 Button joinButton = EdenParchment.fitButton(tr("join"), 40, 14,
                         () -> send(PartyAction.of(Action.JOIN, open.id())));
                 joinButton.enabled(!data.busy());
+                row.item(Label.of(compact ? 140 : width - joinButton.bounds().width() - 18,
+                        partyName(open.name(), open.leader()).copy()
+                                .append(" (" + open.members() + "/" + open.max() + ")")).color(EdenParchment.INK));
                 row.item(joinButton);
-                box.item(row);
+                section.item(row);
             }
         }
-        content.item(box);
+        if (centered) {
+            content.item(box);
+        } else {
+            ScrollPanel scroll = HubScroll.panel("party/invitations", width + LANE, 100, box);
+            scroll.sizing(Sizing.fill(), Sizing.expand());
+            content.item(scroll);
+        }
+    }
+
+    private static Flex listSection(Flex box, Component title, int color, boolean compact) {
+        if (compact) {
+            box.item(EdenParchment.spacer(2));
+            box.item(EdenParchment.text(title, color));
+            return box;
+        }
+        Flex section = Flex.column().gap(4).padding(Insets.of(5, 6, 5, 6));
+        section.sizing(Sizing.fill(), Sizing.content());
+        section.background(EdenParchment.framed(EdenParchment.ROW_BG, EdenParchment.HAIRLINE));
+        section.item(EdenParchment.text(title, color));
+        box.item(section);
+        return section;
+    }
+
+    private static void addNoPartyOutgoing(Flex box, PartyData data, float width, boolean compact) {
+        if (data.outgoingInvites().isEmpty()) {
+            return;
+        }
+        Flex section = listSection(box, tr("pending", data.outgoingInvites().size()), EdenParchment.INK_MID, compact);
+        for (PartyMember pending : data.outgoingInvites()) {
+            Flex row = Flex.row().gap(4).alignItems(Align.CENTER);
+            row.item(PlayerFace.of(pending.uuid(), pending.name(), 10));
+            row.item(Label.of(compact ? 96 : width - 44, Component.literal(pending.name())).color(EdenParchment.INK));
+            row.item(new Button(14, 12, Component.literal("✖"),
+                    () -> send(PartyAction.of(Action.CANCEL_INVITE, pending.uuid()))));
+            section.item(row);
+        }
     }
 
     // ---------------------------------------------------------------- in party
 
     private static void buildInParty(HubScreen screen, Flex content, PartyData data) {
-        // Members | chat + invites, the divider dragged to give the chat more room (or the members).
-        var split = screen.splitLeft("party/members", MEMBERS_WIDTH, MEMBERS_MIN, CHAT_MIN + GAP + SIDE_WIDTH, GAP);
+        boolean compact = HubWindow.compact();
+        boolean picker = EmojiPicker.showing(PICKER);
+        boolean invites = compact || pendingOpen;
+        float sideWidth = compact ? SIDE_WIDTH : PENDING_WIDTH;
+        if (!compact) {
+            Button invite = inviteButton(screen, data, EdenParchment.fitWidth(tr("invite_menu"), 58), 16, true);
+            invite.id(HubSpotlights.PARTY_INVITE);
+            Button pending = EdenParchment.fitButton(tr("pending", data.outgoingInvites().size()), 68, 16, () -> {
+                pendingOpen = EmojiPicker.showing(PICKER) || !pendingOpen;
+                PICKER.open = false;
+                refresh();
+            });
+            if (pendingOpen && !picker) {
+                pending.style(EdenParchment.TAB_ACTIVE);
+            }
+            screen.titleActions(invite, pending);
+        }
+
+        float extra = picker ? HubPicker.WIDTH + GAP : invites ? sideWidth + GAP : 0;
+        float chatMin = compact ? CHAT_MIN + GAP + SIDE_WIDTH : CHAT_MIN + extra;
+        var split = screen.splitLeft("party/members", MEMBERS_WIDTH, MEMBERS_MIN, chatMin, GAP);
         float[] widths = split.sizesFor(HubScreen.innerWidth());
         split.first().item(leftColumn(screen, data, widths[0]));
 
         Flex rest = Flex.row().gap(GAP);
         rest.sizing(Sizing.fill(), Sizing.fill());
-        boolean picker = EmojiPicker.showing(PICKER);
-        float chatWidth = widths[1] - GAP - (picker ? HubPicker.WIDTH : SIDE_WIDTH);
-        rest.item(centerColumn(screen, data, chatWidth));
+        rest.item(centerColumn(screen, data, widths[1] - extra));
         if (picker) {
             rest.item(HubPicker.panel(screen, PICKER, () -> chatInput, PartyTab::refresh));
-        } else {
-            rest.item(rightColumn(screen, data));
+        } else if (invites) {
+            rest.item(rightColumn(screen, data, sideWidth, compact));
         }
         split.second().item(rest);
         content.item(split);
@@ -387,36 +440,49 @@ final class PartyTab {
         return name.isEmpty() ? tr("default_name", leader) : Component.literal(name);
     }
 
-    private static Flex rightColumn(HubScreen screen, PartyData data) {
+    private static Flex rightColumn(HubScreen screen, PartyData data, float width, boolean compact) {
         Flex column = Flex.column().gap(6);
-        column.sizing(Sizing.fixed(SIDE_WIDTH), Sizing.fill());
+        column.sizing(Sizing.fixed(width), Sizing.fill());
 
         Flex invites = Flex.column().gap(2).padding(Insets.of(4, 4, 4, 4));
         invites.sizing(Sizing.fill(), Sizing.expand());
         invites.background(EdenParchment.framed(EdenParchment.ROW_BG, EdenParchment.HAIRLINE));
-        invites.id(HubSpotlights.PARTY_INVITE);
-        // Always there, so inviting is discoverable; greyed out (with the reason) when it can't be used.
-        Button inviteButton = new Button(96, 14, tr("invite_menu"),
-                () -> openInviteMenu(screen, data));
-        inviteButton.enabled(!data.busy() && !data.inviteCandidates().isEmpty());
-        if (data.busy()) {
-            inviteButton.tooltip(tr("busy"));
-        } else if (data.inviteCandidates().isEmpty()) {
-            inviteButton.tooltip(tr("no_candidates"));
+        if (compact) {
+            invites.id(HubSpotlights.PARTY_INVITE);
+            invites.item(inviteButton(screen, data, 96, 14, true));
         }
-        invites.item(inviteButton);
-        // Wrapped to the column (108 less padding): "Надіслані запрошення (0)" didn't fit.
+        float inner = width - 8;
         invites.item(EdenParchment.text(
-                tr("pending", data.outgoingInvites().size()), EdenParchment.INK_MID, 100));
+                tr("pending", data.outgoingInvites().size()), EdenParchment.INK_MID, (int) inner));
+        Flex rows = invites;
+        if (!compact) {
+            rows = Flex.column().gap(3);
+            ScrollPanel scroll = HubScroll.panel("party/pending", inner, 100, rows);
+            scroll.sizing(Sizing.fill(), Sizing.expand());
+            invites.item(scroll);
+        }
         for (PartyMember pending : data.outgoingInvites()) {
             Flex row = Flex.row().gap(3).alignItems(Align.CENTER);
-            row.item(Label.of(76, Component.literal(pending.name())).color(EdenParchment.INK));
+            row.item(Label.of(compact ? 76 : inner - LANE - 17, Component.literal(pending.name()))
+                    .color(EdenParchment.INK));
             row.item(new Button(14, 12, Component.literal("✖"),
                     () -> send(PartyAction.of(Action.CANCEL_INVITE, pending.uuid()))));
-            invites.item(row);
+            rows.item(row);
         }
         column.item(invites);
         return column;
+    }
+
+    private static Button inviteButton(HubScreen screen, PartyData data, float width, float height,
+                                       boolean explainEmpty) {
+        Button button = new Button(width, height, tr("invite_menu"), () -> openInviteMenu(screen, data));
+        button.enabled(!data.busy() && !data.inviteCandidates().isEmpty());
+        if (data.busy()) {
+            button.tooltip(tr("busy"));
+        } else if (explainEmpty && data.inviteCandidates().isEmpty()) {
+            button.tooltip(tr("no_candidates"));
+        }
+        return button;
     }
 
     // ---------------------------------------------------------------- invite menu

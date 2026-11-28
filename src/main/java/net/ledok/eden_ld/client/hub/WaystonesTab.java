@@ -97,6 +97,16 @@ final class WaystonesTab {
         searchField = search;
         search.id(HubSpotlights.WAYSTONES_SEARCH);
         content.item(search);
+        boolean compact = HubWindow.compact();
+        statusLine = Label.of(HubScreen.innerWidth() - (compact ? 0 : 12), Component.empty());
+        statusLine.id(HubSpotlights.WAYSTONES_STATUS);
+        if (!compact) {
+            Flex status = Flex.row().padding(Insets.of(3, 6, 3, 6)).alignItems(Align.CENTER);
+            status.sizing(Sizing.fill(), Sizing.content());
+            status.background(EdenParchment.framed(EdenParchment.ROW_BG, EdenParchment.HAIRLINE));
+            status.item(statusLine.tooltipWhenCut(true));
+            content.item(status);
+        }
 
         long favorites = data.waystones().stream().filter(WaystoneEntry::favorite).count();
         favoritesColumn = column("favorites", tr("favorites", favorites), favoritesList, widths[0]);
@@ -110,9 +120,9 @@ final class WaystonesTab {
                 payload -> ClientPlayNetworking.send(new HubPayloads.WaystoneFavorite(
                         ((WaystoneEntry) ((Reorder.Item) payload).value()).id(), false)));
 
-        statusLine = Label.of(HubScreen.innerWidth(), Component.empty());
-        statusLine.id(HubSpotlights.WAYSTONES_STATUS);
-        content.item(statusLine);
+        if (compact) {
+            content.item(statusLine);
+        }
         builtLocked = timersLocked(data);
         updateStatus();
 
@@ -254,7 +264,7 @@ final class WaystonesTab {
         Flex column = Flex.column().gap(3);
         column.id(key.equals("favorites") ? HubSpotlights.WAYSTONES_FAVORITES : HubSpotlights.WAYSTONES_ALL);
         column.sizing(Sizing.fill(), Sizing.fill());
-        column.item(EdenParchment.text(title, EdenParchment.INK_MID));
+        column.item(EdenParchment.text(title, HubWindow.compact() ? EdenParchment.INK_MID : EdenParchment.INK));
         ScrollPanel panel = HubScroll.panel("waystones/" + key, width, 100, list);
         panel.sizing(Sizing.fill(), Sizing.expand());
         column.item(panel);
@@ -374,9 +384,12 @@ final class WaystonesTab {
     }
 
     private static Flex row(WaystoneEntry waystone, WaystonesData data, boolean alt, float width) {
-        Flex row = Flex.row().gap(4).padding(Insets.of(2, 3, 2, 3)).alignItems(Align.CENTER);
+        boolean compact = HubWindow.compact();
+        int vertical = compact ? 2 : 4;
+        Flex row = Flex.row().gap(4).padding(Insets.of(vertical, 3, vertical, 3)).alignItems(Align.CENTER);
         row.sizing(Sizing.fixed(width), Sizing.content());
-        row.background(EdenParchment.framed(alt ? EdenParchment.ROW_BG_ALT : EdenParchment.ROW_BG, EdenParchment.HAIRLINE));
+        row.background(EdenParchment.framed(alt ? EdenParchment.ROW_BG_ALT : EdenParchment.ROW_BG,
+                !compact && waystone.favorite() ? EdenParchment.ACCENT : EdenParchment.HAIRLINE));
 
         Button star = new Button(12, 12, Component.literal(waystone.favorite() ? "★" : "☆"),
                 () -> ClientPlayNetworking.send(new HubPayloads.WaystoneFavorite(waystone.id(), !waystone.favorite())));
@@ -390,7 +403,7 @@ final class WaystonesTab {
         }
         row.item(star);
 
-        Component teleportLabel = tr("teleport");
+        Component teleportLabel = tr(compact ? "teleport" : "travel");
         float buttonWidth = EdenParchment.fitWidth(teleportLabel, 50);
         // Padding, star, Teleport, and the 4-unit gaps between star, text, spacer and Teleport.
         float textWidth = width - 6 - 12 - buttonWidth - 4 * 3;
@@ -424,7 +437,7 @@ final class WaystonesTab {
         row.item(text);
         row.spacer();
 
-        Button teleport = new Button(buttonWidth, 14, teleportLabel, () -> {
+        Button teleport = new Button(buttonWidth, compact ? 14 : 18, teleportLabel, () -> {
             HubState.waystoneMessage = null;
             ClientPlayNetworking.send(new HubPayloads.WaystoneTeleport(waystone.id()));
         });
@@ -435,6 +448,8 @@ final class WaystonesTab {
         teleport.enabled(blocked == null);
         if (blocked != null) {
             teleport.tooltip(blocked);
+        } else if (!compact) {
+            teleport.style(EdenParchment.TAB_ACTIVE);
         }
         if (named) {
             teleport.id(HubSpotlights.WAYSTONES_TELEPORT);

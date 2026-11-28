@@ -21,8 +21,14 @@ final class HubScroll {
     }
 
     static ScrollPanel panel(String key, float width, float height, CanvasNode content) {
+        return panel(key, width, height, content, false);
+    }
+
+    /** A conversation can start at the end and stay there through a rebuild while the player is at the bottom. */
+    static ScrollPanel panel(String key, float width, float height, CanvasNode content, boolean followEnd) {
         Kept previous = PANELS.get(key);
-        Kept panel = new Kept(width, height, content, previous == null ? 0 : previous.position());
+        float position = previous == null ? (followEnd ? Float.MAX_VALUE : 0) : previous.position(followEnd);
+        Kept panel = new Kept(width, height, content, position);
         PANELS.put(key, panel);
         return panel;
     }
@@ -42,8 +48,15 @@ final class HubScroll {
         }
 
         /** Where it is, or will be once drawn (two rebuilds in a row keep the position). */
-        float position() {
-            return restore > 0 ? restore : scrollY();
+        float position(boolean followEnd) {
+            if (restore > 0) {
+                return restore;
+            }
+            var bounds = content().bounds();
+            if (followEnd && bounds != null && scrollY() >= bounds.bottom() - height - 1) {
+                return Float.MAX_VALUE;
+            }
+            return scrollY();
         }
 
         /**

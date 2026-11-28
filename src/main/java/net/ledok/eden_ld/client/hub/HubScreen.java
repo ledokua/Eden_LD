@@ -1207,16 +1207,20 @@ public class HubScreen extends CanvasScreen {
         rebuildNavigation();
         if (HubState.lastTab == HubTab.HOME) {
             rebuildContent();
+        } else if (HubState.lastTab == HubTab.WARDROBE && !HubWindow.compact()) {
+            onWardrobeData();
         }
     }
 
     /**
-     * The balance changed (guild bank, a purchase, coins): Home shows it on the player's card; the other tabs read it
-     * from the cached data when they open. Mail gets its own resend from the coin moves that start on it.
+     * The balance changed (guild bank, a purchase, coins): Home and the Wardrobe preview show it live.
+     * Mail gets its own resend from the coin moves that start on it.
      */
     public void onBalance() {
         if (HubState.lastTab == HubTab.HOME) {
             rebuildContent();
+        } else if (HubState.lastTab == HubTab.WARDROBE && !HubWindow.compact()) {
+            onWardrobeData();
         }
     }
 

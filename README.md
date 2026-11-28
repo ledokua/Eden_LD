@@ -257,8 +257,8 @@ in NPCs_LD's editor picker).
 **Any size.** Drag the hub's sides or bottom (or the dotted corner) to make it bigger, or press
 the maximize button to fill the window (again to go back); every tab stretches to
 it — wider lists and chat, more cards a row. Labeled navigation wraps to fit the window by
-default. Enable **Compact layout** under **Settings → Visual** for the original icon-only tabs and
-Home layout. The minimum size is 440 × 292 GUI pixels (440 × 262 in Compact layout). Smaller
+default. Enable **Compact layout** under **Settings → Visual** for the original icon-only navigation
+and tab layouts. The minimum size is 440 × 292 GUI pixels (440 × 262 in Compact layout). Smaller
 windows scale the hub down to fit. The size and layout are kept on this computer
 (`config/eden_ld/hub_window.json`). Side-by-side panes with a gap
 between them — Guild and Party members | chat, Mail list | letter, Waystones favorites | all — have

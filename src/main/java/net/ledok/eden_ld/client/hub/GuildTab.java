@@ -195,6 +195,11 @@ final class GuildTab {
             };
             boolean create = CREATE.present(screen, createOpen, rebuild);
             boolean invites = INVITES.present(screen, invitesWanted, rebuild);
+            if (!HubWindow.compact()) {
+                buildDirectory(screen, data, columns, create, invites, invitesWanted);
+                content.item(columns);
+                return;
+            }
             // [create] bar directory bar [invites], like the Friends tab: hidden side panels
             // widen the directory.
             float directoryWidth = HubScreen.innerWidth() - BAR_WIDTH * 2 - PAIR_GAP * 2 - GAP
@@ -221,6 +226,36 @@ final class GuildTab {
             columns.item(center);
         }
         content.item(columns);
+    }
+
+    private static void buildDirectory(HubScreen screen, GuildData data, Flex columns,
+                                       boolean create, boolean invites, boolean invitesWanted) {
+        Button createButton = EdenParchment.fitButton(tr("create_title"), 66, 16, GuildTab::toggleCreate);
+        createButton.id(HubSpotlights.GUILD_CREATE_TOGGLE);
+        createButton.tooltip(tr("create_toggle"));
+        if (createOpen) {
+            createButton.style(EdenParchment.TAB_ACTIVE);
+        }
+        int count = data.myInvites().size();
+        Button invitesButton = EdenParchment.fitButton(tr("invites", count), 60, 16,
+                () -> toggleInvites(invitesWanted));
+        invitesButton.id(HubSpotlights.GUILD_INVITES_TOGGLE);
+        invitesButton.tooltip(tr("invites_toggle", count));
+        if (invitesWanted) {
+            invitesButton.style(EdenParchment.TAB_ACTIVE);
+        }
+        screen.titleActions(createButton, invitesButton);
+
+        columns.gap(0);
+        float width = HubScreen.innerWidth() - (create ? CREATE_WIDTH + GAP : 0)
+                - (invites ? INVITES_WIDTH + GAP : 0);
+        if (create) {
+            columns.item(CREATE.wrap(createColumn(screen, data), CREATE_WIDTH, GAP));
+        }
+        columns.item(directoryColumn(screen, data, width));
+        if (invites) {
+            columns.item(INVITES.wrap(invitesColumn(data), INVITES_WIDTH, GAP));
+        }
     }
 
     // ---------------------------------------------------------------- no guild: create
@@ -426,12 +461,7 @@ final class GuildTab {
 
     /** Left bar: hides/shows the create form. */
     private static Button createBar() {
-        Button bar = new Button(BAR_WIDTH, 40, Component.literal(createOpen ? "‹" : "›"), () -> {
-            createOpen = !createOpen;
-            if (Minecraft.getInstance().screen instanceof HubScreen hub) {
-                hub.onGuildData();
-            }
-        });
+        Button bar = new Button(BAR_WIDTH, 40, Component.literal(createOpen ? "‹" : "›"), GuildTab::toggleCreate);
         bar.sizing(Sizing.fixed(BAR_WIDTH), Sizing.fill());
         bar.tooltip(tr("create_toggle"));
         bar.id(HubSpotlights.GUILD_CREATE_TOGGLE);
@@ -442,16 +472,25 @@ final class GuildTab {
     private static Button invitesBar(GuildData data, boolean open) {
         int invites = data.myInvites().size();
         String label = open ? "›" : invites > 0 ? String.valueOf(invites) : "‹";
-        Button bar = new Button(BAR_WIDTH, 40, Component.literal(label), () -> {
-            invitesOpen = !open;
-            if (Minecraft.getInstance().screen instanceof HubScreen hub) {
-                hub.onGuildData();
-            }
-        });
+        Button bar = new Button(BAR_WIDTH, 40, Component.literal(label), () -> toggleInvites(open));
         bar.sizing(Sizing.fixed(BAR_WIDTH), Sizing.fill());
         bar.tooltip(tr("invites_toggle", invites));
         bar.id(HubSpotlights.GUILD_INVITES_TOGGLE);
         return bar;
+    }
+
+    private static void toggleCreate() {
+        createOpen = !createOpen;
+        if (Minecraft.getInstance().screen instanceof HubScreen hub) {
+            hub.onGuildData();
+        }
+    }
+
+    private static void toggleInvites(boolean open) {
+        invitesOpen = !open;
+        if (Minecraft.getInstance().screen instanceof HubScreen hub) {
+            hub.onGuildData();
+        }
     }
 
     // ---------------------------------------------------------------- no guild: invites
@@ -723,7 +762,7 @@ final class GuildTab {
 
     // ---------------------------------------------------------------- in guild: header + sub-tabs
 
-    /** "[TAG] Name · Lv 3 [xp bar]" left, the sub-tabs and (officers) the settings gear right. */
+    /** Guild identity and level, followed by the views available to the player's rank. */
     private static Flex header(HubScreen screen, GuildData data) {
         GuildRef guild = data.guild();
         Flex header = Flex.row().gap(3).alignItems(Align.CENTER);
@@ -734,7 +773,7 @@ final class GuildTab {
                 views.add(view);
             }
         }
-        // Tighter than the other rows (4 a side): five sub-tabs share the row with the guild's name.
+        boolean compact = HubWindow.compact();
         net.ledok.vectorlib.client.canvas.widget.TabBar<GuildView> tabs = EdenParchment.tabs(views, view -> {
             Component label = tr("view." + view.name().toLowerCase(Locale.ROOT));
             if (view == GuildView.RECRUITING && !data.applications().isEmpty()) {
@@ -743,20 +782,37 @@ final class GuildTab {
                         .withColor(EdenParchment.NOTIFY & 0xFFFFFF));
             }
             return label;
-        }, views.contains(HubState.guildView) ? HubState.guildView : views.get(0), GuildTab::show, 28, "guild/view")
-                .tabPadding(4);
+        }, views.contains(HubState.guildView) ? HubState.guildView : views.get(0), GuildTab::show, 28, "guild/view");
+        if (compact) {
+            tabs.tabPadding(4);
+        }
         tabs.id(HubSpotlights.GUILD_SUBTABS);
-        float tabsWidth = tabs.width() + 3;
         boolean canSettings = data.myRank() >= GuildRank.OFFICER.level;
         Component level = tr("level_short", Math.max(1, guild.level()));
         float barWidth = Math.max(XP_BAR, Minecraft.getInstance().font.width(level) + 8);
-        // One line with ellipsis: a long guild name must not push the sub-tabs out.
-        Label name = Label.of(Math.max(40, HubScreen.innerWidth() - tabsWidth - barWidth - 3 - (canSettings ? 19 : 0) - 3),
-                guildTitle(guild.tag(), guild.name(), guild.color()));
+        Component title = guildTitle(guild.tag(), guild.name(), guild.color());
+        float nameWidth = compact
+                ? Math.max(40, HubScreen.innerWidth() - tabs.width() - barWidth - (canSettings ? 19 : 0) - 9)
+                : Math.min(Minecraft.getInstance().font.width(title) + 4, HubScreen.innerWidth() - barWidth - 3);
+        Label name = Label.of(nameWidth, title);
         name.color(EdenParchment.INK);
         name.tooltipWhenCut(true);
         header.item(name);
         header.item(xpBar(level, barWidth));
+        if (!compact) {
+            if (canSettings) {
+                Button settings = EdenParchment.fitButton(tr("settings"), 64, 16, () -> openSettings(screen, data));
+                settings.id(HubSpotlights.GUILD_SETTINGS);
+                screen.titleActions(settings);
+            } else {
+                screen.titleActions();
+            }
+            Flex controls = Flex.column().gap(5);
+            controls.sizing(Sizing.fill(), Sizing.content());
+            controls.item(header);
+            controls.item(tabs);
+            return controls;
+        }
         header.spacer();
         header.item(tabs);
         if (canSettings) {

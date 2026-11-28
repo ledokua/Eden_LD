@@ -260,7 +260,8 @@ final class MailTab {
         float each = row ? (width - 4) / 2 : width;
         Flex actions = row ? Flex.row().gap(4) : Flex.column().gap(3);
         actions.sizing(Sizing.fixed(width), Sizing.content());
-        Button claimAll = new Button(each, 14, claimLabel, () -> send(MailAction.Action.CLAIM_ALL, 0));
+        Button claimAll = new Button(each, HubWindow.compact() ? 14 : 16, claimLabel,
+                () -> send(MailAction.Action.CLAIM_ALL, 0));
         claimAll.id(HubSpotlights.MAIL_CLAIM_ALL);
         claimAll.enabled(data.mails().stream().anyMatch(MailView::hasUnclaimed));
         actions.item(claimAll);
@@ -339,7 +340,7 @@ final class MailTab {
         Flex row = Flex.row().gap(4).justify(Justify.END).alignItems(Align.CENTER);
         row.sizing(Sizing.fill(), Sizing.content());
         if (mail.hasUnclaimed()) {
-            Button claim = EdenParchment.fitButton(tr("claim"), 60, 14, () -> send(MailAction.Action.CLAIM, mail.id()));
+            Button claim = claimButton(() -> send(MailAction.Action.CLAIM, mail.id()));
             claim.id(HubSpotlights.MAIL_CLAIM);
             row.item(claim);
         } else {
@@ -371,10 +372,18 @@ final class MailTab {
         if (pending > 1) {
             row.item(EdenParchment.fitButton(tr("shop.claim_all", pending), 60, 14, () -> send(MailAction.Action.CLAIM_SHOP, 0)));
         }
-        Button claim = EdenParchment.fitButton(tr("claim"), 60, 14, () -> send(MailAction.Action.CLAIM_SHOP, purchase.id()));
+        Button claim = claimButton(() -> send(MailAction.Action.CLAIM_SHOP, purchase.id()));
         claim.id(HubSpotlights.MAIL_CLAIM);
         row.item(claim);
         detail.item(row);
+    }
+
+    private static Button claimButton(Runnable action) {
+        Button button = EdenParchment.fitButton(tr("claim"), 60, HubWindow.compact() ? 14 : 18, action);
+        if (!HubWindow.compact()) {
+            button.style(EdenParchment.TAB_ACTIVE);
+        }
+        return button;
     }
 
     // ---------------------------------------------------------------- words
@@ -449,7 +458,6 @@ final class MailTab {
 
     /** One mail in the list: its kind, title, date, and markers; a click opens it. */
     private static final class MailRow extends Widget {
-        private static final float HEIGHT = 24;
         private final HubScreen screen;
         private final long id;
         private final int kind;
@@ -461,7 +469,7 @@ final class MailTab {
 
         MailRow(HubScreen screen, long id, int kind, Component title, Component date, boolean unread, boolean hasItems,
                 boolean expiring, float width) {
-            super(width, HEIGHT);
+            super(width, HubWindow.compact() ? 24 : 34);
             this.screen = screen;
             this.id = id;
             this.kind = kind;
@@ -470,29 +478,47 @@ final class MailTab {
             this.unread = unread;
             this.hasItems = hasItems;
             this.expiring = expiring;
-            sizing(Sizing.fixed(width), Sizing.fixed(HEIGHT));
-            tooltip(title);
+            sizing(Sizing.fixed(width), Sizing.fixed(height));
+            if (HubWindow.compact()) {
+                tooltip(title);
+            } else {
+                tooltip(title, date, status());
+            }
         }
 
         @Override
         protected void rebuild() {
             boolean open = id == selected;
-            add(Shapes.rect(0, 0, width, height).fill(open ? EdenParchment.ROW_BG : EdenParchment.ROW_BG_ALT)
+            boolean compact = HubWindow.compact();
+            int selectedFill = compact ? EdenParchment.ROW_BG : EdenParchment.PANEL_2;
+            add(Shapes.rect(0, 0, width, height).fill(open ? selectedFill : EdenParchment.ROW_BG_ALT)
                     .stroke(Stroke.of((open || focused) ? EdenParchment.ACCENT : hovered ? EdenParchment.HAIRLINE_HI : EdenParchment.HAIRLINE, 1)));
+            if (open && !compact) {
+                add(Shapes.rect(0, 0, 2, height).fill(EdenParchment.ACCENT));
+            }
             int color = kind >= 0 && kind < KIND_COLORS.length ? KIND_COLORS[kind] : KIND_COLORS[3];
             add(Shapes.rect(5, (height - 10) / 2, 10, 10).fill(color).stroke(0xC0000000, 1));
             float textX = 20;
             float textWidth = width - textX - 14;
             add(TextNode.of(title).at(textX, 3).maxWidth((int) textWidth).ellipsis(true)
-                    .color(unread ? EdenParchment.INK : EdenParchment.INK_MID).shadow(false));
+                    .color(unread || open && !compact ? EdenParchment.INK : EdenParchment.INK_MID).shadow(false));
             add(TextNode.of(date).at(textX, 13).maxWidth((int) textWidth).ellipsis(true)
                     .color(expiring ? EdenParchment.DANGER : EdenParchment.INK_DIM).shadow(EdenParchment.TEXT_SHADOW));
             if (unread) {
                 add(Shapes.circle(width - 7, 7, 3).fill(HubNotifications.color()).stroke(0xC0000000, 1));
             }
-            if (hasItems) {
+            if (hasItems && compact) {
                 add(Shapes.rect(width - 10, height - 10, 6, 6).fill(0xFFE8B84A).stroke(0xC0000000, 1));
             }
+            if (!compact) {
+                int ink = expiring ? EdenParchment.DANGER : hasItems ? EdenParchment.GOOD : EdenParchment.INK_MID;
+                add(TextNode.of(status()).at(textX, 23).maxWidth((int) textWidth).ellipsis(true)
+                        .color(ink).shadow(EdenParchment.TEXT_SHADOW));
+            }
+        }
+
+        private Component status() {
+            return tr(expiring ? "row.expiring" : hasItems ? "row.claimable" : unread ? "filter.unread" : "row.read");
         }
 
         @Override
