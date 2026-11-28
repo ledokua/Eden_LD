@@ -95,10 +95,24 @@ public final class MessageActions {
         }
     }
 
+    /** A clicked message as evidence at most (1.3.140): the punish reason has room for it and its "Chat: «…»". */
+    private static final int EVIDENCE_MAX = 150;
+
+    /** «Модерувати»: the writer's page in Moderation, the punish reason prefilled with this message (1.3.140). */
     public static void moderate(ChatEntry entry) {
         String name = MessageText.senderName(entry);
         if (entry.sender() != null && name != null) {
-            ModerationScreen.openPlayerFrom(null, entry.sender(), name);
+            ModerationScreen.openPlayerFrom(null, entry.sender(), name, evidence(entry));
         }
+    }
+
+    /** The message as plain text: no § codes, one line, at most {@link #EVIDENCE_MAX} characters. */
+    private static String evidence(ChatEntry entry) {
+        String plain = net.minecraft.ChatFormatting.stripFormatting(MessageText.copyText(entry));
+        if (plain == null) {
+            return "";
+        }
+        plain = plain.replace('§', ' ').replaceAll("\\s+", " ").strip();
+        return plain.length() > EVIDENCE_MAX ? plain.substring(0, EVIDENCE_MAX - 1).strip() + "…" : plain;
     }
 }

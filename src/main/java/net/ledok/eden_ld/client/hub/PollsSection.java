@@ -30,6 +30,7 @@ final class PollsSection {
     private static final int[] ANSWER_COLORS = {0xFF4E8A3A, 0xFFA83A2E, 0xFF3A6EA5, 0xFFB58A1E};
     private static final int MAX_QUESTION = 120;
     private static final int MAX_ANSWER = 24;
+    private static final long LIVE_MILLIS = 2000;
 
     private final ModerationScreen screen;
     private final float width;
@@ -39,6 +40,8 @@ final class PollsSection {
     private String question = "";
     private final java.util.List<String> answers = new java.util.ArrayList<>();
     private int seconds = 60;
+    /** When the running poll's results were last asked for (the live refresh, 1.3.140). */
+    private long askedAt;
 
     PollsSection(ModerationScreen screen, float width) {
         this.screen = screen;
@@ -50,7 +53,22 @@ final class PollsSection {
     }
 
     void request() {
+        askedAt = System.currentTimeMillis();
         PlayerTabs.request(AdminTools.POLL, Util.NIL_UUID);
+    }
+
+    /**
+     * From the window's frame while the section shows (1.3.140): a running poll's votes and time left are asked for
+     * again every {@link #LIVE_MILLIS}. Only while one runs — then the form is hidden, so a rebuild can't drop typing;
+     * the answer that says it ended stops it.
+     */
+    void tick() {
+        if (data == null || !data.contains("poll", Tag.TAG_COMPOUND) || data.getCompound("poll").getBoolean("ended")) {
+            return;
+        }
+        if (System.currentTimeMillis() - askedAt >= LIVE_MILLIS) {
+            request();
+        }
     }
 
     /** Returns whether it was this section's data. */

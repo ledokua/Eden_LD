@@ -158,8 +158,9 @@ public final class RentalStash {
         return LIVE.get(player.getUUID());
     }
 
+    /** The running session of a player who may be offline (kept until their login ends it), or null. */
     @Nullable
-    static String sessionOf(UUID player) {
+    public static String sessionOf(UUID player) {
         return LIVE.get(player);
     }
 

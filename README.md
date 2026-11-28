@@ -1109,7 +1109,19 @@ the sections you may use:
   `invview.command.*` nodes and protected players apply; `inv.view` / `echest.view`) and **Deaths** (with
   DeathsHelper_LD: runs `/deaths view <player>` as you, opening its death log with restore and delete as its
   `deathshelper_ld.*` nodes allow; `deaths.view`). A button shows only when its mod is installed and you may run
-  its command. Its tabs, each for staff with its node:
+  its command. Under the summary (1.3.140, folded with it) the **states** lines, each only with its node, each button
+  checked on the server and recorded in the staff audit:
+  - **Tutorial** (`eden_ld.admin.tutorial`): done / skipped / in progress / not started (offline: done or skipped from
+    hub data, else "not done"); **Start** (as `/eden tutorial start`; refused while they rent a build) and **Finish**
+    (as `/eden tutorial finish`, only while they're in it), online players only (`tutorial.start|finish`).
+  - **Rental** (`eden_ld.admin.rental`): whether a rental build is running (kit, session and age in the tooltip, a
+    stash left over from a restart marked red) and **End** — the same end as `/eden rental end`: rental items removed,
+    their own items and skill tree back (a dead player gets them at the respawn, an offline one at the next login);
+    `rental.end`.
+  - **PvP** (`eden_ld.admin.world`): their own switch and, online, the mode where they stand (off for everyone, their
+    switch, on for everyone); **Turn on / off** as `/eden pvp player` (no cooldown, they're told, offline too;
+    `pvp.on|off`).
+  A button that needs the player online is off with the reason in its tooltip. Its tabs, each for staff with its node:
   - **Punish** (with [BanHammer](https://modrinth.com/mod/banhammer)): **Ban, IP ban, Mute, Warn** —
     permanent or for a while (1h, 1d, 7d, 30d, or any length like `2d12h`) — or **Kick**, with a
     reason and optionally **Silent** (only staff see the chat message); lift active punishments
@@ -1154,8 +1166,13 @@ the sections you may use:
     without a time) and **Reset** (forgets its stats).
   - **Emojis** (`eden_ld.admin.emojis`): their favorite-emoji and sticker slots, bonus grants with
     when they end; give more (amount, duration like `30d` or permanent) or clear them.
+  - **Titles** (`eden_ld.admin.titles`, 1.3.140): the titles they own (★ shown, ◆ in a passive slot), the shown one
+    and the passive slots used (the limit while they're online); **Show** / **None** set the shown title, **Take**
+    takes one (confirmed), **Give ▾** picks any defined title they don't have (searchable). The same calls as
+    `/eden title give|take|set active`, offline players too (their wardrobe file); `title.give|take|set`.
 - **Punishments** (`eden_ld.admin.punish.log`): everyone's latest punishments from BanHammer's history
-  (`storeAllPunishmentsInHistory`, on by default); a click opens that player's page.
+  (`storeAllPunishmentsInHistory`, on by default); the player's name is a **▸ link** (with the Players section) that
+  opens their page, and «← Покарання» comes back to the log.
 - **Reports** (`eden_ld.admin.reports`): one queue for everything players send staff — their own **bug
   reports, complaints about a player, ideas and other** (the hub's «Звернення» tab, the inventory button,
   `/report [player]`), other mods' reports through `EdenModerationApi.report` (Duels_LD: disputed wager duels) and
@@ -1227,13 +1244,15 @@ the sections you may use:
   per 10 minutes (and have at most 10 open); the world keeps the newest 2000 (`data/eden_ld/reports.dat`; past that,
   handled ones older than 90 days go first).
 - **Guilds** (`eden_ld.admin.guilds`, 1.3.21): every guild in a list (`[TAG] name` in its color,
-  members, leader; ❄ while its bank is frozen), and the picked one in sub-tabs:
+  members, leader; ❄ while its bank is frozen; a search field over it filters by tag or name, 1.3.140), and the picked
+  one in sub-tabs:
   - **Overview**: founded, join mode, message of the day, level and XP (into the level / to the next,
     and in all), members / limit with the member upgrades bought, claims in use / limit with the claim
     upgrades and what members' Prime adds (without OPAC guild claims: says so), the bank's LC and vault
     tabs bought / the cap, pending applications (name, how long ago), and the guild's **staff log**
     (newest first: when, who, what, and the reason; the newest 200 are kept with the guild).
-  - **Members**: online dot or when they were last here (from the same index as Players),
+  - **Members**: online dot or when they were last here (from the same index as Players), a **▸** to the member's
+    page in Players (1.3.140, for staff who have the Players section; «←» comes back to the guild),
     rank, the date they joined (members from before 1.3.21 show "—"), the claims their Prime brings,
     what they took from the bank today (items, LC), and on how many of the current board's quests
     they helped.
@@ -1256,8 +1275,11 @@ the sections you may use:
   `/guild-admin quests reset`), **Bank LC** (add or take, never below 0; in the bank's own log for the
   members too) and **Freeze bank** / **Unfreeze bank** (see the guild bank above); **Disband** as
   before (the reason goes to the server log only — the guild is gone).
-- **Parties** (`eden_ld.admin.parties`): every one with its leader and members (online dot), and
-  **Disband**.
+- **Parties** (`eden_ld.admin.parties`): every one with its leader and members (online dot; **▸** opens a member's
+  page in Players, 1.3.140), and **Disband** with a **reason** (1.3.140: required, up to 120 characters; the members
+  read it in chat, the server log and the Staff log keep it).
+- **Polls**: while a poll runs, its votes and time left refresh every 2 seconds as long as the section is open
+  (1.3.140).
 - **World settings** (`eden_ld.admin.world`): a column of pages — **GLOBAL**, then every dimension,
   each marked with how many things it changes and ⬜ when it has a border — each a settings page with a
   search box. GLOBAL: the server-wide gamerules (as `/gamerule`) — **Global**, the six with one value for the
@@ -1291,6 +1313,75 @@ the sections you may use:
   players read well; older lines show the current name. Reading the log isn't itself audited.
 
 The inventory key doesn't close the window (it isn't an inventory); Esc does.
+
+#### Staff chat, on duty, vanish (1.3.140)
+
+- **Staff chat** (`eden_ld.admin.staffchat`): `/s <message>` goes to every online player with the node, tagged
+  **[STAFF]** / **[ПЕРСОНАЛ]** in teal. `/s` alone toggles: your typed chat goes to staff chat until you type `/s`
+  again (an action bar reminder shows meanwhile; a `!g` / `!l` / `!p` / `!gd` prefix still sends one line to that
+  channel). Same checks as Eden's channels (256 characters, no `§` or control characters, the shared rate limit),
+  **except mutes**: a staff member muted in public chat may still talk to staff with `/s <message>` — the mute is
+  about public chat, and staff need to coordinate. The `/s` toggle doesn't help while muted: BanHammer blocks every
+  typed chat line of a muted player before Eden sees it (the toggle message says to use `/s <message>`). A `!g`-style
+  one-shot counts only for a line sent within 2 s, and switching the toggle on drops a pending one, so a line that
+  never arrived as chat can't send a later staff line to a public channel. The lines are sent as plain system packets: never through a Fabric chat event (so
+  Minestar's Discord bridge, which listens to `CHAT_MESSAGE`, never sees them), not in the recent Global chat, not
+  kept for complaints (`ChatRecall`), not in the staff audit. The server log has them as `[Staff chat] name: text`.
+  The toggle is in memory (off after a relog). Losing the node while it is on switches it off with a notice (the
+  reminder checks every 3 s); a line typed in that moment is dropped with a notice, never sent to a public channel.
+- **On duty**: `/duty` toggles it for anyone who can open the Moderation window. Saved in the player's own file
+  (attachment `eden_ld:on_duty`), so it survives a relog. While at least one on-duty staff member with
+  `eden_ld.admin.reports` is online, only on-duty staff get the report chat lines (new report, a player's reply) and
+  the window's report toasts; with nobody on duty everyone with the node gets them, as before. The "store full" alert
+  and the join summary still go to everyone. Only *active* on-duty staff count: idle for at most 10 minutes (vanilla's
+  last-action time), not the report's own reporter or complained-about player, and, for toasts, running Eden's
+  client; otherwise everyone with the node is told. A report's assignee always gets the reporter's replies. On-duty
+  staff are reminded of it on every join. Moderation → Reports shows **Online staff: …** under its header (hover it
+  for the full list), on-duty ones first and marked (vanished staff only to those who may see them). Audited as
+  `duty.on` / `duty.off`.
+- **Vanish** (`eden_ld.admin.vanish`): `/vanish` toggles it. Saved in the player's own file (attachment
+  `eden_ld:vanished`): you rejoin vanished, with no join line. Players **with** the node still see you (marked
+  "[vanished]" in the tab list) and get a quiet "joined / left (vanished)" note; everyone else:
+  - never gets your entity (vanilla's tracker is told not to broadcast you), your tab list entry (removed from every
+    player info packet they get, also the list a later joiner receives), your join / leave lines (vanishing shows them
+    a fake leave line, unvanishing a fake join), your deaths and advancements, the sounds you make (also the ones
+    vanilla plays for everyone, such as attacks, eating or an item breaking, when they come from within 1.5 blocks
+    of you; a sound of someone else right next to you is held back too), or your block cracking;
+  - doesn't count you in the server list (count and sample), the tab header's `{online}` or vanilla's `/list`;
+  - doesn't get your name from `/report` or `/ignore` tab completion, nor your UUID in Eden's name styles or tab
+    order payloads;
+  - sees you offline in Eden's lists: party and guild members (and invite candidates), friends (offline, not "online
+    elsewhere") and the server player list, complaint candidates, the Moderation search, Xaero's map tracking of
+    guild and party members, activity cards' party levels, the Moderation player page (states row, party and guild
+    member lists) for staff without the node; `@name` of a vanished player stays plain text; `/msg`, party, guild,
+    DM group and Arenas invites answer "not online"; a vanished leaver isn't a "recently here" complaint candidate.
+    A vanished party member only *looks* offline to party mates without the node: the membership is kept, vanishing
+    starts no offline grace and doesn't hand the lead over (no "removed for being offline" while you're connected), and
+    you keep the party alive when the last visible member logs out; a new leader is picked from visible members first.
+    A real logout starts the normal offline grace. Friends see your "last seen"
+    as when you were last visible (stamped when you vanish and when you leave visible, attachment
+    `eden_ld:last_visible`), as does the player page for staff without the node; the page's TP button and its Titles
+    tab treat you as offline for them.
+  - Command selectors of players without the node don't find you (`EntitySelector`): `/duel <you>`, `/tp <you>`,
+    `@a`, `/msg` from a client without Eden answer "No player was found". Eden's PvP players payload leaves you out.
+  - Projectiles of players who may not see you fly through you; their damage (also explosions, area attacks, mob hits)
+    and effects (splash and lingering potions) don't land. Damage without an attacker (falling, lava, `/kill`) does.
+  - Chests, barrels, ender chests and shulker boxes you open stay shut for everyone (no lid, sound or vibration).
+  - Simple Voice Chat asks Eden whether a player can see you (a mixin on its vanish check): its player list, groups and
+    proximity audio leave you out for non-viewers, updated when you toggle. FTB Teams' presence reads offline while
+    you are vanished (for everyone, viewers too).
+  - `/op` and `/deop` re-check who may see you (the node falls back to op level 2).
+  - Mobs don't target you, you count like a spectator for sleeping, and you pick up items, XP and arrows **only
+    while sneaking**. Eden's chat channels (typed chat, `/p`, `/g`, `/l`, hub chat panels), `/me` and `/say` are
+    refused with a hint so you don't give yourself away; `/s` and DMs still work. An action bar reminder
+    (**VANISHED** / **НЕВИДИМИЙ**) shows every 3 s. Audited as `vanish.on` / `vanish.off`. Losing the node while
+    vanished makes you visible (audited as `vanish.off`, detail "node removed").
+  - **Known leaks** (other mods Eden can't steer cleanly): the Arenas_LD lobby invite picker and Duels_LD's player
+    pickers (they list online players themselves; they need a visibility hook of their own), Open Parties and Claims' party member list, Polls' "didn't vote" count,
+    the profile's "last seen" (updated at join), the platform's own online state in Minestar mode, containers of
+    other mods (only vanilla's opener counting is silenced), arrows you shoot and blocks you change (visible as
+    usual), and XP orbs drifting toward you. The Minestar bridge only relays `CHAT_MESSAGE` (Global chat) and counts playtime at join /
+    leave, so it sends no join or leave line for you.
 
 #### Moderation presets (`moderation.json`)
 
@@ -1627,7 +1718,9 @@ narrator, other mods). What it adds:
 - **Right-click a message** (an emoji or sticker keeps its favorite toggle): **Reply** (switches to its channel and
   types "@Name "), **Copy text** (the message without the sender part; server emojis back as `:name:`, [GIF] and
   [Sticker] links as their addresses, spoilers as their text), **Open profile** (the hub), **Ignore** / Stop
-  ignoring, and for staff who may punish, **Moderate** (the Moderation window on that player's page). The server's
+  ignoring, and for staff who may punish, **Moderate** (the Moderation window on that player's page; since 1.3.140
+  on its Punish tab with the reason prefilled as `Chat: «message»` — plain text, at most 150 characters of the
+  message, edited freely before applying). The server's
   lines and your own only copy.
 - **The look** (1.3.0, [docs/PLAN-chat-v2.md](docs/PLAN-chat-v2.md)): the open chat (bed chat too) sits on rounded,
   translucent panels in the hub theme's colors — dark glass on the light themes (parchment, stone tablet) — that fade
@@ -2238,6 +2331,9 @@ is the player's name.
 | `/poll start <seconds> "question" [answers]` | `eden_ld.admin.poll` | Starts a poll for every online player (10-600 s; answers as `Так \| Ні \| Пізніше`, none = Так / Ні; one poll at a time). |
 | `/poll stop` | `eden_ld.admin.poll` | Ends the running poll now; everyone gets the result. |
 | `/poll vote <id> <n>` | everyone | What the poll's chat line's [answers] run. |
+| `/s [message]` | `eden_ld.admin.staffchat` | Staff chat (1.3.140): sends a line to online staff with the node; alone, toggles your typed chat into staff chat. |
+| `/duty` | anyone who can open the Moderation window | Toggles on duty (1.3.140): report notifications go to on-duty staff first. Kept across relogs. |
+| `/vanish` | `eden_ld.admin.vanish` | Toggles vanish (1.3.140): hidden from players without the node. Kept across relogs. |
 | `/kits` | any player | With Kits_LD: opens the hub on the Kits tab (vanilla clients: Kits_LD's chat list). |
 | `/hub background unlock <player> <background>` | `eden_ld.admin.backgrounds` | Unlocks a profile background (e.g. `eden_ld:aurora`) for a player (name or uuid, offline too; or a selector). |
 | `/hub background lock <player> <background>` | `eden_ld.admin.backgrounds` | Removes an unlocked background (free ones stay). |

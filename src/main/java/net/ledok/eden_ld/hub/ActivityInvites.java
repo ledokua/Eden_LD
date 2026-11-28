@@ -30,6 +30,10 @@ public final class ActivityInvites {
         if (from.equals(invitee)) {
             return null;
         }
+        if (net.ledok.eden_ld.hub.moderation.Vanish.hiddenFrom(inviter, invitee)) {
+            // Vanished staff (1.3.140): refused as an offline player would be, nothing reaches them.
+            return Component.translatable("message.eden_ld.party.not_online");
+        }
         // Someone the invitee ignores reads the same as the privacy setting: not accepting invites from you.
         boolean allowed = !IgnoreList.ignores(server, invitee, from) && allowedBySettings(server, from, invitee);
         if (allowed) {

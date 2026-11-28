@@ -67,8 +67,8 @@ public final class EdenPermissions {
     public static final String POLL = "eden_ld.admin.poll";
 
     /**
-     * Titles (1.3.134): {@code /eden title give|take|list|set|grants}. No Moderation section yet, so alone it doesn't
-     * open the Moderation window.
+     * Titles (1.3.134): {@code /eden title give|take|list|set|grants}, and the player page's Titles tab (1.3.140). An
+     * add-on to the Players section: alone it doesn't open the Moderation window.
      */
     public static final String TITLES = "eden_ld.admin.titles";
 
@@ -89,8 +89,30 @@ public final class EdenPermissions {
      */
     public static final String AUDIT = "eden_ld.admin.audit";
 
+    /**
+     * Ending a player's rental build from the player page (1.3.140, moderation plan 5.8): the states row's rental part
+     * and its «Завершити» button (their own items back from the stash, as {@code /eden rental end}). Checked on the
+     * server for every request and action, every end audited. An add-on like {@link #TELEPORT}: alone it doesn't open
+     * the Moderation window.
+     */
+    public static final String RENTAL = "eden_ld.admin.rental";
+
+    /**
+     * Staff chat (1.3.140, moderation plan 2a decision 10): {@code /s <message>} and the {@code /s} toggle, and receiving
+     * its lines ({@link net.ledok.eden_ld.hub.moderation.StaffChat}). An add-on: alone it doesn't open the Moderation
+     * window.
+     */
+    public static final String STAFFCHAT = "eden_ld.admin.staffchat";
+
+    /**
+     * Vanish (1.3.140, moderation plan 2a decision 11): {@code /vanish}, and seeing vanished staff (marked in the tab
+     * list) ({@link net.ledok.eden_ld.hub.moderation.Vanish}). An add-on: alone it doesn't open the Moderation window.
+     */
+    public static final String VANISH = "eden_ld.admin.vanish";
+
     private static final List<String> ALL = List.of(THEMES, BACKGROUNDS, EMOJIS, GUILDS, PARTIES, DUNGEONS, DAILIES, COMMANDS, MAIL,
-            MAIL_LOG, PUNISH_LOG, NEWS, WORLD, TUTORIAL, REPORTS, GUILD_CHAT, POLL, TITLES, TELEPORT, AUDIT);
+            MAIL_LOG, PUNISH_LOG, NEWS, WORLD, TUTORIAL, REPORTS, GUILD_CHAT, POLL, TITLES, TELEPORT, AUDIT, RENTAL,
+            STAFFCHAT, VANISH);
 
     /** Which nodes each online player had when their command list was last sent (bit per {@link #ALL} entry). */
     private static final Map<UUID, Integer> SENT = new ConcurrentHashMap<>();
@@ -112,6 +134,14 @@ public final class EdenPermissions {
      */
     public static boolean mayAuditAll(ServerPlayer player) {
         return LuckPermsCompat.hasPermission(player, AUDIT);
+    }
+
+    /**
+     * Whether the player may see and end other players' rental builds from the player page ({@link #RENTAL}: the node
+     * when set, else op level 2).
+     */
+    public static boolean mayRental(ServerPlayer player) {
+        return LuckPermsCompat.hasPermission(player, RENTAL);
     }
 
     /** A command's {@code requires}: the node, else op level 2. */
@@ -148,8 +178,10 @@ public final class EdenPermissions {
         int granted = granted(player);
         int punish = net.ledok.eden_ld.hub.moderation.PunishStaff.staff(player);
         // Reading guild chat is an add-on to the Guilds section: alone it opens nothing. Titles have only commands.
-        // Teleport is an add-on to Reports and the player page (1.3.138), so it opens nothing alone either.
-        if ((granted & ~(1 << ALL.indexOf(GUILD_CHAT)) & ~(1 << ALL.indexOf(TITLES)) & ~(1 << ALL.indexOf(TELEPORT))) == 0) {
+        // Teleport is an add-on to Reports and the player page (1.3.138), so it opens nothing alone either; nor does
+        // rental (1.3.140, the player page's states row).
+        if ((granted & ~(1 << ALL.indexOf(GUILD_CHAT)) & ~(1 << ALL.indexOf(TITLES)) & ~(1 << ALL.indexOf(TELEPORT))
+                & ~(1 << ALL.indexOf(RENTAL)) & ~(1 << ALL.indexOf(STAFFCHAT)) & ~(1 << ALL.indexOf(VANISH))) == 0) {
             return punish;
         }
         int staff = net.ledok.eden_ld.hub.HubPayloads.HomeData.STAFF_MODERATION | punish;

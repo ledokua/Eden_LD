@@ -30,7 +30,8 @@ public final class ReportsHub {
     /** Players who left this recently can still be named in a complaint. */
     private static final long RECENT_MILLIS = 30 * 60_000L;
     private static final int RECENT_MAX = 100;
-    private record Left(String name, long at) {
+    /** {@code vanished}: they left while vanished (1.3.140), so only viewers of vanished staff get them listed. */
+    private record Left(String name, long at, boolean vanished) {
     }
 
     /** Recently left players, oldest first. */
@@ -66,7 +67,7 @@ public final class ReportsHub {
                 // (review finding 22). Online players and anyone who has joined resolve; others are refused.
                 .then(Commands.argument("player", com.mojang.brigadier.arguments.StringArgumentType.word())
                         .suggests((context, builder) -> net.minecraft.commands.SharedSuggestionProvider.suggest(
-                                context.getSource().getOnlinePlayerNames(), builder))
+                                Vanish.visibleNames(context.getSource()), builder))
                         .executes(context -> {
                             String name = com.mojang.brigadier.arguments.StringArgumentType.getString(context, "player");
                             var profile = net.ledok.eden_ld.util.KnownPlayers.byName(context.getSource().getServer(), name);
@@ -96,7 +97,8 @@ public final class ReportsHub {
 
     private static void remember(ServerPlayer player) {
         RECENT.remove(player.getUUID());
-        RECENT.put(player.getUUID(), new Left(player.getGameProfile().getName(), System.currentTimeMillis()));
+        RECENT.put(player.getUUID(), new Left(player.getGameProfile().getName(), System.currentTimeMillis(),
+                Vanish.wasVanished(player)));
         while (RECENT.size() > RECENT_MAX) {
             Iterator<UUID> oldest = RECENT.keySet().iterator();
             oldest.next();
@@ -161,14 +163,15 @@ public final class ReportsHub {
         }
         List<HubPayloads.ReportCandidate> players = new ArrayList<>();
         for (ServerPlayer online : server.getPlayerList().getPlayers()) {
-            if (online != player) {
+            if (online != player && !Vanish.hiddenFrom(player, online.getUUID())) {
                 players.add(new HubPayloads.ReportCandidate(online.getUUID(), online.getGameProfile().getName(), true));
             }
         }
         long now = System.currentTimeMillis();
         RECENT.entrySet().removeIf(entry -> now - entry.getValue().at() > RECENT_MILLIS);
         RECENT.forEach((uuid, left) -> {
-            if (server.getPlayerList().getPlayer(uuid) == null && !uuid.equals(player.getUUID())) {
+            if (server.getPlayerList().getPlayer(uuid) == null && !uuid.equals(player.getUUID())
+                    && (!left.vanished() || Vanish.mayView(player))) {
                 players.add(new HubPayloads.ReportCandidate(uuid, left.name(), false));
             }
         });

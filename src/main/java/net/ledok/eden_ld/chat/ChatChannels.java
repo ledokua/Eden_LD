@@ -90,7 +90,16 @@ public final class ChatChannels {
     /** Grants the chat screen's emoji picker button (typing :name: works for everyone). */
     public static final String PERMISSION_EMOJI_PICKER = "eden_ld.emoji_picker";
 
-    private static final Map<UUID, Channel> ONE_SHOT = new ConcurrentHashMap<>();
+    /**
+     * A one-shot channel ("!g hi") the client announced just before the chat line. 1.3.140 review: kept only
+     * {@link #ONE_SHOT_MILLIS} — a line that never arrived as chat (muted by BanHammer, "!g /cmd", hidden chat) must not
+     * redirect a later one (a staff-chat line onto a public channel).
+     */
+    private static final Map<UUID, OneShot> ONE_SHOT = new ConcurrentHashMap<>();
+    private static final long ONE_SHOT_MILLIS = 2000;
+
+    private record OneShot(Channel channel, long at) {
+    }
     /**
      * Each player's last message still waiting for a pasted emoji to be fetched: later messages
      * wait behind it — signed chat must reach everyone in the order it was sent.
@@ -117,7 +126,8 @@ public final class ChatChannels {
         ServerPlayNetworking.registerGlobalReceiver(HubPayloads.ChatChannelSelect.TYPE,
                 (payload, context) -> select(context.player(), Channel.of(payload.channel())));
         ServerPlayNetworking.registerGlobalReceiver(HubPayloads.ChatOneShot.TYPE,
-                (payload, context) -> ONE_SHOT.put(context.player().getUUID(), Channel.of(payload.channel())));
+                (payload, context) -> ONE_SHOT.put(context.player().getUUID(),
+                        new OneShot(Channel.of(payload.channel()), System.currentTimeMillis())));
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) ->
                 server.execute(() -> {
                     pushState(handler.getPlayer());
@@ -221,18 +231,35 @@ public final class ChatChannels {
     // ---------------------------------------------------------------- sending
 
     /** Typed chat: routed to its channel and delivered by Eden, never by vanilla. */
+    /** Drops a pending one-shot channel (the {@code /s} toggle was switched on, 1.3.140 review). */
+    public static void clearOneShot(UUID player) {
+        ONE_SHOT.remove(player);
+    }
+
     private static boolean onChat(PlayerChatMessage message, ServerPlayer sender, ChatType.Bound params) {
         String text = message.signedContent();
-        Channel channel = ONE_SHOT.remove(sender.getUUID());
+        OneShot oneShot = ONE_SHOT.remove(sender.getUUID());
+        Channel channel = oneShot != null && System.currentTimeMillis() - oneShot.at() <= ONE_SHOT_MILLIS
+                ? oneShot.channel() : null;
         if (channel == null) {
             // A client without Eden sends "!l hi" as is: route it, and hide the prefix.
             Channel typed = Channel.byPrefix(text);
             if (typed != null) {
                 channel = typed;
                 text = text.substring(typed.prefix.length()).trim();
+            } else if (net.ledok.eden_ld.hub.moderation.StaffChat.toggled(sender.getUUID())) {
+                // The /s toggle (1.3.140): typed chat goes to staff chat, never through a channel or a chat event; a
+                // toggle whose node is gone drops the line with a notice instead of making it public.
+                net.ledok.eden_ld.hub.moderation.StaffChat.typedWhileToggled(sender, text);
+                return false;
             } else {
                 channel = selected(sender);
             }
+        }
+        if (net.ledok.eden_ld.hub.moderation.Vanish.refusesChat(sender)) {
+            // Vanished (1.3.140): any channel line would show them; /s still works.
+            sender.sendSystemMessage(net.ledok.eden_ld.hub.moderation.Vanish.chatRefused());
+            return false;
         }
         if (!text.isEmpty()) {
             Channel target = channel;
@@ -293,6 +320,9 @@ public final class ChatChannels {
         };
         if (unavailable != null) {
             return unavailable;
+        }
+        if (net.ledok.eden_ld.hub.moderation.Vanish.refusesChat(sender)) {
+            return net.ledok.eden_ld.hub.moderation.Vanish.chatRefused();
         }
         // What typed chat gets from vanilla and BanHammer: allowed characters, length, mutes, a rate limit.
         Component refused = ChatGuard.check(sender, trimmed);
@@ -430,7 +460,8 @@ public final class ChatChannels {
      */
     private static boolean heardByPlayer(ServerPlayer sender, List<ServerPlayer> recipients) {
         for (ServerPlayer recipient : recipients) {
-            if (recipient != sender && !recipient.isSpectator()) {
+            if (recipient != sender && !recipient.isSpectator()
+                    && !net.ledok.eden_ld.hub.moderation.Vanish.isVanished(recipient)) {
                 return true;
             }
         }
@@ -486,7 +517,10 @@ public final class ChatChannels {
             Object[] kindArgs = translatable.getArgs();
             UUID subject = kindArgs.length > 0 && kindArgs[0] instanceof Component name ? entityId(name) : null;
             // The subject rides in the mark too: players who ignore them don't see it.
-            broadcastTo(server, message, viewer -> ChatMarker.mark(message, kind, subject,
+            // A vanished player's death or advancement reaches only those who may see them (1.3.140).
+            broadcastTo(server, message, viewer -> subject != null
+                    && net.ledok.eden_ld.hub.moderation.Vanish.hiddenFrom(viewer, subject) ? null
+                    : ChatMarker.mark(message, kind, subject,
                     subject != null && sameParty(server, viewer.getUUID(), subject),
                     subject != null && sameGuild(server, viewer.getUUID(), subject)));
             return false;
@@ -504,7 +538,10 @@ public final class ChatChannels {
         Component line = leave && EdenLD.CONFIG.chat.red_leave_messages
                 ? Component.translatable(key, args).withStyle(ChatFormatting.RED) : message;
         // Marked so the Party and Guild tabs show only their members' (no subject: ignoring someone keeps their joins).
-        broadcastTo(server, line, viewer -> ChatMarker.mark(line, ChatMarker.Kind.JOIN, null,
+        // Vanish (1.3.140): a fake line on (un)vanishing only non-viewers get, a real one of a vanished player only viewers.
+        broadcastTo(server, line, viewer -> player != null
+                && !net.ledok.eden_ld.hub.moderation.Vanish.showsJoinLine(viewer, player) ? null
+                : ChatMarker.mark(line, ChatMarker.Kind.JOIN, null,
                 player != null && sameParty(server, viewer.getUUID(), player),
                 player != null && sameGuild(server, viewer.getUUID(), player)));
         return false;

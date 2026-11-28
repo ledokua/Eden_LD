@@ -135,7 +135,15 @@ public final class LocalSocial extends SavedData {
         if (!leaving) {
             entry.firstSeen = firstSeen(player, entry.firstSeen, entry.playtimeSeconds, now);
         }
-        entry.lastSeen = now;
+        if (!net.ledok.eden_ld.hub.moderation.Vanish.wasVanished(player)) {
+            entry.lastSeen = now;
+        } else {
+            // A vanished session (1.3.140 review): to others they were last here when they were last visible.
+            long visible = net.ledok.eden_ld.hub.moderation.Vanish.lastVisible(player);
+            if (visible > 0) {
+                entry.lastSeen = visible;
+            }
+        }
         entry.level = ActivityLevels.level(player);
         if (LuckPermsCompat.userLoaded(player.getUUID())) {
             entry.group = groupOf(player.getUUID());
@@ -206,8 +214,10 @@ public final class LocalSocial extends SavedData {
         for (UUID friend : data.friends.getOrDefault(player, Set.of())) {
             boolean online = server.getPlayerList().getPlayer(friend) != null;
             Known entry = data.known.get(friend);
+            // A vanished friend's "last seen" stays when they were last visible (HubServer hides them per viewer).
+            boolean stamped = online && !net.ledok.eden_ld.hub.moderation.Vanish.isVanished(friend);
             list.add(new FriendSnapshot.Friend(friend, data.name(server, friend), online,
-                    online ? System.currentTimeMillis() : entry == null ? -1 : entry.lastSeen, List.of(), List.of()));
+                    stamped ? System.currentTimeMillis() : entry == null ? -1 : entry.lastSeen, List.of(), List.of()));
         }
         List<FriendSnapshot.Request> incoming = new ArrayList<>();
         data.requests.getOrDefault(player, Map.of()).forEach((from, at) ->

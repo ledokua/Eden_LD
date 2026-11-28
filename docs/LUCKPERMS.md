@@ -205,24 +205,39 @@ them without OP, set to `false` an OP loses them. Changes apply live.
 | `eden_ld.admin.mail.log` | everyone's mail in the log, and recalling any of it |
 | `eden_ld.admin.news` | the Moderation window's News section (publishing the Home tab's news) |
 | `eden_ld.admin.punish.log` | the Moderation window's Punishments log (everyone's BanHammer punishments) |
-| `eden_ld.admin.world` | Moderation → World settings, `/eden gamerule`, `/eden pvp`, `/eden difficulty` (a dimension's own gamerules, PvP mode, difficulty and border; the server-wide gamerules), `/eden pvp player` (players' own PvP switch, no cooldown) |
-| `eden_ld.admin.tutorial` | `/eden tutorial start\|finish\|status` (the guide runs `finish` from the console) |
+| `eden_ld.admin.world` | Moderation → World settings, `/eden gamerule`, `/eden pvp`, `/eden difficulty` (a dimension's own gamerules, PvP mode, difficulty and border; the server-wide gamerules), `/eden pvp player` (players' own PvP switch, no cooldown), and since 1.3.140 the player page's **PvP** line (their switch and where they are the world's mode; **Turn on / off**, offline too, audited as `pvp.on\|off`). The line is on the player page, so it also needs one of the nodes that open the **Players** section (a BanHammer punish node, see "Punishing" below, or `eden_ld.admin.backgrounds`, `.themes`, `.dailies`, `.dungeons` or `.emojis`) |
+| `eden_ld.admin.tutorial` | `/eden tutorial start\|finish\|status` (the guide runs `finish` from the console), and since 1.3.140 the player page's **Tutorial** line (done / in progress / not started; **Start** / **Finish** for online players, audited as `tutorial.start\|finish`). The line is on the player page, so it also needs one of the nodes that open the **Players** section (a BanHammer punish node, see "Punishing" below, or `eden_ld.admin.backgrounds`, `.themes`, `.dailies`, `.dungeons` or `.emojis`) |
 | `eden_ld.admin.reports` | Moderation → Reports (players' own reports, complaints and ideas from the hub's «Звернення» tab, and other mods' reports and suggestions): status, reply, `/hub reports`, and the chat lines about new and open ones; since 1.3.139 also a report's **Promise** (set, edit, done, remove). **Reward** (a mail linked to the report) needs `eden_ld.admin.mail` as well |
 | `eden_ld.admin.poll` | Polls for every online player: `/poll start <seconds> "question" [answers]`, `/poll stop`, and Moderation → Polls (who voted what) |
 | `eden_ld.report.submit` | Not an admin node: filing from the hub's «Звернення» tab and `/report`. **On for everyone unless set to false** (take it away from a player who abuses it) |
-| `eden_ld.admin.titles` | `/eden title give\|take\|list\|set\|grants apply` (wardrobe titles, 1.3.134: give and take titles, offline players and names never seen too, and apply the grant lists in `eden_ld_wardrobe/grants/`). No Moderation section yet, so alone it doesn't open the Moderation window |
+| `eden_ld.admin.titles` | `/eden title give\|take\|list\|set\|grants apply` (wardrobe titles, 1.3.134: give and take titles, offline players and names never seen too, and apply the grant lists in `eden_ld_wardrobe/grants/`). Since 1.3.140 also the player page's **Titles** tab (owned titles, shown title, passive slots; Give / Take / Show, offline players too, each audited as `title.give\|take\|set`). An add-on to the Players section: alone it doesn't open the Moderation window |
+| `eden_ld.admin.rental` | The player page's **Rental** line (1.3.140): whether the player has a rental build running (session, kit, a stash left over from a restart) and **End** (as `/eden rental end`: rental items removed, their own items back; an offline renter gets them at the next login), audited as `rental.end`. Without it the line is hidden and the server refuses. Alone it doesn't open the Moderation window. Moderators and admins |
 | `eden_ld.admin.guild_chat` | Moderation → Guilds → Chat: reading a guild's stored chat (with `eden_ld.admin.guilds`; without it the sub-tab is hidden) |
 | `eden_ld.admin.teleport` | Staff teleports (1.3.138): Moderation → Reports' **TP** to where a report's reporter or target was when it was filed, and the player page's teleport buttons. Before 1.3.138 report TP came with `eden_ld.admin.reports`; now it needs this node, so **give it to the helper group** (below) or helpers lose TP. Without it the TP buttons are hidden and the server refuses the action. Alone it doesn't open the Moderation window. Every teleport is written to the staff audit |
 | `eden_ld.admin.audit` | Moderation → Staff log for **everyone** (1.3.139): every staff member's audited actions and the Who menu. Without it the Staff log shows only your own actions (anyone who can open the Moderation window has that). Checked on the server for every request. Alone it opens the Moderation window on the Staff log. Give it to admins only (it's in `eden_ld.admin.*`) |
+| `eden_ld.admin.staffchat` | Staff chat (1.3.140): `/s <message>` to every online player with this node (tagged [STAFF] / [ПЕРСОНАЛ]), `/s` alone toggles your typed chat into it, and receiving its lines. Not kept for complaints, never sent to Discord, not in the staff audit. Alone it doesn't open the Moderation window. Helpers and up |
+| `eden_ld.admin.vanish` | `/vanish` (1.3.140): hidden from everyone without this node (entity, tab list, join/leave lines, server list, Eden's online lists), and **seeing** vanished staff (marked "[vanished]" in the tab list). Kept across a relog; on and off are audited (`vanish.on` / `vanish.off`). Taking the node from a vanished player makes them visible. Alone it doesn't open the Moderation window. Moderators and admins |
 | `eden_ld.admin.*` | all of the above |
 
 ```
 /lp group admin permission set eden_ld.admin.* true
 /lp group moderator permission set eden_ld.admin.guilds true
 /lp group moderator permission set eden_ld.admin.parties true
+/lp group moderator permission set eden_ld.admin.titles true
+/lp group moderator permission set eden_ld.admin.tutorial true
+/lp group moderator permission set eden_ld.admin.rental true
 /lp group helper permission set eden_ld.admin.dailies true
 /lp group helper permission set eden_ld.admin.teleport true
+/lp group helper permission set eden_ld.admin.staffchat true
+/lp group moderator permission set eden_ld.admin.vanish true
 ```
+
+**`/duty`** (1.3.140) needs no node of its own: anyone who can open the Moderation window may use it. On-duty
+staff idle for more than 10 minutes don't count, so a forgotten `/duty` doesn't silence the others.
+
+Taking `eden_ld.admin.staffchat` from someone with `/s` toggled on switches the toggle off with a notice; their next
+typed line is never sent publicly by mistake. Taking `eden_ld.admin.vanish` from a vanished player makes them visible,
+and they stop seeing other vanished staff at once.
 
 **Player page tool buttons** (1.3.138) run the other mod's command as you, so they need that mod's own nodes:
 **Inventory** / **Ender chest** need InvView's `invview.command.root` plus `invview.command.inv` /
@@ -245,7 +260,9 @@ keeps it; UTC months, one JSON object per line: who, what, about whom, detail). 
 old server-log lines stay as they were. Punishments are audited as they were asked; BanHammer's own history says
 whether they went through. Since 1.3.139 each line also has `target_name` (the player's name when recorded). It is
 read in game in Moderation → **Staff log**: your own entries for every staff member, everyone's with
-`eden_ld.admin.audit`; the newest 2000 actions from memory, or this and last month's files on request.
+`eden_ld.admin.audit`; the newest 2000 actions from memory, or this and last month's files on request. Since 1.3.140
+the player page's Titles tab and states row are audited too (`title.*`, `tutorial.*`, `rental.end`, `pvp.on|off`;
+Staff log sections Titles, Tutorial, Rental, PvP).
 
 **Punishing** in the Moderation window's Players section uses BanHammer's own nodes — the same ones
 its commands check (`banhammer.punish.ban`, `.tempban`, `.ban-ip`, `.tempban-ip`, `.mute`,
@@ -499,7 +516,12 @@ lp group moderator permission set economy_ld.balance.others true
 lp group helper permission set banhammer.punish.warn true
 lp group helper permission set banhammer.punish.tempmute true
 lp group moderator permission set banhammer.* true
+lp group moderator permission set eden_ld.admin.titles true
+lp group moderator permission set eden_ld.admin.tutorial true
+lp group moderator permission set eden_ld.admin.rental true
 lp group helper permission set eden_ld.admin.teleport true
+lp group helper permission set eden_ld.admin.staffchat true
+lp group moderator permission set eden_ld.admin.vanish true
 lp group admin permission set eden_ld.admin.* true
 lp group admin permission set economy_ld.admin.* true
 lp group admin permission set kits_ld.manage true

@@ -190,7 +190,7 @@ public final class IgnoreList {
                 .executes(IgnoreList::showList)
                 .then(Commands.argument("player", StringArgumentType.word())
                         .suggests((context, builder) -> SharedSuggestionProvider.suggest(
-                                context.getSource().getOnlinePlayerNames(), builder))
+                                net.ledok.eden_ld.hub.moderation.Vanish.visibleNames(context.getSource()), builder))
                         .executes(context -> {
                             ServerPlayer player = context.getSource().getPlayerOrException();
                             String name = StringArgumentType.getString(context, "player");

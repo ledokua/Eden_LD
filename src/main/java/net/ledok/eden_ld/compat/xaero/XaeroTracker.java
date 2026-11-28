@@ -58,6 +58,11 @@ final class XaeroTracker implements ISyncedPlayerTrackerSystem {
         if (server == null || tracker == tracked) {
             return 0;
         }
+        // A vanished member isn't on anyone's map who may not see them (1.3.140).
+        if (tracker instanceof net.minecraft.server.level.ServerPlayer viewer
+                && net.ledok.eden_ld.hub.moderation.Vanish.hiddenFrom(viewer, tracked.getUUID())) {
+            return 0;
+        }
         Guild guild = GuildManager.get(server).guildOf(tracker.getUUID());
         // The tracked player's own Settings switches decide (shown to both unless hidden).
         int hidden = net.ledok.eden_ld.hub.HubSettings.mapHidden(server, tracked.getUUID());

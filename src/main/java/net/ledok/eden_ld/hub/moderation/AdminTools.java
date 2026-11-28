@@ -48,6 +48,8 @@ public final class AdminTools {
     public static final String UNLOCKS = "unlocks", DAILIES = "dailies", DUNGEONS = "dungeons", EMOJIS = "emojis",
             GUILDS = "guilds", PARTIES = "parties", SERVER = "server", ACTIVITIES = "activities", WORLD = "world",
             REPORTS = "reports", GUILD = "guild", POLL = "poll";
+    /** A staff party disband's reason at most (1.3.140; the Parties section's field has the same cap). */
+    public static final int PARTY_REASON_MAX = 120;
 
     private AdminTools() {
     }
@@ -64,6 +66,10 @@ public final class AdminTools {
         StaffAudit.initialize();
         StaffLogDesk.initialize();
         ModerationConfig.initialize();
+        // 1.3.140: staff chat, on duty, vanish (their attachments register here, before any player file is read).
+        StaffChat.initialize();
+        StaffDuty.initialize();
+        Vanish.initialize();
     }
 
     private static boolean may(ServerPlayer admin, String node) {
@@ -84,6 +90,8 @@ public final class AdminTools {
             case POLL -> may(admin, EdenPermissions.POLL);
             // The player page's summary and buttons (1.3.138): each button checks its own right too.
             case PlayerSummary.INFO, PlayerSummary.ACTIONS -> PlayerSummary.mayView(admin);
+            // The player page's Titles tab and states row (1.3.140): each part checks its own node too.
+            case PlayerRows.TITLES, PlayerRows.STATES -> PlayerRows.mayView(admin);
             // The Staff log (1.3.139): anyone in the window; StaffLogDesk decides whose entries.
             case StaffLogDesk.AREA -> StaffLogDesk.mayView(admin);
             // Rules, punish presets and reply templates (1.3.139, config/eden_ld/moderation.json).
@@ -103,6 +111,11 @@ public final class AdminTools {
         if (PlayerSummary.INFO.equals(area)) {
             // Gathered off the server thread; PlayerSummary sends the answer itself.
             PlayerSummary.send(admin, target);
+            return;
+        }
+        if (PlayerRows.TITLES.equals(area) || PlayerRows.STATES.equals(area)) {
+            // Titles wait for an offline player's wardrobe file; PlayerRows sends the answer itself.
+            PlayerRows.send(admin, area, target);
             return;
         }
         if (StaffLogDesk.AREA.equals(area)) {
@@ -132,7 +145,7 @@ public final class AdminTools {
             case EMOJIS -> emojis(server, target);
             case GUILDS -> GuildDesk.list(admin, server);
             case GUILD -> GuildDesk.data(admin, server, target);
-            case PARTIES -> parties(server);
+            case PARTIES -> parties(admin, server);
             case SERVER -> serverData(admin, server);
             case ACTIVITIES -> activities(admin, server);
             case WORLD -> net.ledok.eden_ld.world.WorldAdmin.data(server);
@@ -268,7 +281,7 @@ public final class AdminTools {
         return tag;
     }
 
-    private static CompoundTag parties(MinecraftServer server) {
+    private static CompoundTag parties(ServerPlayer admin, MinecraftServer server) {
         CompoundTag tag = new CompoundTag();
         ListTag list = new ListTag();
         List<Party> all = new ArrayList<>(PartyManager.get(server).all());
@@ -282,10 +295,13 @@ public final class AdminTools {
             ListTag members = new ListTag();
             for (UUID uuid : party.memberOrder) {
                 CompoundTag member = new CompoundTag();
+                // The id opens that player's page from the member list (1.3.140).
+                member.putUUID("uuid", uuid);
                 member.putString("name", party.memberNames.getOrDefault(uuid, uuid.toString()));
                 member.putString("rank", party.members.containsKey(uuid)
                         ? party.members.get(uuid).name().toLowerCase(Locale.ROOT) : "");
-                member.putBoolean("online", server.getPlayerList().getPlayer(uuid) != null);
+                // Vanished staff show offline to staff who may not see them (1.3.140).
+                member.putBoolean("online", Vanish.visible(server, admin, uuid) != null);
                 members.add(member);
             }
             entry.put("members", members);
@@ -359,6 +375,11 @@ public final class AdminTools {
         if (PlayerSummary.ACTIONS.equals(area)) {
             // The player page's buttons (TP, InvView, DeathsHelper): checked, audited and answered there; nothing to resend.
             PlayerSummary.act(admin, action.action(), action.target());
+            return;
+        }
+        if (PlayerRows.TITLES.equals(area) || PlayerRows.STATES.equals(area)) {
+            // Titles tab and states row (1.3.140): checked, audited, answered and resent there.
+            PlayerRows.act(admin, area, action.action(), action.target(), action.args());
             return;
         }
         if (StaffLogDesk.AREA.equals(area)) {
@@ -490,10 +511,27 @@ public final class AdminTools {
                 if (party == null) {
                     yield null;
                 }
-                manager.forceDisband(server, party);
+                // With a reason since 1.3.140 (refused without one): the members read it, the audit keeps it.
+                String reason = args.getString("reason").strip();
+                if (reason.isEmpty() || reason.length() > PARTY_REASON_MAX) {
+                    notice(admin, Component.translatable(reason.isEmpty() ? "message.eden_ld.admin.party_reason_missing"
+                            : "message.eden_ld.admin.party_reason_too_long", PARTY_REASON_MAX), false);
+                    yield null;
+                }
+                List<UUID> members = List.copyOf(party.members.keySet());
+                Component title = party.title();
+                // Quiet: the members get the staff line with the reason below, not also the generic one.
+                manager.forceDisband(server, party, false);
                 HubServer.syncParties(server);
-                EdenLD.LOGGER.info("{} disbanded the party {}", name, party.tag);
-                StaffAudit.record(admin, "party.disband", null, party.tag);
+                for (UUID member : members) {
+                    ServerPlayer online = server.getPlayerList().getPlayer(member);
+                    if (online != null) {
+                        online.sendSystemMessage(Component.translatable("message.eden_ld.party.disbanded_by_staff",
+                                title, reason).withStyle(net.minecraft.ChatFormatting.GOLD));
+                    }
+                }
+                EdenLD.LOGGER.info("{} disbanded the party {}: {}", name, party.tag, reason);
+                StaffAudit.record(admin, "party.disband", null, party.tag + " (" + members.size() + " members): " + reason);
                 yield Component.translatable("message.eden_ld.admin.disbanded", party.tag);
             }
             case "server/emoji_reload" -> {

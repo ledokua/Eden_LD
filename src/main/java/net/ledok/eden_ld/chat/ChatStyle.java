@@ -477,7 +477,8 @@ public final class ChatStyle {
                 decorated = true;
             } else {
                 ServerPlayer target = server == null ? null : server.getPlayerList().getPlayerByName(matcher.group(7));
-                if (target == null) {
+                // A vanished player stays plain text: the highlight would show everyone they're online (1.3.140).
+                if (target == null || net.ledok.eden_ld.hub.moderation.Vanish.isVanished(target)) {
                     continue;
                 }
                 out.append(text.substring(last, matcher.start()));

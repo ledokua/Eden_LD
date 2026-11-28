@@ -212,6 +212,10 @@ public final class HubServer {
         if (BusyState.isBusy(inviter)) {
             return Component.translatable("message.eden_ld.party.busy");
         }
+        if (net.ledok.eden_ld.hub.moderation.Vanish.hiddenFrom(inviter, target.getUUID())) {
+            // Vanished staff (1.3.140) answer as if offline.
+            return Component.translatable("message.eden_ld.party.not_online");
+        }
         PartyManager manager = PartyManager.get(server);
         Party party = manager.partyOf(inviter.getUUID());
         Component error = manager.invite(inviter, target);
@@ -527,15 +531,22 @@ public final class HubServer {
                         nameColor != null ? nameColor.getValue() : -1, icon, title));
             }
         }
+        // Vanished staff (1.3.140) are left out of what players who may not see them get: per language, a payload with
+        // everyone (viewers) and one without them (the same object when nobody is vanished).
         java.util.Map<String, HubPayloads.NameStyles> byLocale = new java.util.HashMap<>();
+        boolean anyVanished = net.ledok.eden_ld.hub.moderation.Vanish.onlineCount() > 0;
         for (ServerPlayer online : server.getPlayerList().getPlayers()) {
-            HubPayloads.NameStyles payload = byLocale.computeIfAbsent(net.ledok.eden_ld.chat.RoleIcons.locale(online),
-                    locale -> new HubPayloads.NameStyles(styles.stream().map(style -> new HubPayloads.NameStyle(
+            boolean seesAll = !anyVanished || net.ledok.eden_ld.hub.moderation.Vanish.mayView(online);
+            String language = net.ledok.eden_ld.chat.RoleIcons.locale(online);
+            HubPayloads.NameStyles payload = byLocale.computeIfAbsent((seesAll ? "all:" : "shown:") + language,
+                    key -> new HubPayloads.NameStyles(styles.stream()
+                            .filter(style -> seesAll || !net.ledok.eden_ld.hub.moderation.Vanish.isVanished(style.uuid()))
+                            .map(style -> new HubPayloads.NameStyle(
                             style.uuid(), style.prefix(), style.suffix(), style.guildTag(), style.guildColor(),
                             style.nameColor(),
                             style.icon() == null ? "" : Character.toString(style.icon().emoji().codepoint()),
                             style.icon() == null ? "" : net.ledok.eden_ld.chat.RoleIcons.shortName(
-                                    style.icon().entry(), locale), style.title())).toList()));
+                                    style.icon().entry(), language), style.title())).toList()));
             ServerPlayNetworking.send(online, payload);
         }
     }
@@ -589,7 +600,8 @@ public final class HubServer {
         List<HubPayloads.PartyMember> members = new ArrayList<>();
         java.util.Set<UUID> viewerFriends = MinestarHook.friendUuids(player.getUUID());
         party.members.forEach((uuid, rank) -> {
-            ServerPlayer online = server.getPlayerList().getPlayer(uuid);
+            // A vanished member shows offline to those who may not see them (1.3.140).
+            ServerPlayer online = net.ledok.eden_ld.hub.moderation.Vanish.visible(server, player, uuid);
             members.add(new HubPayloads.PartyMember(uuid,
                     party.memberNames.getOrDefault(uuid, "?"), rank.level,
                     online != null,
@@ -628,7 +640,8 @@ public final class HubServer {
         // The inviter's side once, not once per online player (review finding 41).
         PartyManager.InviterView view = manager.inviterView(player);
         for (ServerPlayer online : server.getPlayerList().getPlayers()) {
-            if (online != player && view.stateFor(online) == PartyManager.InviteState.OK) {
+            if (online != player && view.stateFor(online) == PartyManager.InviteState.OK
+                    && !net.ledok.eden_ld.hub.moderation.Vanish.hiddenFrom(player, online.getUUID())) {
                 candidates.add(new HubPayloads.PartyMember(online.getUUID(),
                         online.getGameProfile().getName(), 0, true, "",
                         friends.contains(online.getUUID())));
@@ -691,7 +704,8 @@ public final class HubServer {
         Component result = switch (kind) {
             case INVITE -> {
                 // Solo players invite too — the party is created on acceptance.
-                ServerPlayer target = server.getPlayerList().getPlayer(action.target());
+                // Vanished staff (1.3.140) answer as if offline (a stale candidate list or a crafted packet).
+                ServerPlayer target = net.ledok.eden_ld.hub.moderation.Vanish.visible(server, player, action.target());
                 if (target == null) {
                     yield Component.translatable("message.eden_ld.party.not_online");
                 }
@@ -1129,6 +1143,21 @@ public final class HubServer {
     /** Players whose wardrobe read already has a card resync waiting ({@link #cardBackground}); server thread. */
     private static final java.util.Set<UUID> BACKGROUND_WAITS = new java.util.HashSet<>();
 
+    /**
+     * A vanished friend's "last seen" for someone who may not see them (1.3.140 review): when they were last visible,
+     * so the card neither turns into plain "offline" nor says "just now"; unknown: what the friends data says unless
+     * that is about now (local mode stamps online players), else 0.
+     */
+    private static long hiddenLastSeen(MinecraftServer server, FriendSnapshot.Friend friend) {
+        ServerPlayer real = server.getPlayerList().getPlayer(friend.uuid());
+        long visible = real == null ? 0 : net.ledok.eden_ld.hub.moderation.Vanish.lastVisible(real);
+        if (visible > 0) {
+            return visible;
+        }
+        long seen = friend.lastSeenMillis();
+        return seen > 0 && System.currentTimeMillis() - seen > 5 * 60_000L ? seen : 0L;
+    }
+
     private static HubPayloads.FriendsData buildFriendsData(ServerPlayer player, @Nullable FriendSnapshot snapshot) {
         MinecraftServer server = player.getServer();
         PartyManager manager = server == null ? null : PartyManager.get(server);
@@ -1140,14 +1169,19 @@ public final class HubServer {
 
         if (snapshot != null) {
             for (FriendSnapshot.Friend friend : snapshot.friends()) {
-                ServerPlayer inGame = server == null ? null : server.getPlayerList().getPlayer(friend.uuid());
+                ServerPlayer inGame = server == null ? null : net.ledok.eden_ld.hub.moderation.Vanish.visible(server, player, friend.uuid());
+                // A vanished friend (1.3.140) shows offline, not "online elsewhere".
+                boolean hidden = server != null && net.ledok.eden_ld.hub.moderation.Vanish.hiddenFrom(player, friend.uuid());
                 int presence = inGame != null ? HubPayloads.FriendEntry.ON_SERVER
-                        : friend.online() ? HubPayloads.FriendEntry.ONLINE
+                        : friend.online() && !hidden ? HubPayloads.FriendEntry.ONLINE
                         : HubPayloads.FriendEntry.OFFLINE;
-                String packSearch = (String.join(" ", friend.playing()) + " "
+                // Hidden: no "last seen just now" (local mode stamps online players) and no pack they play.
+                String packSearch = hidden ? "" : (String.join(" ", friend.playing()) + " "
                         + String.join(" ", friend.playingIds())).toLowerCase(java.util.Locale.ROOT);
                 friends.add(new HubPayloads.FriendEntry(friend.uuid(), friend.nickname(), presence,
-                        friend.lastSeenMillis(), String.join(", ", friend.playing()), packSearch,
+                        hidden ? hiddenLastSeen(server, friend) : friend.lastSeenMillis(),
+                        hidden ? "" : String.join(", ", friend.playing()),
+                        packSearch,
                         inGame != null ? inGame.level().dimension().location().toString() : "",
                         inGame != null ? inviteState.apply(inGame).ordinal()
                                 : PartyManager.InviteState.IN_PARTY.ordinal(),
@@ -1173,7 +1207,7 @@ public final class HubServer {
         List<HubPayloads.ServerPlayerEntry> players = new ArrayList<>();
         if (server != null) {
             for (ServerPlayer online : server.getPlayerList().getPlayers()) {
-                if (online != player) {
+                if (online != player && !net.ledok.eden_ld.hub.moderation.Vanish.hiddenFrom(player, online.getUUID())) {
                     int relation = relations.getOrDefault(online.getUUID(), HubPayloads.ServerPlayerEntry.NONE);
                     players.add(new HubPayloads.ServerPlayerEntry(online.getUUID(),
                             online.getGameProfile().getName(), relation,

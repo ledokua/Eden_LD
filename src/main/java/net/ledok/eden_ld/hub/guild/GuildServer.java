@@ -208,7 +208,8 @@ public final class GuildServer {
         Set<UUID> viewerFriends = MinestarHook.friendUuids(player.getUUID());
         guild.members.forEach((uuid, rank) -> members.add(new HubPayloads.GuildMember(uuid,
                 guild.memberNames.getOrDefault(uuid, "?"), rank.level,
-                server.getPlayerList().getPlayer(uuid) != null,
+                // A vanished member shows offline to those who may not see them (1.3.140).
+                net.ledok.eden_ld.hub.moderation.Vanish.visible(server, player, uuid) != null,
                 parties.friendlyFireProtectionSuspended(uuid),
                 net.ledok.eden_ld.hub.profile.ProfileServer.mayView(server, player.getUUID(), uuid,
                         viewerFriends.contains(uuid)))));
@@ -235,6 +236,7 @@ public final class GuildServer {
             for (ServerPlayer online : server.getPlayerList().getPlayers()) {
                 // Not those who ignore this officer: they wouldn't get the invite.
                 if (manager.guildOf(online.getUUID()) == null && !invited.contains(online.getUUID())
+                        && !net.ledok.eden_ld.hub.moderation.Vanish.hiddenFrom(player, online.getUUID())
                         && !net.ledok.eden_ld.hub.IgnoreList.ignores(server, online.getUUID(), player.getUUID())) {
                     candidates.add(new HubPayloads.PartyMember(online.getUUID(), online.getGameProfile().getName(),
                             0, true, "", friends.contains(online.getUUID())));
@@ -295,7 +297,8 @@ public final class GuildServer {
         };
         Component result = switch (action.kind()) {
             case INVITE -> {
-                ServerPlayer invitee = server.getPlayerList().getPlayer(target);
+                // Vanished staff (1.3.140) answer as if offline.
+                ServerPlayer invitee = net.ledok.eden_ld.hub.moderation.Vanish.visible(server, player, target);
                 yield invitee == null ? Component.translatable("message.eden_ld.guild.not_online")
                         : manager.invite(player, invitee);
             }

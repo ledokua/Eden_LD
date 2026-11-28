@@ -350,6 +350,11 @@ public final class DirectMessages {
         if (server == null || target == player) {
             return false;
         }
+        if (net.ledok.eden_ld.hub.moderation.Vanish.hiddenFrom(player, target.getUUID())) {
+            // A vanished staff member answers like an offline player would (1.3.140).
+            error(player, Component.translatable("argument.entity.notfound.player"));
+            return true;
+        }
         String text = message.signedContent().trim();
         if (text.isEmpty()) {
             return true;
@@ -539,7 +544,8 @@ public final class DirectMessages {
             if (room <= 0) {
                 break;
             }
-            ServerPlayer online = server.getPlayerList().getPlayer(target);
+            // Vanished staff (1.3.140) are skipped like offline players.
+            ServerPlayer online = net.ledok.eden_ld.hub.moderation.Vanish.visible(server, player, target);
             if (online != null) {
                 add(server, store, conv, player, online);
                 room--;
@@ -558,7 +564,7 @@ public final class DirectMessages {
             return;
         }
         ServerPlayer target = server.getPlayerList().getPlayerByName(name);
-        if (target == null) {
+        if (target == null || net.ledok.eden_ld.hub.moderation.Vanish.hiddenFrom(player, target.getUUID())) {
             note(player, conv, Component.translatable("message.eden_ld.dm.not_online", name));
             return;
         }

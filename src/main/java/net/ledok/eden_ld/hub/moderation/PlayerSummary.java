@@ -139,7 +139,9 @@ public final class PlayerSummary {
         LATEST.put(staffId, target);
         IN_FLIGHT.put(staffId, target);
         MinecraftServer server = staff.server;
-        ServerPlayer online = server.getPlayerList().getPlayer(target);
+        ServerPlayer real = server.getPlayerList().getPlayer(target);
+        // Vanished staff (1.3.140 review) look offline to staff without the node, as in the states row.
+        ServerPlayer online = Vanish.visible(server, staff, target);
         String name = nameOf(server, target);
 
         // Fast parts, on the server thread from memory.
@@ -147,7 +149,9 @@ public final class PlayerSummary {
         tag.putString("name", name == null ? "" : name);
         tag.putBoolean("online", online != null);
         NameIndex.Entry known = NameIndex.get(target);
-        tag.putLong("last_seen", online != null ? System.currentTimeMillis() : NameIndex.lastSeen(target));
+        long lastVisible = real != null && online == null ? Vanish.lastVisible(real) : 0;
+        tag.putLong("last_seen", online != null ? System.currentTimeMillis()
+                : lastVisible > 0 ? lastVisible : NameIndex.lastSeen(target));
         tag.putLong("first_seen", known == null ? 0 : known.firstSeen());
         boolean hidden = HubSettings.profileVisibleTo(server, target) != HubSettings.InvitesFrom.ANYONE;
         tag.putBoolean("playtime_hidden", hidden);
@@ -182,7 +186,7 @@ public final class PlayerSummary {
         boolean punishments = BanHammerCompat.LOADED && (PunishStaff.allowed(staff) != 0
                 || LuckPermsCompat.hasPermission(staff, EdenPermissions.PUNISH_LOG));
         // BanHammer keeps the last IPs in memory (PunishStaff reads it here too); an IP ban counts as active.
-        String ip = !punishments ? null : online != null ? online.getIpAddress() : BanHammerCompat.lastIp(target);
+        String ip = !punishments ? null : real != null ? real.getIpAddress() : BanHammerCompat.lastIp(target);
         CompletableFuture<Object[]> punish = !punishments ? CompletableFuture.completedFuture(null)
                 : CompletableFuture.supplyAsync(() -> new Object[]{BanHammerCompat.active(target, ip),
                         BanHammerCompat.historyKept(), BanHammerCompat.history(target)}, Util.ioPool())
@@ -367,7 +371,8 @@ public final class PlayerSummary {
                     AdminTools.notice(staff, Component.translatable("message.eden_ld.moderation.not_allowed"), false);
                     return;
                 }
-                ServerPlayer player = server.getPlayerList().getPlayer(target);
+                // A vanished target hidden from this staff member answers as offline (1.3.140 review).
+                ServerPlayer player = Vanish.visible(server, staff, target);
                 if (player == null) {
                     AdminTools.notice(staff, Component.translatable("message.eden_ld.moderation.player.offline"), false);
                     return;
@@ -467,7 +472,7 @@ public final class PlayerSummary {
 
     /** Online name, else {@link NameIndex}'s, else the user cache's (memory only); null when unknown. */
     @Nullable
-    private static String nameOf(MinecraftServer server, UUID target) {
+    static String nameOf(MinecraftServer server, UUID target) {
         ServerPlayer online = server.getPlayerList().getPlayer(target);
         if (online != null) {
             return online.getGameProfile().getName();

@@ -206,6 +206,15 @@ public final class ReportDesk {
         }
         Reports store = Reports.get(server);
         int[] counts = store.counts();
+        // On-duty staff first (1.3.140): while an active one other than the report's own people is online, only they get
+        // its toast; the data goes to everyone.
+        Map<Long, Boolean> anyOnDuty = new java.util.HashMap<>();
+        for (long id : fresh) {
+            Report report = store.byId(id);
+            if (report != null) {
+                anyOnDuty.put(id, StaffDuty.anyOnDuty(server, report, true));
+            }
+        }
         for (ServerPlayer staff : server.getPlayerList().getPlayers()) {
             if (!ServerPlayNetworking.canSend(staff, HubPayloads.AdminData.TYPE) || !mayHandle(staff)) {
                 continue;
@@ -226,7 +235,9 @@ public final class ReportDesk {
                     line.putString("category", report.category);
                     line.putString("reference", report.reference);
                     line.putString("reporter", report.reporterName);
-                    toasts.add(line);
+                    if (StaffDuty.notified(staff, anyOnDuty.getOrDefault(id, false), true)) {
+                        toasts.add(line);
+                    }
                     if (!ids.contains(id)) {
                         ids.add(id);
                     }
@@ -314,8 +325,11 @@ public final class ReportDesk {
                 .withStyle(ChatFormatting.GOLD)
                 .append(" ")
                 .append(openButton(report.id));
+        // On-duty staff first (1.3.140): while an active one other than the reporter or the complained-about player is
+        // online, only they get the line.
+        boolean anyOnDuty = StaffDuty.anyOnDuty(server, report, false);
         for (ServerPlayer staff : server.getPlayerList().getPlayers()) {
-            if (mayHandle(staff)) {
+            if (mayHandle(staff) && StaffDuty.notified(staff, anyOnDuty, false)) {
                 staff.sendSystemMessage(line);
             }
         }
@@ -535,8 +549,11 @@ public final class ReportDesk {
         touched(store, report, player.getGameProfile().getName());
         Component line = Component.translatable("message.eden_ld.reports.player_reply", report.id, report.reporterName)
                 .withStyle(ChatFormatting.GOLD).append(" ").append(openButton());
+        // On-duty staff first (1.3.140); the report's assignee always hears about replies in their thread.
+        boolean anyOnDuty = StaffDuty.anyOnDuty(player.server, report, false);
         for (ServerPlayer staff : player.server.getPlayerList().getPlayers()) {
-            if (mayHandle(staff)) {
+            if (mayHandle(staff) && (StaffDuty.notified(staff, anyOnDuty, false)
+                    || (!report.assignee.isEmpty() && report.assignee.equals(staff.getGameProfile().getName())))) {
                 staff.sendSystemMessage(line);
             }
         }
@@ -669,6 +686,8 @@ public final class ReportDesk {
         tag.putInt("waiting", waiting);
         tag.putInt("mine", mine);
         tag.putInt("total", total);
+        // The online staff line (1.3.140): names, on duty marked; vanished ones only for those who may see them.
+        tag.put("staff_online", StaffDuty.onlineStaff(admin));
         if (refusedBy != null) {
             tag.putString("refused", refusedBy);
         }

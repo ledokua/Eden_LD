@@ -309,7 +309,7 @@ final class ReportsSection {
 
     /** One report's row and detail (after an action on it) into the loaded view. */
     private void merge(CompoundTag tag) {
-        for (String key : List.of("filter", "kind", "q", "open", "waiting", "mine", "total")) {
+        for (String key : List.of("filter", "kind", "q", "open", "waiting", "mine", "total", "staff_online")) {
             if (tag.contains(key)) {
                 data.put(key, tag.get(key).copy());
             }
@@ -448,6 +448,9 @@ final class ReportsSection {
         if (data == null) {
             main.item(text(Component.translatable("gui.eden_ld.hub.home.loading"), DIM));
             return;
+        }
+        if (!showCase && data.contains("staff_online", Tag.TAG_LIST)) {
+            main.item(staffLine(data.getList("staff_online", Tag.TAG_COMPOUND)));
         }
         if (showCase) {
             Flex whole = Flex.column().gap(4);
@@ -1246,6 +1249,38 @@ final class ReportsSection {
      * {@code gui.eden_ld.hub.reports.category.<ns>.<path>} (else the raw category) — and the reference: "Баг",
      * "Дуель зі ставкою · #1042".
      */
+    /**
+     * "Online staff: Ann (on duty), Bob, Cid (vanished)" (1.3.140): the server's list, on-duty first; vanished ones
+     * come only to staff who may see them.
+     */
+    private TextNode staffLine(ListTag staff) {
+        net.minecraft.network.chat.MutableComponent names = Component.empty();
+        // One tooltip line per staff member: the line itself is cut with "…" once several are online.
+        List<Component> tip = new java.util.ArrayList<>();
+        for (int i = 0; i < staff.size(); i++) {
+            CompoundTag entry = staff.getCompound(i);
+            if (i > 0) {
+                names.append(", ");
+            }
+            net.minecraft.network.chat.MutableComponent name = Component.literal(entry.getString("name"));
+            if (entry.getBoolean("duty")) {
+                name.append(" ").append(tr("staff.duty"));
+            }
+            if (entry.getBoolean("vanished")) {
+                name.append(" ").append(tr("staff.vanished"));
+            }
+            names.append(name);
+            tip.add(name);
+        }
+        Component line = staff.isEmpty() ? tr("staff.none") : tr("staff.online", names);
+        TextNode node = TextNode.of(line).color(DIM).shadow(false).scale(0.8f).maxWidth((int) width).ellipsis(true);
+        if (!tip.isEmpty()) {
+            tip.add(0, tr("staff.online", staff.size()));
+            node.tooltip(tip.toArray(Component[]::new));
+        }
+        return node;
+    }
+
     static Component label(CompoundTag report) {
         String category = report.getString("category");
         String reference = report.getString("reference");

@@ -53,6 +53,8 @@ public final class PlayerPvp {
     private static final Set<UUID> PLAYERS_WANTED = ConcurrentHashMap.newKeySet();
     /** The last list sent to everyone. */
     private static List<HubPayloads.PvpPlayer> lastPlayers = List.of();
+    /** {@link #lastPlayers} without vanished staff: what players who may not see them get (1.3.140 review). */
+    private static List<HubPayloads.PvpPlayer> lastPublic = List.of();
 
     private PlayerPvp() {
     }
@@ -85,6 +87,7 @@ public final class PlayerPvp {
             IGNORED_MESSAGE_AT.clear();
             PLAYERS_WANTED.clear();
             lastPlayers = List.of();
+            lastPublic = List.of();
             playersDirty = false;
         });
     }
@@ -309,16 +312,29 @@ public final class PlayerPvp {
                 players.add(new HubPayloads.PvpPlayer(uuid, on, match));
             }
         }
+        // Vanished staff (1.3.140 review) only in the list for players who may see them.
+        List<HubPayloads.PvpPlayer> shown = new ArrayList<>(players.size());
+        for (HubPayloads.PvpPlayer entry : players) {
+            if (!net.ledok.eden_ld.hub.moderation.Vanish.isVanished(entry.uuid())) {
+                shown.add(entry);
+            }
+        }
         boolean changed = !players.equals(lastPlayers);
-        if (!changed && PLAYERS_WANTED.isEmpty()) {
+        boolean changedPublic = !shown.equals(lastPublic);
+        if (!changed && !changedPublic && PLAYERS_WANTED.isEmpty()) {
             return;
         }
         lastPlayers = List.copyOf(players);
+        lastPublic = List.copyOf(shown);
         HubPayloads.PvpPlayers payload = new HubPayloads.PvpPlayers(lastPlayers);
+        HubPayloads.PvpPlayers publicPayload = new HubPayloads.PvpPlayers(lastPublic);
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             boolean wanted = PLAYERS_WANTED.remove(player.getUUID());
-            if ((changed || wanted) && ServerPlayNetworking.canSend(player, HubPayloads.PvpPlayers.TYPE)) {
-                ServerPlayNetworking.send(player, payload);
+            boolean viewer = net.ledok.eden_ld.hub.moderation.Vanish.mayView(player);
+            if ((viewer ? changed : changedPublic) || wanted) {
+                if (ServerPlayNetworking.canSend(player, HubPayloads.PvpPlayers.TYPE)) {
+                    ServerPlayNetworking.send(player, viewer ? payload : publicPayload);
+                }
             }
         }
         PLAYERS_WANTED.clear();

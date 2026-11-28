@@ -82,6 +82,11 @@ final class PunishSection {
     /** The player page's summary header ({@code PlayerSummary}, 1.3.138), as the server last sent it. */
     @Nullable
     private net.minecraft.nbt.CompoundTag summary;
+    /** The states row's data ({@code PlayerRows}, 1.3.140: tutorial, rental, PvP, and which rows this staff member has). */
+    @Nullable
+    private net.minecraft.nbt.CompoundTag states;
+    /** Whether the last states answer gave the Titles tab (kept across players, so the tab doesn't flicker). */
+    private static boolean titlesTab;
     /** Whether the summary's report index is unfolded (per player: folded again when another one is picked). */
     private boolean reportsOpen;
     /** Whether the summary shows at all (folded by its header button for more room; kept for the session). */
@@ -98,6 +103,8 @@ final class PunishSection {
     private String rule = "";
     /** The report the form was opened from ("#128" in the reason, a line in its thread), or -1. */
     private long reportRef = -1;
+    /** The reason as prefilled from a chat message (1.3.140); dropped with another player while still unedited. */
+    private String evidenceReason = "";
 
     @Nullable
     private Flex resultsBox;
@@ -146,6 +153,23 @@ final class PunishSection {
             refillPageKeepingTyping();
             return;
         }
+        if (data.area().equals(net.ledok.eden_ld.hub.moderation.PlayerRows.STATES)) {
+            // The states row (1.3.140); it also says whether this staff member has the Titles tab.
+            states = data.data();
+            boolean titles = PlayerRowsView.titlesRight(states);
+            if (titles != titlesTab) {
+                titlesTab = titles;
+                if (!titles && net.ledok.eden_ld.hub.moderation.PlayerRows.TITLES.equals(tab) || titles && tab == null) {
+                    List<String> left = tabs();
+                    tab = left.isEmpty() ? null : left.get(0);
+                    if (tab != null && !PUNISH.equals(tab)) {
+                        PlayerTabs.request(tab, selected);
+                    }
+                }
+            }
+            refillPageKeepingTyping();
+            return;
+        }
         tabData.put(data.area(), data.data());
         if (data.area().equals(tab)) {
             refillPageKeepingTyping();
@@ -190,6 +214,10 @@ final class PunishSection {
         if ((staff & HubPayloads.HomeData.STAFF_EMOJIS) != 0) {
             tabs.add(net.ledok.eden_ld.hub.moderation.AdminTools.EMOJIS);
         }
+        if (titlesTab) {
+            // eden_ld.admin.titles (1.3.140): known from the states answer, there is no HomeData bit for it.
+            tabs.add(net.ledok.eden_ld.hub.moderation.PlayerRows.TITLES);
+        }
         return tabs;
     }
 
@@ -200,6 +228,20 @@ final class PunishSection {
         }
         fillPage();
         screen.relayout();
+    }
+
+    /**
+     * The chat message "Moderate" was used on (1.3.140) as the punish form's reason: «Chat: "…"», already plain text
+     * and bounded by the chat action; blank leaves the reason as it is.
+     */
+    void prefillEvidence(String message) {
+        if (message == null || message.isBlank()) {
+            return;
+        }
+        String text = Component.translatable("gui.eden_ld.moderation.chat_evidence", message.strip()).getString();
+        reason = text.length() > 200 ? text.substring(0, 199) + "…" : text;
+        evidenceReason = reason;
+        refillPageKeepingTyping();
     }
 
     /** The form now punishes for report {@code id} (a report's «Покарати», 1.3.139); -1: for none. */
@@ -232,6 +274,11 @@ final class PunishSection {
             // Another player: the report the form came from, and the rule picked, were about someone else.
             reportRef = -1;
             rule = "";
+            if (!evidenceReason.isEmpty() && reason.equals(evidenceReason)) {
+                // So was the chat message the reason was prefilled from.
+                reason = "";
+            }
+            evidenceReason = "";
         }
         selected = player;
         page = null;
@@ -239,9 +286,12 @@ final class PunishSection {
         summaryStale = false;
         reportsOpen = false;
         tabData.clear();
+        states = null;
         // Every player page has the summary; the server leaves out what this staff member may not see.
         summaryTries = 0;
         askSummary();
+        // And the states row (1.3.140), whose answer also says whether the Titles tab is there.
+        PlayerTabs.request(net.ledok.eden_ld.hub.moderation.PlayerRows.STATES, player);
         List<String> tabs = tabs();
         if (tab == null || !tabs.contains(tab)) {
             tab = tabs.isEmpty() ? null : tabs.get(0);
@@ -264,6 +314,7 @@ final class PunishSection {
             summaryStale = true;
             summaryTries = 0;
             askSummary();
+            PlayerTabs.request(net.ledok.eden_ld.hub.moderation.PlayerRows.STATES, selected);
         }
         requestResults();
     }
@@ -475,6 +526,11 @@ final class PunishSection {
         pageBox.item(header);
         if (summaryShown) {
             pageBox.item(summary(w));
+            // Tutorial / rental / PvP (1.3.140): only the rows this staff member has; folded with the summary.
+            Flex stateRows = PlayerRowsView.states(screen, states, selected, w, selectedName);
+            if (stateRows != null) {
+                pageBox.item(stateRows);
+            }
         }
 
         List<String> tabs = tabs();
@@ -506,6 +562,8 @@ final class PunishSection {
                 case net.ledok.eden_ld.hub.moderation.AdminTools.DUNGEONS ->
                         PlayerTabs.dungeons(screen, content, data, selected, inner, selectedName);
                 case net.ledok.eden_ld.hub.moderation.AdminTools.EMOJIS -> PlayerTabs.emojis(screen, content, data, selected, inner);
+                case net.ledok.eden_ld.hub.moderation.PlayerRows.TITLES ->
+                        PlayerRowsView.titles(screen, content, data, selected, inner, selectedName);
                 default -> {
                 }
             }
@@ -1485,23 +1543,36 @@ final class PunishSection {
 
     /**
      * A punishment: kind, when, for how long, by whom, and the reason. In the log it names the
-     * player too, and a click opens their page.
+     * player too as a «▸ name» link (1.3.140): a click opens their page, and «←» comes back to the log.
      */
     private final class PunishRow extends Widget {
         private final PunishView view;
         private final boolean log;
+        /** In the log, for staff who have the Players section: the row opens the player's page. */
+        private final boolean link;
 
         PunishRow(PunishView view, float w, boolean log) {
             super(w, 24);
             this.view = view;
             this.log = log;
+            this.link = log && screen.mayOpenPlayers();
             sizing(Sizing.fixed(w), Sizing.fixed(24));
-            tooltip(() -> view.reason().isBlank() ? List.of() : List.of(Component.literal(view.reason())));
+            tooltip(() -> {
+                List<Component> lines = new java.util.ArrayList<>();
+                if (!view.reason().isBlank()) {
+                    lines.add(Component.literal(view.reason()));
+                }
+                if (link) {
+                    lines.add(Component.translatable("gui.eden_ld.moderation.staff_log.tip.open_player", view.playerName())
+                            .withStyle(s -> s.withColor(DIM & 0xFFFFFF)));
+                }
+                return lines;
+            });
         }
 
         @Override
         protected void rebuild() {
-            add(Shapes.rect(0, 0, width, height).fill(0xFF22252A).stroke(Stroke.of(log && hovered ? DIM : LINE, 1)));
+            add(Shapes.rect(0, 0, width, height).fill(0xFF22252A).stroke(Stroke.of(link && hovered ? DIM : LINE, 1)));
             add(Shapes.rect(0, 0, 2, height).fill(color(view.type())));
             Component kind = Component.translatable("gui.eden_ld.moderation.kind." + view.type())
                     .withStyle(s -> s.withColor(color(view.type()) & 0xFFFFFF));
@@ -1513,7 +1584,10 @@ final class PunishSection {
                     : Component.translatable("gui.eden_ld.moderation.row_temp", when, length(view.duration()), view.admin());
             // One line: kind (and in the log, the player), then when / how long / by whom, dimmed.
             net.minecraft.network.chat.MutableComponent head = Component.empty().append(kind);
-            if (log) {
+            if (link) {
+                head.append(Component.literal("  ▸ " + view.playerName())
+                        .withStyle(s -> s.withColor(ACCENT & 0xFFFFFF).withUnderlined(hovered)));
+            } else if (log) {
                 head.append(Component.literal("  " + view.playerName()).withStyle(s -> s.withColor(TEXT & 0xFFFFFF)));
             }
             head.append(Component.literal("   ").append(info).withStyle(s -> s.withColor(DIM & 0xFFFFFF)));
@@ -1524,17 +1598,18 @@ final class PunishSection {
 
         @Override
         public boolean onMouseDown(float x, float y, int button) {
-            if (!log || button != 0) {
+            if (!link || button != 0) {
                 return false;
             }
             UiSounds.click();
+            // The log goes on the back stack: «← Покарання» returns to it.
             screen.openPlayer(view.player(), view.playerName());
             return true;
         }
 
         @Override
         public Cursor cursor() {
-            return log ? Cursor.HAND : Cursor.DEFAULT;
+            return link ? Cursor.HAND : Cursor.DEFAULT;
         }
     }
 

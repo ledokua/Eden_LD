@@ -47,10 +47,12 @@ public final class TabList {
     private static final Map<UUID, Component> NAMES = new ConcurrentHashMap<>();
     /** Header and footer as last sent, by player. */
     private static final Map<UUID, ClientboundTabListPacket> HEADERS = new HashMap<>();
-    /** Ranks as last sent (to everyone). */
+    /** Ranks of everyone online (players who may see vanished staff get these). */
     private static Map<UUID, Integer> order = Map.of();
-    /** Players whose client has {@link #order}. */
-    private static final java.util.Set<UUID> ORDER_SENT = new java.util.HashSet<>();
+    /** {@link #order} without vanished staff (1.3.140), for everyone else; the same map when nobody is vanished. */
+    private static Map<UUID, Integer> shownOrder = Map.of();
+    /** The ranks map each player's client has (one of the two above, compared by identity). */
+    private static final Map<UUID, Map<UUID, Integer>> ORDER_SENT = new HashMap<>();
     private static int ticks;
 
     private TabList() {
@@ -93,6 +95,24 @@ public final class TabList {
     }
 
     /**
+     * Recomputes the player's cached tab name now (vanish toggles, 1.3.140), so the next packet that carries it (a
+     * tab list add) has the new one. Nothing is sent; {@link #sendName} does that.
+     */
+    public static void recompute(ServerPlayer player) {
+        if (enabled()) {
+            NAMES.put(player.getUUID(), compute(player));
+        }
+    }
+
+    /** Sends the player's current tab name to everyone who has their entry (the packet filter drops the rest). */
+    public static void sendName(MinecraftServer server, ServerPlayer player) {
+        if (enabled()) {
+            server.getPlayerList().broadcastAll(new ClientboundPlayerInfoUpdatePacket(
+                    EnumSet.of(ClientboundPlayerInfoUpdatePacket.Action.UPDATE_DISPLAY_NAME), List.of(player)));
+        }
+    }
+
+    /**
      * Role icon (or LuckPerms prefix), name and suffix as chat shows them, plus what the player picked for the tab
      * (Settings → "In the player list show", {@link HubSettings#TAB_SHOWS}): their guild tag before the name (when
      * they show it at all), or their title after it. Title picked but none to show (none shown, or its definition
@@ -115,6 +135,11 @@ public final class TabList {
         line.append(ChatStyle.displayName(player, plain));
         if (showsTitle) {
             line.append(" ").append(title);
+        }
+        // Only players who may see vanished staff ever get this entry (1.3.140).
+        Component vanished = net.ledok.eden_ld.hub.moderation.Vanish.tabMark(player);
+        if (vanished != null) {
+            line.append(" ").append(vanished);
         }
         return line;
     }
@@ -155,18 +180,34 @@ public final class TabList {
         }
         if (!ranks.equals(order)) {
             order = Map.copyOf(ranks);
-            ORDER_SENT.clear();
+        }
+        Map<UUID, Integer> shown = order;
+        if (net.ledok.eden_ld.hub.moderation.Vanish.onlineCount() > 0) {
+            Map<UUID, Integer> without = new HashMap<>(order);
+            without.keySet().removeIf(net.ledok.eden_ld.hub.moderation.Vanish::isVanished);
+            shown = without.size() == order.size() ? order : Map.copyOf(without);
+        }
+        // Kept as the same object while its content stays (a vanished join or leave doesn't resend it to anyone).
+        if (shown == order && !order.equals(shownOrder)) {
+            shownOrder = order;
+        } else if (shown != order && !shown.equals(shownOrder)) {
+            shownOrder = shown;
         }
 
-        String online = String.valueOf(players.size());
+        // Vanished staff (1.3.140) don't count: the header would give them away.
+        String online = String.valueOf(Math.max(0, players.size() - net.ledok.eden_ld.hub.moderation.Vanish.onlineCount()));
         String max = String.valueOf(server.getMaxPlayers());
         double mspt = server.getAverageTickTimeNanos() / 1_000_000.0;
         double tps = Math.min(server.tickRateManager().tickrate(), 1000.0 / Math.max(mspt, 1.0e-3));
         String tpsText = (tps >= 19.5 ? "&a" : tps >= 15 ? "&e" : "&c") + String.format(Locale.ROOT, "%.1f", tps);
         String msptText = String.format(Locale.ROOT, "%.1f", mspt);
         for (ServerPlayer player : players) {
-            if (ServerPlayNetworking.canSend(player, HubPayloads.TabOrder.TYPE) && ORDER_SENT.add(player.getUUID())) {
-                ServerPlayNetworking.send(player, new HubPayloads.TabOrder(order));
+            Map<UUID, Integer> ranksFor = net.ledok.eden_ld.hub.moderation.Vanish.onlineCount() == 0
+                    || net.ledok.eden_ld.hub.moderation.Vanish.mayView(player) ? order : shownOrder;
+            if (ServerPlayNetworking.canSend(player, HubPayloads.TabOrder.TYPE)
+                    && ORDER_SENT.get(player.getUUID()) != ranksFor) {
+                ORDER_SENT.put(player.getUUID(), ranksFor);
+                ServerPlayNetworking.send(player, new HubPayloads.TabOrder(ranksFor));
             }
             Map<String, String> values = Map.of("{online}", online, "{max}", max, "{tps}", tpsText,
                     "{mspt}", msptText, "{ping}", String.valueOf(player.connection.latency()),

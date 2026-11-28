@@ -155,6 +155,10 @@ public final class PunishStaff {
         online.sort(Comparator.comparing(p -> p.getGameProfile().getName(), String.CASE_INSENSITIVE_ORDER));
         for (ServerPlayer player : online) {
             String name = player.getGameProfile().getName();
+            // Vanished staff (1.3.140) aren't listed online to staff who may not see them.
+            if (Vanish.hiddenFrom(admin, player.getUUID())) {
+                continue;
+            }
             if (q.isEmpty() || name.toLowerCase(Locale.ROOT).contains(q)) {
                 found.put(player.getUUID(), new PunishPlayer(player.getUUID(), name, true, 0));
             }

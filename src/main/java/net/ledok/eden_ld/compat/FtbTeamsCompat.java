@@ -10,7 +10,7 @@ import net.minecraft.network.chat.Component;
  * is off, FTB Teams refuses new parties — its Create party button greys out with the reason, and
  * {@code /ftbteams party create} says it — so FTB Quests' progress and rewards stay per player.
  * Parties made before stay until disbanded ({@code /ftbteams force-disband <team>}).
- * The only class touching FTB Teams types is {@link Api}.
+ * The only class touching FTB Teams types is {@link Api} (and the vanish presence mixin).
  */
 public final class FtbTeamsCompat {
 
@@ -28,7 +28,33 @@ public final class FtbTeamsCompat {
         }
     }
 
+    /**
+     * A player vanished or showed again (1.3.140 review): FTB Teams' presence goes out again; while vanished it reads
+     * offline ({@code compat.ftbteams.FtbPresenceVanishMixin}), so its team screens don't show them online.
+     */
+    public static void presenceChanged(net.minecraft.server.level.ServerPlayer player) {
+        if (LOADED) {
+            try {
+                Api.updatePresence(player.getUUID());
+            } catch (Throwable e) {
+                EdenLD.LOGGER.warn("[FTB Teams] Couldn't resend {}'s presence: {}", player.getGameProfile().getName(),
+                        e.toString());
+            }
+        }
+    }
+
     private static final class Api {
+        static void updatePresence(java.util.UUID player) {
+            if (!dev.ftb.mods.ftbteams.api.FTBTeamsAPI.api().isManagerLoaded()) {
+                return;
+            }
+            dev.ftb.mods.ftbteams.api.FTBTeamsAPI.api().getManager().getPlayerTeamForPlayerID(player).ifPresent(team -> {
+                if (team instanceof dev.ftb.mods.ftbteams.data.PlayerTeam playerTeam) {
+                    playerTeam.updatePresence();
+                }
+            });
+        }
+
         static void register() {
             if (registered) {
                 return;

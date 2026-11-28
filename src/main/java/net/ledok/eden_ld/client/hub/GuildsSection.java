@@ -62,8 +62,8 @@ import static net.ledok.eden_ld.client.hub.ModerationScreen.text;
  * one's detail in sub-tabs — <b>Overview</b> (settings, level, limits, claims, bank, applications, the staff log),
  * <b>Members</b>, <b>Bank</b> (read-only vault tabs, rights, the audit log with a filter), <b>Chat</b>
  * ({@code eden_ld.admin.guild_chat}) and <b>Quests</b> — with the staff actions, each confirmed with a reason. The
- * server keeps what the admin looks at ({@code GuildDesk}), so each answer is that sub-tab's data. Against a server
- * from before 1.3.21 (no guild ids in the list) the old list and members view shows instead ({@link ServerSections}).
+ * server keeps what the admin looks at ({@code GuildDesk}), so each answer is that sub-tab's data. A search field
+ * over the list filters it by tag or name (1.3.140, here: the list is all there); each member has a ▸ to their page.
  */
 final class GuildsSection {
 
@@ -90,6 +90,10 @@ final class GuildsSection {
     private int vaultTab = -1;
     private String kind = "";
     private String player = "";
+    /** The list's search (tag or name, any case; kept while the window is open). */
+    private String search = "";
+    @Nullable
+    private Flex listRows;
 
     GuildsSection(ModerationScreen screen, float width) {
         this.screen = screen;
@@ -110,22 +114,10 @@ final class GuildsSection {
         sendView();
     }
 
-    /** The server's list has no guild ids (before 1.3.21): only the old view works. */
-    boolean legacy() {
-        if (list == null) {
-            return false;
-        }
-        ListTag guilds = list.getList(AdminTools.GUILDS, Tag.TAG_COMPOUND);
-        return !guilds.isEmpty() && !guilds.getCompound(0).hasUUID("id");
-    }
-
     /** Returns whether it was this section's data (the list, or the picked guild's detail). */
     boolean onData(String area, CompoundTag tag) {
         if (area.equals(AdminTools.GUILDS)) {
             list = tag;
-            if (legacy()) {
-                return true;
-            }
             ListTag guilds = tag.getList(AdminTools.GUILDS, Tag.TAG_COMPOUND);
             boolean found = false;
             for (int i = 0; i < guilds.size(); i++) {
@@ -191,22 +183,34 @@ final class GuildsSection {
         Flex columns = Flex.row().gap(8);
         columns.sizing(Sizing.fill(), Sizing.expand());
         Flex rows = Flex.column().gap(2);
+        listRows = rows;
         ListTag guilds = list.getList(AdminTools.GUILDS, Tag.TAG_COMPOUND);
-        if (guilds.isEmpty()) {
-            rows.item(text(Component.translatable("gui.eden_ld.moderation.admin.none_guilds"), DIM, (int) LIST - 10));
-        }
         CompoundTag picked = null;
         for (int i = 0; i < guilds.size(); i++) {
             CompoundTag entry = guilds.getCompound(i);
-            boolean on = entry.getUUID("id").equals(selected);
-            if (on) {
+            if (entry.getUUID("id").equals(selected)) {
                 picked = entry;
             }
-            rows.item(new GuildRow(entry, on));
         }
+        fillRows(rows, guilds);
+        // The search over the list (1.3.140): only the rows refill while typing.
+        Flex left = Flex.column().gap(3);
+        left.sizing(Sizing.fixed(LIST), Sizing.fill());
+        TextField find = new TextField(LIST, search, value -> {
+            search = value;
+            if (listRows != null && list != null) {
+                fillRows(listRows, list.getList(AdminTools.GUILDS, Tag.TAG_COMPOUND));
+                screen.relayout();
+            }
+        });
+        find.size(LIST, 14);
+        find.maxLength(32);
+        find.hint(tr("search_hint").getString());
+        left.item(find);
         ScrollPanel scroll = HubScroll.panel("mod/guilds/list", LIST, 100, rows);
-        scroll.sizing(Sizing.fixed(LIST), Sizing.fill());
-        columns.item(scroll);
+        scroll.sizing(Sizing.fixed(LIST), Sizing.expand());
+        left.item(scroll);
+        columns.item(left);
 
         Flex right = Flex.column().gap(3);
         right.sizing(Sizing.expand(), Sizing.fill());
@@ -215,6 +219,26 @@ final class GuildsSection {
         }
         columns.item(right);
         main.item(columns);
+    }
+
+    /** The list's rows that match the search (tag or name, any case); the picked guild stays picked when hidden. */
+    private void fillRows(Flex rows, ListTag guilds) {
+        rows.clear();
+        String query = search.strip().toLowerCase(Locale.ROOT);
+        int shown = 0;
+        for (int i = 0; i < guilds.size(); i++) {
+            CompoundTag entry = guilds.getCompound(i);
+            if (!query.isEmpty() && !entry.getString("tag").toLowerCase(Locale.ROOT).contains(query)
+                    && !entry.getString("name").toLowerCase(Locale.ROOT).contains(query)) {
+                continue;
+            }
+            rows.item(new GuildRow(entry, entry.getUUID("id").equals(selected)));
+            shown++;
+        }
+        if (shown == 0) {
+            rows.item(text(guilds.isEmpty() ? Component.translatable("gui.eden_ld.moderation.admin.none_guilds")
+                    : tr("search_none"), DIM, (int) LIST - 10));
+        }
     }
 
     private void buildDetail(Flex box, CompoundTag entry) {
@@ -482,9 +506,17 @@ final class GuildsSection {
         Component head = Component.literal(online ? "● " : "○ ").withStyle(s -> s.withColor((online ? GOOD : DIM) & 0xFFFFFF))
                 .append(Component.literal(name).withStyle(s -> s.withColor(TEXT & 0xFFFFFF)))
                 .append(Component.literal("  ").append(rankName(rank)).withStyle(s -> s.withColor(DIM & 0xFFFFFF)));
+        // ▸ to the member's page in Players (1.3.140; «←» comes back to this guild).
+        Button link = screen.mayOpenPlayers() ? ModerationScreen.playerLink(screen, uuid, name) : null;
+        if (link != null) {
+            used += link.width() + 4;
+        }
         top.item(TextNode.of(head).color(TEXT).shadow(false).maxWidth((int) (w - 8 - used)).ellipsis(true));
         top.item(PlayerTabs.spacer());
         buttons.forEach(top::item);
+        if (link != null) {
+            top.item(link);
+        }
         row.item(top);
 
         long lastSeen = member.getLong("last_seen");

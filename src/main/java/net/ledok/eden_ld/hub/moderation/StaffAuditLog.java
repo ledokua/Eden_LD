@@ -73,7 +73,8 @@ public final class StaffAuditLog {
      * {@code unlock.*} and {@code lock.*} as one "unlocks" and every view action as "view" ({@link #section}).
      */
     public static final List<String> SECTIONS = List.of("punish", "report", "tp", "view", "mail", "guild", "party",
-            "poll", "activity", "dailies", "emojis", "unlocks", "server");
+            "poll", "activity", "dailies", "emojis", "unlocks", "server", "title", "tutorial", "rental", "pvp",
+            "duty", "vanish");
 
     private static final Pattern REPORT_ID = Pattern.compile("#(\\d{1,18})");
 

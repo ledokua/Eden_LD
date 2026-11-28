@@ -107,7 +107,7 @@ public final class GuildDesk {
      * frozen, created, leader, and each member's name, rank and online dot. Remembered as sent to this admin.
      */
     static CompoundTag list(ServerPlayer admin, MinecraftServer server) {
-        ListTag rows = rows(server);
+        ListTag rows = rows(admin, server);
         LIST_SENT.put(admin.getUUID(), rows);
         CompoundTag tag = new CompoundTag();
         tag.put(AdminTools.GUILDS, rows.copy());
@@ -121,7 +121,7 @@ public final class GuildDesk {
      */
     @Nullable
     static CompoundTag listIfChanged(ServerPlayer admin, MinecraftServer server) {
-        ListTag rows = rows(server);
+        ListTag rows = rows(admin, server);
         if (rows.equals(LIST_SENT.get(admin.getUUID()))) {
             return null;
         }
@@ -131,7 +131,7 @@ public final class GuildDesk {
         return tag;
     }
 
-    private static ListTag rows(MinecraftServer server) {
+    private static ListTag rows(ServerPlayer admin, MinecraftServer server) {
         ListTag list = new ListTag();
         List<Guild> all = new ArrayList<>(GuildManager.get(server).all());
         all.sort(Comparator.comparing((Guild g) -> g.tag, String.CASE_INSENSITIVE_ORDER));
@@ -150,7 +150,8 @@ public final class GuildDesk {
                 CompoundTag member = new CompoundTag();
                 member.putString("name", guild.memberNames.getOrDefault(uuid, uuid.toString()));
                 member.putString("rank", rank.name().toLowerCase(Locale.ROOT));
-                member.putBoolean("online", server.getPlayerList().getPlayer(uuid) != null);
+                // Vanished staff show offline to staff who may not see them (1.3.140).
+                member.putBoolean("online", Vanish.visible(server, admin, uuid) != null);
                 members.add(member);
             });
             entry.put("members", members);
@@ -188,7 +189,7 @@ public final class GuildDesk {
             tag.put("frozen", frozen);
         }
         switch (view.part()) {
-            case MEMBERS -> members(server, guild, tag);
+            case MEMBERS -> members(admin, server, guild, tag);
             case BANK -> bank(server, guild, view, tag);
             case CHAT -> {
                 if (chatAllowed) {
@@ -254,7 +255,7 @@ public final class GuildDesk {
      * (0 for members from before it was kept), the claims they bring (Prime), today's bank withdrawals, and on how
      * many of the current board's quests they helped.
      */
-    private static void members(MinecraftServer server, Guild guild, CompoundTag tag) {
+    private static void members(ServerPlayer admin, MinecraftServer server, Guild guild, CompoundTag tag) {
         GuildMemberClaims claims = GuildMemberClaims.get(server);
         List<GuildQuests.BoardQuest> board = GuildQuests.board(server, guild);
         List<CompoundTag> rows = new ArrayList<>();
@@ -263,7 +264,7 @@ public final class GuildDesk {
             member.putUUID("uuid", uuid);
             member.putString("name", guild.memberNames.getOrDefault(uuid, uuid.toString()));
             member.putInt("rank", rank.level);
-            boolean online = server.getPlayerList().getPlayer(uuid) != null;
+            boolean online = Vanish.visible(server, admin, uuid) != null;
             member.putBoolean("online", online);
             member.putLong("last_seen", online ? 0 : PunishStaff.lastSeen(uuid));
             member.putLong("joined", guild.joinedAt.getOrDefault(uuid, 0L));

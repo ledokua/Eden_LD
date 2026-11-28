@@ -538,12 +538,19 @@ public class PartyManager {
 
     /** Removes the party unconditionally — used by disband, shrink-below-2, and admins. */
     public void forceDisband(MinecraftServer server, Party party) {
+        forceDisband(server, party, true);
+    }
+
+    /** As {@link #forceDisband(MinecraftServer, Party)}; {@code tell} false skips the members' "disbanded" line. */
+    public void forceDisband(MinecraftServer server, Party party, boolean tell) {
         List<UUID> members = List.copyOf(party.members.keySet());
         parties.remove(party.id);
         for (UUID member : members) {
             memberIndex.remove(member);
             EdenPartyApi.notifyLeave(party.id, member);
-            notify(server, member, "disbanded", party.title());
+            if (tell) {
+                notify(server, member, "disbanded", party.title());
+            }
         }
         // Invites to the dead party die with it.
         for (Map<UUID, Invite> waiting : invites.values()) {
@@ -578,14 +585,19 @@ public class PartyManager {
         }
     }
 
-    /** Oldest active member first: online vices in join order, then online members, then anyone. */
+    /**
+     * Oldest active member first: visibly online vices in join order, then visibly online members, then vanished
+     * (online but shown offline, 1.3.140) vices and members, then anyone.
+     */
     private void promoteSuccessor(MinecraftServer server, Party party) {
         UUID successor = null;
-        for (boolean requireOnline : new boolean[]{true, false}) {
+        // 0 = online and not vanished, 1 = online (vanished allowed), 2 = anyone.
+        for (int pass = 0; pass < 3 && successor == null; pass++) {
             for (PartyRank rank : new PartyRank[]{PartyRank.VICE, PartyRank.MEMBER}) {
                 for (UUID candidate : party.memberOrder) {
                     if (party.rank(candidate) == rank
-                            && (!requireOnline || !party.offlineSince.containsKey(candidate))) {
+                            && (pass == 2 || (!party.offlineSince.containsKey(candidate)
+                            && (pass == 1 || !net.ledok.eden_ld.hub.moderation.Vanish.isVanished(candidate))))) {
                         successor = candidate;
                         break;
                     }
@@ -593,9 +605,6 @@ public class PartyManager {
                 if (successor != null) {
                     break;
                 }
-            }
-            if (successor != null) {
-                break;
             }
         }
         if (successor != null) {
@@ -609,8 +618,24 @@ public class PartyManager {
     private void onJoin(ServerPlayer player) {
         Party party = partyOf(player.getUUID());
         if (party != null) {
+            // Joined vanished too (1.3.140): they really are online, so the offline grace stops; the others still see
+            // them offline (party data goes through Vanish.visible), but the membership is kept.
             party.offlineSince.remove(player.getUUID());
             party.memberNames.put(player.getUUID(), player.getGameProfile().getName());
+        }
+    }
+
+    /**
+     * A member vanished or showed again (1.3.140). Vanish only hides presence: the party still shows them offline to
+     * those who may not see vanished staff, but the offline grace does not start and the lead is not handed over, so
+     * a vanished member is never auto-kicked while really online. A real logout starts the normal grace. Nothing here
+     * disbands or removes (the caller resends party data).
+     */
+    public void vanishChanged(MinecraftServer server, ServerPlayer player, boolean vanished) {
+        Party party = partyOf(player.getUUID());
+        if (party != null) {
+            // They are connected either way: no grace may be running for them.
+            party.offlineSince.remove(player.getUUID());
         }
     }
 
@@ -623,6 +648,8 @@ public class PartyManager {
             return;
         }
         party.offlineSince.put(player.getUUID(), System.currentTimeMillis());
+        // A vanished member (1.3.140) is really online: they keep the party alive, so the last visible member logging
+        // out does not disband it under them.
         boolean anyoneOnline = party.members.keySet().stream()
                 .anyMatch(member -> !party.offlineSince.containsKey(member));
         if (!anyoneOnline) {

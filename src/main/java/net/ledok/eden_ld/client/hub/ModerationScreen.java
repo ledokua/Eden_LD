@@ -160,6 +160,8 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
     @Nullable
     private java.util.UUID pendingPlayer;
     private String pendingName = "";
+    /** The chat message that pending player was moderated from (1.3.140), or "". */
+    private String pendingEvidence = "";
     private Draft draft;
     private String editing = "en_us";
     private boolean dirty;
@@ -208,11 +210,20 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
 
     /** A player's page in the Players section (the chat's message menu: "Moderate"). */
     public static void openPlayerFrom(Screen parent, java.util.UUID player, String name) {
+        openPlayerFrom(parent, player, name, "");
+    }
+
+    /**
+     * As above, with the chat message "Moderate" was used on (1.3.140): the page opens on Punish (when this staff
+     * member may punish) with the reason prefilled from it ({@link PunishSection#prefillEvidence}).
+     */
+    public static void openPlayerFrom(Screen parent, java.util.UUID player, String name, String evidence) {
         ClientPlayNetworking.send(HubPayloads.ModOpen.INSTANCE);
         ModerationScreen screen = new ModerationScreen(parent);
         screen.section = Section.PLAYERS;
         screen.pendingPlayer = player;
         screen.pendingName = name;
+        screen.pendingEvidence = evidence == null ? "" : evidence;
         Minecraft.getInstance().setScreen(screen);
     }
 
@@ -391,6 +402,10 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
         if (section == Section.STAFF_LOG) {
             staffLog.tick();
         }
+        if (section == Section.POLLS) {
+            // A running poll's votes refresh while the section shows (1.3.140).
+            polls.tick();
+        }
     }
 
     /** A draft is saved a moment after the last change. */
@@ -438,7 +453,12 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
             screen.pendingPlayer = null;
             // The start section was never shown (and may not be allowed): no «← back» to it.
             screen.section = Section.PLAYERS;
+            if (!screen.pendingEvidence.isBlank() && screen.mayPunish()) {
+                screen.punish.preferTab(PunishSection.PUNISH);
+            }
             screen.openPlayer(player, screen.pendingName);
+            screen.punish.prefillEvidence(screen.pendingEvidence);
+            screen.pendingEvidence = "";
             return;
         }
         if (first && screen.landing && screen.land()) {
@@ -523,8 +543,6 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
                 open.rebuild();
             }
         } else if (open.guilds.onData(data.area(), data.data())) {
-            // The list feeds the old view too (servers before 1.3.21).
-            open.serverSections.onData(data.area(), data.data());
             if (open.section == Section.GUILDS) {
                 open.rebuild();
             }
@@ -537,11 +555,8 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
                 open.world.refresh();
             }
         } else if (open.serverSections.onData(data.area(), data.data())) {
-            Section shown = switch (data.area()) {
-                case net.ledok.eden_ld.hub.moderation.AdminTools.GUILDS -> Section.GUILDS;
-                case net.ledok.eden_ld.hub.moderation.AdminTools.PARTIES -> Section.PARTIES;
-                default -> Section.SERVER;
-            };
+            Section shown = data.area().equals(net.ledok.eden_ld.hub.moderation.AdminTools.PARTIES)
+                    ? Section.PARTIES : Section.SERVER;
             if (open.section == shown) {
                 open.rebuild();
             }
@@ -641,14 +656,8 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
                 case CUSTOMIZATION -> customization.build(main, info.groups(),
                         (info.staff() & HomeData.STAFF_BACKGROUNDS) != 0, (info.staff() & HomeData.STAFF_THEMES) != 0);
                 case ACTIVITIES -> activities.build(main);
-                case GUILDS -> {
-                    if (guilds.legacy()) {
-                        serverSections.buildGroups(main, net.ledok.eden_ld.hub.moderation.AdminTools.GUILDS);
-                    } else {
-                        guilds.build(main);
-                    }
-                }
-                case PARTIES -> serverSections.buildGroups(main, net.ledok.eden_ld.hub.moderation.AdminTools.PARTIES);
+                case GUILDS -> guilds.build(main);
+                case PARTIES -> serverSections.buildParties(main);
                 case WORLD -> world.build(main);
                 case REPORTS -> reports.build(main);
                 case POLLS -> polls.build(main);
@@ -1878,6 +1887,16 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
     static Button icon(String symbol, Runnable action) {
         Button button = new Button(14, 14, Component.literal(symbol), action);
         button.sizing(Sizing.fixed(14), Sizing.fixed(14));
+        return button;
+    }
+
+    /**
+     * «▸» to a player's page in the Players section (1.3.140: Guilds' and Parties' member lists); the section it was
+     * pressed in goes on the back stack, so «←» returns there. Callers show it only when {@link #mayOpenPlayers}.
+     */
+    static Button playerLink(ModerationScreen screen, java.util.UUID player, String name) {
+        Button button = icon("▸", () -> screen.openPlayer(player, name));
+        button.tooltip(Component.translatable("gui.eden_ld.moderation.open_player", name));
         return button;
     }
 

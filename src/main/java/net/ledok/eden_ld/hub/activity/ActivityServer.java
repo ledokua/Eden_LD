@@ -269,7 +269,8 @@ public final class ActivityServer {
                 ? net.ledok.eden_ld.hub.party.PartyManager.get(server).partyOf(player.getUUID()) : null;
         if (own != null) {
             for (UUID member : own.members.keySet()) {
-                ServerPlayer online = server.getPlayerList().getPlayer(member);
+                // A vanished partymate (1.3.140) isn't listed to those who may not see them.
+                ServerPlayer online = net.ledok.eden_ld.hub.moderation.Vanish.visible(server, player, member);
                 if (online != null && !member.equals(player.getUUID())) {
                     party.add(new HubPayloads.PartyLevel(online.getGameProfile().getName(), ActivityLevels.level(online)));
                 }
