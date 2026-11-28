@@ -63,6 +63,11 @@ public final class HubRateLimit {
      * dropped silently: the tab keeps the data it has, which every change resends.
      */
     public static final HubRateLimit WARDROBE_REQUEST = new HubRateLimit(6, 2.0);
+    /**
+     * Moderation player searches (1.3.137): the window waits 250 ms after the last key, so typing sends a few a second
+     * at most; a burst of 8, then 4 a second. Over it the search is dropped silently (the list stays as it was).
+     */
+    public static final HubRateLimit MODERATION_SEARCH = new HubRateLimit(8, 4.0);
 
     /** A refused player hears about it at most this often, so the refusal itself isn't a packet amplifier. */
     private static final long WARN_GAP_MS = 1_000;

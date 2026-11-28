@@ -123,16 +123,53 @@ final class ActivityAdminData {
         return tag;
     }
 
+    /**
+     * One activity's built history block, kept until its run history grows (2026-11-27 plan, P0): the section polls
+     * every 2 s, and each poll sorted every difficulty's clear times for the median and looked every recent run's
+     * players up again although nothing had changed. {@code history} and {@code newest} are compared by identity:
+     * every finished run (forced ones too) pushes a new {@code Run} as the newest, and a new server has a new history.
+     * {@code recent} rows have no {@code ago} (it changes every poll); {@code epoch} goes with each.
+     */
+    private record CachedHistory(ActivityHistory history, @Nullable ActivityHistory.Run newest, List<String> difficulties,
+                                 ListTag stats, List<CompoundTag> recent, long[] epoch) {
+    }
+
+    /** Per activity id; server thread (the section's poll). At most one entry per activity. */
+    private static final Map<String, CachedHistory> HISTORY = new java.util.concurrent.ConcurrentHashMap<>();
+
     private static CompoundTag history(MinecraftServer server, Activity activity) {
         ActivityHistory history = ActivityHistory.get(server);
+        List<ActivityHistory.Run> newestOnly = history.recent(activity.id(), 1);
+        ActivityHistory.Run newest = newestOnly.isEmpty() ? null : newestOnly.get(0);
+        List<String> difficulties = activity.difficulties().stream().map(Activity.Difficulty::id).toList();
+        CachedHistory cached = HISTORY.get(activity.id().toString());
+        if (cached == null || cached.history() != history || cached.newest() != newest
+                || !cached.difficulties().equals(difficulties)) {
+            cached = build(server, history, activity, newest, difficulties);
+            HISTORY.put(activity.id().toString(), cached);
+        }
         CompoundTag tag = new CompoundTag();
+        tag.put("stats", cached.stats().copy());
+        long now = System.currentTimeMillis() / 1000L;
+        ListTag recent = new ListTag();
+        for (int i = 0; i < cached.recent().size(); i++) {
+            CompoundTag r = cached.recent().get(i).copy();
+            r.putLong("ago", Math.max(0, now - cached.epoch()[i]));
+            recent.add(r);
+        }
+        tag.put("recent", recent);
+        return tag;
+    }
+
+    private static CachedHistory build(MinecraftServer server, ActivityHistory history, Activity activity,
+                                       @Nullable ActivityHistory.Run newest, List<String> difficulties) {
         // The activity's difficulties in their order, then any it no longer has.
         Map<String, RunStats> all = history.stats(activity.id());
         Map<String, RunStats> ordered = new LinkedHashMap<>();
-        for (Activity.Difficulty difficulty : activity.difficulties()) {
-            RunStats stats = all.get(difficulty.id());
+        for (String difficulty : difficulties) {
+            RunStats stats = all.get(difficulty);
             if (stats != null) {
-                ordered.put(difficulty.id(), stats);
+                ordered.put(difficulty, stats);
             }
         }
         all.forEach(ordered::putIfAbsent);
@@ -148,12 +185,12 @@ final class ActivityAdminData {
             d.putInt("wave", s.bestWave());
             stats.add(d);
         });
-        tag.put("stats", stats);
-        long now = System.currentTimeMillis() / 1000L;
-        ListTag recent = new ListTag();
-        for (ActivityHistory.Run run : history.recent(activity.id(), RECENT_SHOWN)) {
+        List<ActivityHistory.Run> runs = history.recent(activity.id(), RECENT_SHOWN);
+        List<CompoundTag> recent = new java.util.ArrayList<>(runs.size());
+        long[] epoch = new long[runs.size()];
+        for (int i = 0; i < runs.size(); i++) {
+            ActivityHistory.Run run = runs.get(i);
             CompoundTag r = new CompoundTag();
-            r.putLong("ago", Math.max(0, now - run.epochSeconds()));
             r.putString("difficulty", run.difficulty() == null ? "" : run.difficulty());
             r.putBoolean("won", run.won());
             r.putBoolean("forced", run.forced());
@@ -161,9 +198,9 @@ final class ActivityAdminData {
             r.putInt("wave", run.wave());
             r.put("players", names(server, run.players()));
             recent.add(r);
+            epoch[i] = run.epochSeconds();
         }
-        tag.put("recent", recent);
-        return tag;
+        return new CachedHistory(history, newest, difficulties, stats, List.copyOf(recent), epoch);
     }
 
     private static CompoundTag place(ResourceLocation dimension, BlockPos pos) {

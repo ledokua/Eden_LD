@@ -69,14 +69,22 @@ public final class GuildDesk {
     }
 
     private static final Map<UUID, View> VIEWS = new ConcurrentHashMap<>();
+    /** The guild list each admin was last sent, so an action that leaves every row as it was sends nothing more. */
+    private static final Map<UUID, ListTag> LIST_SENT = new ConcurrentHashMap<>();
 
     private GuildDesk() {
     }
 
     static void initialize() {
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) ->
-                net.ledok.eden_ld.util.OnServerThread.run(server, () -> VIEWS.remove(handler.getPlayer().getUUID())));
-        ServerLifecycleEvents.SERVER_STOPPED.register(stopped -> VIEWS.clear());
+                net.ledok.eden_ld.util.OnServerThread.run(server, () -> {
+                    VIEWS.remove(handler.getPlayer().getUUID());
+                    LIST_SENT.remove(handler.getPlayer().getUUID());
+                }));
+        ServerLifecycleEvents.SERVER_STOPPED.register(stopped -> {
+            VIEWS.clear();
+            LIST_SENT.clear();
+        });
     }
 
     private static boolean mayReadChat(ServerPlayer admin) {
@@ -90,6 +98,65 @@ public final class GuildDesk {
         }
         // Another guild: the same sub-tab, from its first vault tab and unfiltered.
         return view.guild().equals(guild) ? view : new View(guild, view.part(), -1, "", "");
+    }
+
+    // ---------------------------------------------------------------- the list
+
+    /**
+     * Every guild for the section's list ({@link AdminTools} area {@code guilds}), sorted by tag: id, tag, name, color,
+     * frozen, created, leader, and each member's name, rank and online dot. Remembered as sent to this admin.
+     */
+    static CompoundTag list(ServerPlayer admin, MinecraftServer server) {
+        ListTag rows = rows(server);
+        LIST_SENT.put(admin.getUUID(), rows);
+        CompoundTag tag = new CompoundTag();
+        tag.put(AdminTools.GUILDS, rows.copy());
+        return tag;
+    }
+
+    /**
+     * After a staff action on one guild: the list again only when one of its rows changed (a rename, a new tag or
+     * color, a kick, a new leader, a freeze, a member coming or going online), else null. Every action used to resend
+     * every guild with every member (2026-11-27 plan, P0); most (XP, LC, quests, the views) leave the list alone.
+     */
+    @Nullable
+    static CompoundTag listIfChanged(ServerPlayer admin, MinecraftServer server) {
+        ListTag rows = rows(server);
+        if (rows.equals(LIST_SENT.get(admin.getUUID()))) {
+            return null;
+        }
+        LIST_SENT.put(admin.getUUID(), rows);
+        CompoundTag tag = new CompoundTag();
+        tag.put(AdminTools.GUILDS, rows.copy());
+        return tag;
+    }
+
+    private static ListTag rows(MinecraftServer server) {
+        ListTag list = new ListTag();
+        List<Guild> all = new ArrayList<>(GuildManager.get(server).all());
+        all.sort(Comparator.comparing((Guild g) -> g.tag, String.CASE_INSENSITIVE_ORDER));
+        for (Guild guild : all) {
+            CompoundTag entry = new CompoundTag();
+            entry.putUUID("id", guild.id);
+            entry.putString("tag", guild.tag);
+            entry.putString("name", guild.name);
+            entry.putInt("color", guild.color);
+            entry.putBoolean("frozen", guild.freeze != null);
+            entry.putLong("created", guild.created);
+            UUID leader = guild.leader();
+            entry.putString("leader", leader == null ? "" : guild.memberNames.getOrDefault(leader, "?"));
+            ListTag members = new ListTag();
+            guild.members.forEach((uuid, rank) -> {
+                CompoundTag member = new CompoundTag();
+                member.putString("name", guild.memberNames.getOrDefault(uuid, uuid.toString()));
+                member.putString("rank", rank.name().toLowerCase(Locale.ROOT));
+                member.putBoolean("online", server.getPlayerList().getPlayer(uuid) != null);
+                members.add(member);
+            });
+            entry.put("members", members);
+            list.add(entry);
+        }
+        return list;
     }
 
     // ---------------------------------------------------------------- data
@@ -183,7 +250,7 @@ public final class GuildDesk {
     }
 
     /**
-     * Each member: rank, online or when last here (their player file's date, as the Players section shows), joined
+     * Each member: rank, online or when last here ({@link NameIndex}, as the Players section shows; no file IO), joined
      * (0 for members from before it was kept), the claims they bring (Prime), today's bank withdrawals, and on how
      * many of the current board's quests they helped.
      */
@@ -198,7 +265,7 @@ public final class GuildDesk {
             member.putInt("rank", rank.level);
             boolean online = server.getPlayerList().getPlayer(uuid) != null;
             member.putBoolean("online", online);
-            member.putLong("last_seen", online ? 0 : PunishStaff.lastSeen(server, uuid));
+            member.putLong("last_seen", online ? 0 : PunishStaff.lastSeen(uuid));
             member.putLong("joined", guild.joinedAt.getOrDefault(uuid, 0L));
             member.putInt("prime", claims.of(uuid));
             long[] taken = GuildBankService.takenToday(guild, uuid);

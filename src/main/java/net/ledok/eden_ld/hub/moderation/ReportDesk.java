@@ -2,14 +2,17 @@ package net.ledok.eden_ld.hub.moderation;
 
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.fabricmc.loader.api.FabricLoader;
 import net.ledok.eden_ld.EdenLD;
 import net.ledok.eden_ld.command.EdenPermissions;
 import net.ledok.eden_ld.compat.LuckPermsCompat;
+import net.ledok.eden_ld.hub.HubPayloads;
 import net.minecraft.ChatFormatting;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
@@ -50,10 +53,18 @@ public final class ReportDesk {
             OTHER = "eden_ld:other";
     public static final List<String> PLAYER_KINDS = List.of(BUG, COMPLAINT, IDEA, OTHER);
 
-    /** Status filters (the Moderation window): to do (new and being looked at), each status, everything. */
-    static final int TO_DO = 0, ACCEPTED_ONLY = 1, REJECTED_ONLY = 2, ALL = 3, NEW_ONLY = 4, REVIEWING_ONLY = 5;
-    /** Kind filters: everything, Eden's four kinds, other mods' reports and suggestions. */
-    static final int ANY_KIND = 0, KIND_BUG = 1, KIND_COMPLAINT = 2, KIND_IDEA = 3, KIND_OTHER = 4, KIND_MODS = 5;
+    /** Status filters (the Moderation window): {@link ReportRules#TO_DO} … {@link ReportRules#CLOSED}. */
+    static final int TO_DO = ReportRules.TO_DO, FIRST_FILTER = ReportRules.TO_DO, LAST_FILTER = ReportRules.CLOSED;
+    /** Kind filters: {@link ReportRules#ANY_KIND} … {@link ReportRules#KIND_MODS}. */
+    static final int ANY_KIND = ReportRules.ANY_KIND, KIND_MODS = ReportRules.KIND_MODS;
+    /**
+     * S2C area (1.3.137, {@code HubPayloads.AdminData}) pushed to every online staff member with the reports node when
+     * reports changed: {@code todo} and {@code waiting} (the sidebar and hub tab counts), {@code ids} (the reports
+     * others changed: the window shows an "updates" banner, or reloads when nothing is being typed) and {@code fresh}
+     * (just filed: the toast). Never the 500-row view itself, and at most once per {@link #PUSH_MILLIS}.
+     */
+    public static final String DIRTY_AREA = "reports_dirty";
+    private static final long PUSH_MILLIS = 1000;
 
     private static final int ROWS = 500;
     /** The player's own list. */
@@ -61,11 +72,40 @@ public final class ReportDesk {
     private static final String VERSION = FabricLoader.getInstance().getModContainer(EdenLD.MOD_ID)
             .map(mod -> mod.getMetadata().getVersion().getFriendlyString()).orElse("?");
 
-    private record View(int filter, int kind, long selected) {
+    /** What one staff member looks at: filters, the search ({@link ReportRules#query normalized}) and the pick. */
+    private record View(int filter, int kind, String query, long selected) {
     }
 
-    private static final View DEFAULT_VIEW = new View(TO_DO, ANY_KIND, -1);
+    private static final View DEFAULT_VIEW = new View(TO_DO, ANY_KIND, "", -1);
     private static final Map<UUID, View> VIEWS = new ConcurrentHashMap<>();
+    /**
+     * The one report a staff member's last action touched (1.3.137): the answer that follows it ({@link #data}) is
+     * that report's row and detail with the counts, not the whole view again (an action used to resend 500 rows).
+     */
+    private static final Map<UUID, Long> PARTIAL = new ConcurrentHashMap<>();
+    /** Staff whose last save was refused by the edit lock, with who changed it: the window keeps their typed text. */
+    private static final Map<UUID, String> REFUSED = new ConcurrentHashMap<>();
+    /**
+     * Staff whose last message did nothing (the thread is full, or nothing to send): the answer says {@code kept}, so
+     * the window keeps the typed reply and the picked status, as for a refusal, instead of taking them as sent.
+     */
+    private static final java.util.Set<UUID> KEPT = ConcurrentHashMap.newKeySet();
+    /**
+     * The window's own number for a reply it sent ({@code message} with {@code submit}) and the report it went to: the
+     * answer that follows echoes it with the {@code outcome} (accepted, refused, kept), so the window clears a draft
+     * only when the server took exactly that submission (1.3.137).
+     */
+    private static final Map<UUID, long[]> SUBMIT = new ConcurrentHashMap<>();
+    /**
+     * How long a complaint's name is trusted to be the same player when only the name was kept (filed before the uuid
+     * was): a Minecraft name changed away is held for 37 days before anyone else may take it.
+     */
+    private static final long NAME_TRUSTED_MILLIS = 37L * 24 * 3_600_000L;
+    /** Reports changed since the last push, each with who changed it ("" for the reporter or a mod). */
+    private static final Map<Long, java.util.Set<String>> DIRTY = new ConcurrentHashMap<>();
+    /** Reports filed since the last push (the toast), oldest first. */
+    private static final java.util.Queue<Long> FRESH = new java.util.concurrent.ConcurrentLinkedQueue<>();
+    private static long lastPush;
 
     /** Opens a suggestion of a category in its mod's review screen, for a staff member. */
     public interface Editor {
@@ -81,11 +121,124 @@ public final class ReportDesk {
 
     public static void initialize() {
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) ->
-                net.ledok.eden_ld.util.OnServerThread.run(server, () -> VIEWS.remove(handler.getPlayer().getUUID())));
+                net.ledok.eden_ld.util.OnServerThread.run(server, () -> {
+                    UUID uuid = handler.getPlayer().getUUID();
+                    VIEWS.remove(uuid);
+                    PARTIAL.remove(uuid);
+                    REFUSED.remove(uuid);
+                    KEPT.remove(uuid);
+                    SUBMIT.remove(uuid);
+                }));
+        // Staff get the counts on join, so the hub tab and the Moderation window's landing rule know them at once.
+        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) ->
+                net.ledok.eden_ld.util.OnServerThread.run(server, () -> {
+                    if (!handler.getPlayer().hasDisconnected()) {
+                        pushCounts(handler.getPlayer());
+                    }
+                }));
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(ReportDesk::push);
         ServerLifecycleEvents.SERVER_STOPPED.register(stopped -> {
             VIEWS.clear();
+            PARTIAL.clear();
+            REFUSED.clear();
+            KEPT.clear();
+            SUBMIT.clear();
+            DIRTY.clear();
+            FRESH.clear();
+            lastPush = 0;
             ChatRecall.clear();
         });
+    }
+
+    // ---------------------------------------------------------------- live updates for staff (1.3.137)
+
+    /** A report changed by {@code by} (a staff name, or "" for the reporter or a mod): pushed with the next flush. */
+    private static void dirty(long id, String by) {
+        DIRTY.computeIfAbsent(id, key -> ConcurrentHashMap.newKeySet()).add(by == null ? "" : by);
+    }
+
+    /** A change staff should see: the edit lock moves on, and staff hear of it ({@link #push}). */
+    private static void touched(Reports store, Report report, String by) {
+        store.touch(report, by);
+        dirty(report.id, by);
+    }
+
+    /**
+     * Once a tick, at most once per {@link #PUSH_MILLIS}: the {@link #DIRTY_AREA} push to staff. A staff member's own
+     * changes aren't listed back to them (their action's answer already showed it), only the counts.
+     */
+    private static void push(MinecraftServer server) {
+        if (DIRTY.isEmpty() && FRESH.isEmpty()) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now - lastPush < PUSH_MILLIS) {
+            return;
+        }
+        lastPush = now;
+        Map<Long, java.util.Set<String>> changes = new java.util.HashMap<>();
+        for (Long id : List.copyOf(DIRTY.keySet())) {
+            java.util.Set<String> by = DIRTY.remove(id);
+            if (by != null) {
+                changes.put(id, by);
+            }
+        }
+        List<Long> fresh = new ArrayList<>();
+        for (Long id; (id = FRESH.poll()) != null; ) {
+            fresh.add(id);
+        }
+        Reports store = Reports.get(server);
+        int[] counts = store.counts();
+        for (ServerPlayer staff : server.getPlayerList().getPlayers()) {
+            if (!ServerPlayNetworking.canSend(staff, HubPayloads.AdminData.TYPE) || !mayHandle(staff)) {
+                continue;
+            }
+            String name = staff.getGameProfile().getName();
+            List<Long> ids = new ArrayList<>();
+            changes.forEach((id, by) -> {
+                if (by.size() > 1 || !by.contains(name)) {
+                    ids.add(id);
+                }
+            });
+            ListTag toasts = new ListTag();
+            for (long id : fresh) {
+                Report report = store.byId(id);
+                if (report != null && !report.reporter.equals(staff.getUUID())) {
+                    CompoundTag line = new CompoundTag();
+                    line.putLong("id", report.id);
+                    line.putString("category", report.category);
+                    line.putString("reference", report.reference);
+                    line.putString("reporter", report.reporterName);
+                    toasts.add(line);
+                    if (!ids.contains(id)) {
+                        ids.add(id);
+                    }
+                }
+            }
+            CompoundTag tag = counts(counts);
+            tag.putLongArray("ids", ids.stream().mapToLong(Long::longValue).toArray());
+            if (!toasts.isEmpty()) {
+                tag.put("fresh", toasts);
+            }
+            ServerPlayNetworking.send(staff, new HubPayloads.AdminData(DIRTY_AREA, net.minecraft.Util.NIL_UUID, tag));
+        }
+    }
+
+    /** Just the counts, to one staff member (on join). */
+    private static void pushCounts(ServerPlayer player) {
+        if (!ServerPlayNetworking.canSend(player, HubPayloads.AdminData.TYPE) || !mayHandle(player)) {
+            return;
+        }
+        CompoundTag tag = counts(Reports.get(player.server).counts());
+        tag.putLongArray("ids", new long[0]);
+        ServerPlayNetworking.send(player, new HubPayloads.AdminData(DIRTY_AREA, net.minecraft.Util.NIL_UUID, tag));
+    }
+
+    private static CompoundTag counts(int[] counts) {
+        CompoundTag tag = new CompoundTag();
+        tag.putInt("todo", counts[0]);
+        tag.putInt("waiting", counts[1]);
+        return tag;
     }
 
     static void onChanged(Consumer<UUID> listener) {
@@ -138,10 +291,12 @@ public final class ReportDesk {
                     ? payload.substring(0, ReportRules.MAX_PAYLOAD) : payload);
         }
         EdenLD.LOGGER.info("[Reports] #{} ({}) from {}", report.id, label(report), report.reporterName);
+        dirty(report.id, "");
+        FRESH.add(report.id);
         Component line = Component.translatable("message.eden_ld.reports.new", report.id, label(report), report.reporterName)
                 .withStyle(ChatFormatting.GOLD)
                 .append(" ")
-                .append(openButton());
+                .append(openButton(report.id));
         for (ServerPlayer staff : server.getPlayerList().getPlayers()) {
             if (mayHandle(staff)) {
                 staff.sendSystemMessage(line);
@@ -285,9 +440,18 @@ public final class ReportDesk {
     }
 
     private static Component openButton() {
+        return openButton(OPEN_COMMAND);
+    }
+
+    /** [Open] on one report: the window opens on it ({@code /hub reports <id>}, {@link #pick}). */
+    private static Component openButton(long id) {
+        return openButton(OPEN_COMMAND + " " + id);
+    }
+
+    private static Component openButton(String command) {
         return Component.translatable("message.eden_ld.reports.open_button")
                 .withStyle(ChatFormatting.AQUA, ChatFormatting.UNDERLINE)
-                .withStyle(style -> style.withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, OPEN_COMMAND))
+                .withStyle(style -> style.withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, command))
                         .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT,
                                 Component.translatable("message.eden_ld.reports.open_hover"))));
     }
@@ -346,6 +510,7 @@ public final class ReportDesk {
         LAST_PLAYER_MESSAGE.put(player.getUUID(), now);
         store.addMessage(report, new Report.Message(now, player.getGameProfile().getName(), Report.PLAYER, body));
         store.markRead(report, now);
+        touched(store, report, player.getGameProfile().getName());
         Component line = Component.translatable("message.eden_ld.reports.player_reply", report.id, report.reporterName)
                 .withStyle(ChatFormatting.GOLD).append(" ").append(openButton());
         for (ServerPlayer staff : player.server.getPlayerList().getPlayers()) {
@@ -373,6 +538,7 @@ public final class ReportDesk {
         store.addMessage(report, new Report.Message(now, name, Report.SYSTEM, "closed_by_player"));
         store.setStatus(report, Report.ACCEPTED, name, now);
         store.markRead(report, now);
+        touched(store, report, name);
         EdenLD.LOGGER.info("[Reports] {} closed their #{}", name, report.id);
         changed.accept(report.reporter);
         return null;
@@ -401,8 +567,12 @@ public final class ReportDesk {
         long now = System.currentTimeMillis();
         boolean statusChanged = store.setStatus(report, status, by, now);
         boolean replyChanged = reply != null && store.setReply(report, reply);
+        boolean noteChanged = note != null && !note.equals(report.note);
         if (note != null) {
             store.setNote(report, note);
+        }
+        if (statusChanged || replyChanged || noteChanged) {
+            touched(store, report, by);
         }
         if (statusChanged || replyChanged) {
             EdenLD.LOGGER.info("[Reports] {} set #{} to status {}{}", by, report.id, report.status,
@@ -421,44 +591,105 @@ public final class ReportDesk {
     // ---------------------------------------------------------------- the Moderation window
 
     /**
-     * The admin's view: {@code filter} and {@code kind}, {@code open} (to-do count), {@code total} (matching),
-     * {@code rows} (newest first, at most {@link #ROWS}), and the picked report's {@code detail} — kept shown after it
-     * leaves the filter (just handled), so it can be changed again.
+     * The admin's view: {@code filter}, {@code kind} and {@code q} (the search), the counts ({@code open} to do,
+     * {@code waiting} for staff, {@code mine} taken by this admin), {@code total} (matching), {@code rows} (newest
+     * first, at most {@link #ROWS}), and the picked report's {@code detail} — kept shown after it leaves the filter
+     * (just handled), so it can be changed again.
+     * <p>
+     * After an action on one report (1.3.137) the answer is {@code partial}: that report's {@code row} (and whether it
+     * is still {@code in_view}) and {@code detail} with the counts, not every row again. {@code refused} names who
+     * changed the report when the edit lock refused this admin's save (the window keeps their typed text);
+     * {@code kept} says their message did nothing for another reason (thread full), with the same effect.
      */
     static CompoundTag data(ServerPlayer admin, MinecraftServer server) {
-        View view = VIEWS.getOrDefault(admin.getUUID(), DEFAULT_VIEW);
+        UUID uuid = admin.getUUID();
+        View view = VIEWS.getOrDefault(uuid, DEFAULT_VIEW);
+        Long only = PARTIAL.remove(uuid);
+        String refusedBy = REFUSED.remove(uuid);
         Reports store = Reports.get(server);
+        String me = admin.getGameProfile().getName();
         List<Report> all = store.all();
+        Report partial = only == null ? null : store.byId(only);
         ListTag rows = new ListTag();
         int total = 0;
+        int open = 0;
+        int waiting = 0;
+        int mine = 0;
         Report first = null;
+        // One pass (at most a few thousand reports, no I/O): the counts and the matching rows together.
         for (int i = all.size() - 1; i >= 0; i--) {
             Report report = all.get(i);
-            if (!matches(view.filter(), report) || !matchesKind(view.kind(), report)) {
+            if (!report.handled()) {
+                open++;
+                if (ReportRules.waiting(report)) {
+                    waiting++;
+                }
+                if (ReportRules.matchesFilter(ReportRules.MINE, report, me)) {
+                    mine++;
+                }
+            }
+            if (!ReportRules.matches(view.filter(), view.kind(), view.query(), me, report)) {
                 continue;
             }
             total++;
             if (first == null) {
                 first = report;
             }
-            if (rows.size() < ROWS) {
+            if (partial == null && rows.size() < ROWS) {
                 rows.add(row(report));
             }
+        }
+        CompoundTag tag = new CompoundTag();
+        tag.putInt("filter", view.filter());
+        tag.putInt("kind", view.kind());
+        tag.putString("q", view.query());
+        tag.putInt("open", open);
+        tag.putInt("waiting", waiting);
+        tag.putInt("mine", mine);
+        tag.putInt("total", total);
+        if (refusedBy != null) {
+            tag.putString("refused", refusedBy);
+        }
+        boolean kept = KEPT.remove(uuid);
+        if (kept) {
+            tag.putBoolean("kept", true);
+        }
+        long[] submit = SUBMIT.remove(uuid);
+        if (submit != null) {
+            tag.putInt("submit", (int) submit[0]);
+            tag.putLong("submit_id", submit[1]);
+            tag.putString("outcome", refusedBy != null ? "refused" : kept ? "kept" : "accepted");
+        }
+        if (partial != null) {
+            tag.putBoolean("partial", true);
+            tag.putBoolean("in_view", ReportRules.matches(view.filter(), view.kind(), view.query(), me, partial));
+            tag.put("row", row(partial));
+            tag.put("detail", detail(server, store, partial));
+            return tag;
         }
         Report selected = view.selected() >= 0 ? store.byId(view.selected()) : null;
         if (selected == null) {
             selected = first;
         }
-        CompoundTag tag = new CompoundTag();
-        tag.putInt("filter", view.filter());
-        tag.putInt("kind", view.kind());
-        tag.putInt("open", store.openCount());
-        tag.putInt("total", total);
         tag.put("rows", rows);
         if (selected != null) {
-            tag.put("detail", detail(selected));
+            tag.put("detail", detail(server, store, selected));
         }
         return tag;
+    }
+
+    /**
+     * An explicit «Open report» ({@code /hub reports <id>}): the staff member's view picks that report (filters and
+     * search stay; the detail shows it even when the filter doesn't list it). The {@link #OPEN_TAB} tab that follows
+     * names it, so the window opens on the case. False when there is no such report.
+     */
+    public static boolean pick(ServerPlayer admin, long id) {
+        if (Reports.get(admin.server).byId(id) == null) {
+            return false;
+        }
+        View view = VIEWS.getOrDefault(admin.getUUID(), DEFAULT_VIEW);
+        VIEWS.put(admin.getUUID(), new View(view.filter(), view.kind(), view.query(), id));
+        return true;
     }
 
     /**
@@ -494,28 +725,6 @@ public final class ReportDesk {
         return Component.translatable("message.eden_ld.reports.no_position");
     }
 
-    private static boolean matches(int filter, Report report) {
-        return switch (filter) {
-            case TO_DO -> !report.handled();
-            case ACCEPTED_ONLY -> report.status == Report.ACCEPTED;
-            case REJECTED_ONLY -> report.status == Report.REJECTED;
-            case NEW_ONLY -> report.status == Report.NEW;
-            case REVIEWING_ONLY -> report.status == Report.REVIEWING;
-            default -> true;
-        };
-    }
-
-    private static boolean matchesKind(int kind, Report report) {
-        return switch (kind) {
-            case KIND_BUG -> report.category.equals(BUG);
-            case KIND_COMPLAINT -> report.category.equals(COMPLAINT);
-            case KIND_IDEA -> report.category.equals(IDEA);
-            case KIND_OTHER -> report.category.equals(OTHER);
-            case KIND_MODS -> !PLAYER_KINDS.contains(report.category);
-            default -> true;
-        };
-    }
-
     private static CompoundTag row(Report report) {
         CompoundTag row = new CompoundTag();
         row.putLong("id", report.id);
@@ -526,11 +735,14 @@ public final class ReportDesk {
         row.putBoolean("handled", report.handled());
         row.putInt("status", report.status);
         row.putString("assignee", report.assignee);
-        row.putBoolean("waiting", !report.handled() && report.waitingForStaff());
+        int state = ReportRules.state(report);
+        // "waiting" (the ● mark) is the reporter's word last; "state" the pill (1.3.137).
+        row.putBoolean("waiting", state == ReportRules.STATE_WAITING_STAFF);
+        row.putInt("state", state);
         return row;
     }
 
-    private static CompoundTag detail(Report report) {
+    private static CompoundTag detail(MinecraftServer server, Reports store, Report report) {
         CompoundTag tag = row(report);
         tag.putUUID("reporter_uuid", report.reporter);
         tag.putString("text", report.text);
@@ -542,6 +754,24 @@ public final class ReportDesk {
         tag.putString("note", report.note);
         tag.putString("reply", report.reply);
         tag.putString("target", report.targetName);
+        // The complaint's player, so staff go from it to their page (1.3.137). Complaints filed before the uuid was
+        // kept have only the name: found in the user cache (never Mojang, KnownPlayers) and kept from then on, but only
+        // while nobody else can have taken that name since (NAME_TRUSTED_MILLIS). Older ones get no link: the window
+        // shows the name alone rather than a page that may be someone else's.
+        UUID target = report.target;
+        if (target == null && !report.targetName.isEmpty()
+                && System.currentTimeMillis() - report.time < NAME_TRUSTED_MILLIS) {
+            var known = net.ledok.eden_ld.util.KnownPlayers.byName(server, report.targetName);
+            if (known.isPresent()) {
+                target = known.get().getId();
+                store.backfillTarget(report, target);
+            }
+        }
+        if (target != null) {
+            tag.putUUID("target_uuid", target);
+        }
+        tag.putInt("rev", report.rev);
+        tag.putString("changed_by", report.changedBy);
         tag.putInt("payload", report.payload.length());
         tag.putBoolean("editor", EDITORS.containsKey(report.category));
         ListTag messages = new ListTag();
@@ -577,23 +807,39 @@ public final class ReportDesk {
         return false;
     }
 
+    /** Actions that change a report, so the edit lock ({@code rev}) applies; a staff-only note never overwrites. */
+    private static boolean locked(String action, CompoundTag args) {
+        return switch (action) {
+            case "save", "assign", "handle", "reopen", "note" -> true;
+            case "message" -> !args.getBoolean("note") || args.contains("status");
+            default -> false;
+        };
+    }
+
     /**
-     * {@code view} ({@code filter}, {@code kind} and/or {@code id}: what the admin looks at — no notice); {@code save}
-     * ({@code status}, {@code reply}, {@code note}); the older {@code handle} / {@code reopen} / {@code note};
-     * {@code editor} (the suggestion's review screen). Null when there's nothing to say.
+     * {@code view} ({@code filter}, {@code kind}, {@code q} and/or {@code id}: what the admin looks at — no notice);
+     * {@code save} ({@code status}, {@code reply}, {@code note}); {@code message} (a reply or a staff note; with
+     * {@code status}, «Send and save»: the reply and the status in one step and one mail); {@code assign};
+     * {@code tp}; the older {@code handle} / {@code reopen} / {@code note}; {@code editor} (the suggestion's review
+     * screen). Changes carry the {@code rev} they were made on (the edit lock). Null when there's nothing to say.
      */
     @Nullable
     static Component act(ServerPlayer admin, String action, CompoundTag args) {
         UUID uuid = admin.getUUID();
         View view = VIEWS.getOrDefault(uuid, DEFAULT_VIEW);
         if (action.equals("view")) {
-            int filter = args.contains("filter") ? Math.max(TO_DO, Math.min(REVIEWING_ONLY, args.getInt("filter")))
-                    : view.filter();
+            int filter = args.contains("filter")
+                    ? Math.max(FIRST_FILTER, Math.min(LAST_FILTER, args.getInt("filter"))) : view.filter();
             int kind = args.contains("kind") ? Math.max(ANY_KIND, Math.min(KIND_MODS, args.getInt("kind"))) : view.kind();
-            // Another filter starts from its newest report.
-            boolean refiltered = args.contains("filter") || args.contains("kind");
+            String query = args.contains("q") ? ReportRules.query(args.getString("q")) : view.query();
+            // Another filter or search starts from its newest report.
+            boolean refiltered = filter != view.filter() || kind != view.kind() || !query.equals(view.query());
             long selected = args.contains("id") ? args.getLong("id") : refiltered ? -1 : view.selected();
-            VIEWS.put(uuid, new View(filter, kind, selected));
+            VIEWS.put(uuid, new View(filter, kind, query, selected));
+            if (!refiltered && args.contains("id")) {
+                // Only another pick: its detail, not the list again.
+                PARTIAL.put(uuid, selected);
+            }
             return null;
         }
         Reports store = Reports.get(admin.server);
@@ -601,10 +847,24 @@ public final class ReportDesk {
         if (report == null) {
             return Component.translatable("message.eden_ld.reports.gone");
         }
-        VIEWS.put(uuid, new View(view.filter(), view.kind(), report.id));
+        VIEWS.put(uuid, new View(view.filter(), view.kind(), view.query(), report.id));
+        PARTIAL.put(uuid, report.id);
+        if (action.equals("message") && args.contains("submit", Tag.TAG_INT)) {
+            SUBMIT.put(uuid, new long[]{args.getInt("submit"), report.id});
+        }
         String name = admin.getGameProfile().getName();
+        String by = locked(action, args) ? ReportRules.staleBy(report, args.contains("rev"), args.getInt("rev"), name) : null;
+        if (by != null) {
+            // Someone else changed it since this admin loaded it: nothing is saved; the answer is the fresh report.
+            REFUSED.put(uuid, by);
+            EdenLD.LOGGER.info("[Reports] {}'s {} on #{} was refused: changed by {} first", name, action, report.id, by);
+            AdminTools.notice(admin, Component.translatableWithFallback("message.eden_ld.reports.stale",
+                    "#%s was changed by %s: reloaded. Check it and try again.", report.id, by), false);
+            return null;
+        }
         // Fields the client didn't send stay as they are (1.3.93's Save sends only the status).
-        String note = args.contains("note") ? ReportRules.clip(args.getString("note"), ReportRules.MAX_NOTE) : null;
+        String note = args.contains("note") && !action.equals("message")
+                ? ReportRules.clip(args.getString("note"), ReportRules.MAX_NOTE) : null;
         return switch (action) {
             case "save" -> {
                 String reply = args.contains("reply") ? ReportRules.clip(args.getString("reply"), ReportRules.MAX_REPLY) : null;
@@ -612,31 +872,10 @@ public final class ReportDesk {
                 update(admin.server, store, report, status, reply, note, name);
                 yield Component.translatable("message.eden_ld.reports.saved", report.id);
             }
-            case "message" -> {
-                // A reply to the player (mailed) or a staff-only note; with "status", that too.
-                String text = ReportRules.clip(args.getString("text"), ReportRules.MAX_REPLY);
-                boolean noteOnly = args.getBoolean("note");
-                if (text.isEmpty()) {
-                    yield Component.translatable("message.eden_ld.reports.empty");
-                }
-                if (report.messages.size() >= MAX_MESSAGES) {
-                    yield Component.translatable("message.eden_ld.reports.thread_full");
-                }
-                long now = System.currentTimeMillis();
-                store.addMessage(report, new Report.Message(now, name, noteOnly ? Report.NOTE : Report.STAFF, text));
-                if (!noteOnly) {
-                    if (report.status == Report.NEW) {
-                        store.setStatus(report, Report.REVIEWING, name, now);
-                    }
-                    EdenLD.LOGGER.info("[Reports] {} replied to #{}: {}", name, report.id, text);
-                    net.ledok.eden_ld.hub.mail.MailHub.reportReplyMail(report.reporter, report.id, excerpt(report.text),
-                            text);
-                    changed.accept(report.reporter);
-                }
-                yield null;
-            }
+            case "message" -> message(admin, store, report, args, name);
             case "assign" -> {
                 store.setAssignee(report, report.assignee.equals(name) ? "" : name);
+                touched(store, report, name);
                 yield null;
             }
             case "tp" -> teleport(admin, report, args.getBoolean("target"));
@@ -663,11 +902,64 @@ public final class ReportDesk {
                 yield null;
             }
             default -> {
-                if (note != null) {
+                if (note != null && !note.equals(report.note)) {
                     store.setNote(report, note);
+                    touched(store, report, name);
                 }
                 yield Component.translatable("message.eden_ld.reports.note_saved", report.id);
             }
         };
+    }
+
+    /**
+     * A reply to the player (mailed) or a staff-only note. With {@code status} («Send and save», 1.3.137) the status
+     * changes in the same step, and the reporter gets one mail (the status's, with the reply) instead of two. A reply
+     * without a status takes a new report under review, as before.
+     */
+    @Nullable
+    private static Component message(ServerPlayer admin, Reports store, Report report, CompoundTag args, String name) {
+        String text = ReportRules.clip(args.getString("text"), ReportRules.MAX_REPLY);
+        boolean noteOnly = args.getBoolean("note");
+        boolean withStatus = args.contains("status");
+        if (text.isEmpty()) {
+            if (withStatus) {
+                // Send and save with nothing typed: just the status, as Save.
+                update(admin.server, store, report, args.getInt("status"), null, null, name);
+                return Component.translatable("message.eden_ld.reports.saved", report.id);
+            }
+            KEPT.add(admin.getUUID());
+            return Component.translatable("message.eden_ld.reports.empty");
+        }
+        if (report.messages.size() >= MAX_MESSAGES) {
+            KEPT.add(admin.getUUID());
+            return Component.translatable("message.eden_ld.reports.thread_full");
+        }
+        long now = System.currentTimeMillis();
+        store.addMessage(report, new Report.Message(now, name, noteOnly ? Report.NOTE : Report.STAFF, text));
+        if (noteOnly) {
+            if (withStatus && store.setStatus(report, args.getInt("status"), name, now)) {
+                mailStatus(report, "");
+            }
+            touched(store, report, name);
+            return withStatus ? Component.translatable("message.eden_ld.reports.saved", report.id) : null;
+        }
+        int status = withStatus ? args.getInt("status") : report.status == Report.NEW ? Report.REVIEWING : report.status;
+        boolean statusChanged = store.setStatus(report, status, name, now);
+        touched(store, report, name);
+        EdenLD.LOGGER.info("[Reports] {} replied to #{}{}: {}", name, report.id,
+                statusChanged ? " (status " + report.status + ")" : "", text);
+        if (statusChanged && withStatus) {
+            mailStatus(report, text);
+        } else {
+            net.ledok.eden_ld.hub.mail.MailHub.reportReplyMail(report.reporter, report.id, excerpt(report.text), text);
+        }
+        changed.accept(report.reporter);
+        return withStatus ? Component.translatable("message.eden_ld.reports.saved", report.id) : null;
+    }
+
+    /** The reporter's mail for a new status ({@code reply}: what staff wrote with it, or ""). */
+    private static void mailStatus(Report report, String reply) {
+        net.ledok.eden_ld.hub.mail.MailHub.reportMail(report.reporter, report.id, report.status, excerpt(report.text), reply);
+        changed.accept(report.reporter);
     }
 }

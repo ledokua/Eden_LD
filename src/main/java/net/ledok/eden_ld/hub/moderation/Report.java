@@ -51,6 +51,21 @@ public final class Report {
     String assignee = "";
     /** When the reporter last opened the thread (staff replies after this are unread for them). */
     long readAt;
+    /**
+     * The edit lock (1.3.137): raised by every change staff or the reporter make (status, reply, thread, taken). A staff
+     * save carries the rev it was made on, and a different one is refused ({@link ReportRules#stale}), so two staff
+     * members can't overwrite each other unseen. Reports from before 1.3.137 start at 0, a valid rev like any other.
+     */
+    int rev;
+    /** Who made the change that raised {@link #rev} last (named in the refusal; a push skips their own changes). */
+    String changedBy = "";
+    /**
+     * Who made each of the last few changes, oldest first: the last entry raised the rev to {@link #rev}, the one
+     * before it to rev - 1, and so on (memory only, at most {@link #RECENT_CHANGES}). The edit lock uses it so a staff
+     * member's own quick second action isn't refused because of their first one ({@link ReportRules#staleBy}).
+     */
+    final java.util.ArrayDeque<String> recentBy = new java.util.ArrayDeque<>();
+    static final int RECENT_CHANGES = 16;
 
     /** Message roles: the reporter, staff (shown to the player), a staff-only note, a system line. */
     public static final int PLAYER = 0, STAFF = 1, NOTE = 2, SYSTEM = 3;
@@ -119,6 +134,10 @@ public final class Report {
 
     public int status() {
         return status;
+    }
+
+    public int rev() {
+        return rev;
     }
 
     /** Accepted or rejected: nothing left for staff to do. */

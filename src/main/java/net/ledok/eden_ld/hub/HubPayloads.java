@@ -1901,12 +1901,18 @@ public final class HubPayloads {
     public record PunishPlayer(java.util.UUID uuid, String name, boolean online, long lastSeen) {
     }
 
-    /** C2S: find players who have joined ({@code query} blank: everyone online, then the recently active). */
-    public record PunishSearch(String query) implements CustomPacketPayload {
+    /**
+     * C2S: find players who have joined ({@code query} blank: everyone online, then the recently active). {@code seq}
+     * (1.3.137) numbers the window's requests; the answer carries it back so a slow answer to an older query is dropped.
+     */
+    public record PunishSearch(String query, int seq) implements CustomPacketPayload {
         public static final Type<PunishSearch> TYPE = new Type<>(id("punish_search"));
         public static final StreamCodec<RegistryFriendlyByteBuf, PunishSearch> CODEC = StreamCodec.of(
-                (buf, p) -> buf.writeUtf(p.query, 32),
-                buf -> new PunishSearch(buf.readUtf(32)));
+                (buf, p) -> {
+                    buf.writeUtf(p.query, 32);
+                    buf.writeVarInt(p.seq);
+                },
+                buf -> new PunishSearch(buf.readUtf(32), buf.readVarInt()));
 
         @Override
         public Type<? extends CustomPacketPayload> type() {
@@ -1914,12 +1920,13 @@ public final class HubPayloads {
         }
     }
 
-    /** S2C: search results for {@code query}, online players first. */
-    public record PunishPlayers(String query, List<PunishPlayer> players) implements CustomPacketPayload {
+    /** S2C: search results for {@code query} (request {@code seq}, see {@link PunishSearch}), online players first. */
+    public record PunishPlayers(String query, int seq, List<PunishPlayer> players) implements CustomPacketPayload {
         public static final Type<PunishPlayers> TYPE = new Type<>(id("punish_players"));
         public static final StreamCodec<RegistryFriendlyByteBuf, PunishPlayers> CODEC = StreamCodec.of(
                 (buf, p) -> {
                     buf.writeUtf(p.query, 32);
+                    buf.writeVarInt(p.seq);
                     writeList(buf, p.players, (b, player) -> {
                         b.writeUUID(player.uuid());
                         b.writeUtf(player.name(), 64);
@@ -1927,7 +1934,7 @@ public final class HubPayloads {
                         b.writeVarLong(player.lastSeen());
                     });
                 },
-                buf -> new PunishPlayers(buf.readUtf(32),
+                buf -> new PunishPlayers(buf.readUtf(32), buf.readVarInt(),
                         readList(buf, b -> new PunishPlayer(b.readUUID(), b.readUtf(64), b.readBoolean(), b.readVarLong()))));
 
         @Override

@@ -12,11 +12,14 @@ import org.jetbrains.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
 
 /**
- * Back to the Moderation window after an activity source's admin screen (Moderation → Activities →
- * Admin screen), like {@link ActivityReturn} does for the hub: the button arms this; the next screen the
- * server opens (and any screen of the same mod it opens in turn) is followed, and when the admin closes
- * it with Esc the Moderation window reopens on Activities with the same activity picked. Closed any
- * other way, nothing happens.
+ * Back to the Moderation window after another mod's screen it opened, like {@link ActivityReturn} does for the hub:
+ * an activity source's admin screen or a run's details (Moderation → Activities), or a suggestion's editor
+ * (Moderation → Reports → Open in editor, 1.3.137). The button arms this; the next screen the server opens (and any
+ * screen of the same mod it opens in turn) is followed, and when the admin closes it with Esc the Moderation window
+ * reopens where they were: Activities with the same activity picked, or Reports on the same report. Closed any other
+ * way, nothing happens.
+ * <p>
+ * It also forgets the window's per-server state (report counts, the last section) when the client leaves a server.
  */
 public final class ModerationReturn {
 
@@ -27,6 +30,8 @@ public final class ModerationReturn {
     @Nullable
     private static Screen parent;
     private static String selected = "";
+    /** The report to come back to (an editor opened from Reports), or -1 for {@link #selected}'s activity. */
+    private static long report = -1;
     @Nullable
     private static Screen followed;
     private static String followedPackage = "";
@@ -41,6 +46,15 @@ public final class ModerationReturn {
         armedAt = System.currentTimeMillis();
         parent = moderationParent;
         selected = activity;
+        report = -1;
+    }
+
+    /** A suggestion's editor asked for (Reports → Open in editor): Esc there comes back to Reports on report {@code id}. */
+    static void armReport(@Nullable Screen moderationParent, long id) {
+        armedAt = System.currentTimeMillis();
+        parent = moderationParent;
+        selected = "";
+        report = id;
     }
 
     /**
@@ -52,10 +66,13 @@ public final class ModerationReturn {
         if (followed == null) {
             parent = null;
             selected = "";
+            report = -1;
         }
     }
 
     public static void initialize() {
+        net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.DISCONNECT.register((handler, client) ->
+                client.execute(ModerationScreen::resetSession));
         ScreenEvents.AFTER_INIT.register((client, screen, width, height) -> {
             if (screen == followed) {
                 // Resized (window, F11, GUI scale): Fabric gave the screen new event lists, so listen again (review
@@ -95,8 +112,14 @@ public final class ModerationReturn {
             if (client.screen == null && escaped) {
                 Screen back = parent;
                 String activity = selected;
+                boolean toReports = report >= 0;
                 stop();
-                ModerationScreen.openActivitiesFrom(back, activity);
+                if (toReports) {
+                    // The server's view still has that report picked (the editor action picked it).
+                    ModerationScreen.openReportsFrom(back);
+                } else {
+                    ModerationScreen.openActivitiesFrom(back, activity);
+                }
             } else if (client.screen == null || client.screen instanceof ModerationScreen) {
                 stop();
             }
@@ -135,5 +158,6 @@ public final class ModerationReturn {
         escaped = false;
         parent = null;
         selected = "";
+        report = -1;
     }
 }

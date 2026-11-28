@@ -119,6 +119,43 @@ public final class Reports extends SavedData {
         setDirty();
     }
 
+    /**
+     * A change staff should see (1.3.137): raises the report's {@link Report#rev} (the edit lock) and names who made it.
+     * Every staff-visible mutation goes through here once, after its fields changed; reading ({@link #markRead}) does not.
+     */
+    void touch(Report report, String by) {
+        report.rev++;
+        report.changedBy = by == null ? "" : by;
+        report.recentBy.addLast(report.changedBy);
+        while (report.recentBy.size() > Report.RECENT_CHANGES) {
+            report.recentBy.removeFirst();
+        }
+        setDirty();
+    }
+
+    /** An old complaint's player, found by name after the fact (reports from before the target was stored). */
+    void backfillTarget(Report report, UUID target) {
+        if (report.target == null) {
+            report.target = target;
+            setDirty();
+        }
+    }
+
+    /** {to do, waiting for staff} right now: the Moderation sidebar, the hub tab and the landing rule. */
+    int[] counts() {
+        int open = 0;
+        int waiting = 0;
+        for (Report report : reports) {
+            if (!report.handled()) {
+                open++;
+                if (ReportRules.waiting(report)) {
+                    waiting++;
+                }
+            }
+        }
+        return new int[]{open, waiting};
+    }
+
     void markRead(Report report, long now) {
         report.readAt = now;
         setDirty();
@@ -198,6 +235,10 @@ public final class Reports extends SavedData {
             if (report.readAt > 0) {
                 r.putLong("read_at", report.readAt);
             }
+            if (report.rev != 0) {
+                r.putInt("rev", report.rev);
+                r.putString("changed_by", report.changedBy);
+            }
             list.add(r);
         }
         tag.put("reports", list);
@@ -240,6 +281,8 @@ public final class Reports extends SavedData {
             }
             report.assignee = r.getString("assignee");
             report.readAt = r.getLong("read_at");
+            report.rev = r.getInt("rev");
+            report.changedBy = r.getString("changed_by");
             data.reports.add(report);
             highest = Math.max(highest, report.id);
         }

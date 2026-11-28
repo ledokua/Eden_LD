@@ -623,6 +623,8 @@ final class ActivitiesSection {
                 at.putInt("y", run.getInt("y"));
                 at.putInt("z", run.getInt("z"));
                 args.put("instance", at);
+                // Esc on the source's details screen comes back here (1.3.137), as from its admin screen.
+                ModerationReturn.arm(screen.parent(), id);
                 act("run_details", id, args);
             });
             // The row's padding (8) and its gaps (5 each) around the lines, the spacer and the buttons.

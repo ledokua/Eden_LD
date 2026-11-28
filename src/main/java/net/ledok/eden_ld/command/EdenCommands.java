@@ -425,7 +425,21 @@ public class EdenCommands {
                             }
                             HubServer.openHub(player, net.ledok.eden_ld.hub.moderation.ReportDesk.OPEN_TAB);
                             return 1;
-                        }))
+                        })
+                        // On one report (a staff chat line's [Open] about it): "moderation:reports:<id>".
+                        .then(Commands.argument("id", com.mojang.brigadier.arguments.LongArgumentType.longArg(1))
+                                .executes(context -> {
+                                    ServerPlayer player = context.getSource().getPlayer();
+                                    if (player == null) {
+                                        context.getSource().sendFailure(Component.translatable("message.eden_ld.players_only"));
+                                        return 0;
+                                    }
+                                    long id = com.mojang.brigadier.arguments.LongArgumentType.getLong(context, "id");
+                                    boolean found = net.ledok.eden_ld.hub.moderation.ReportDesk.pick(player, id);
+                                    HubServer.openHub(player, net.ledok.eden_ld.hub.moderation.ReportDesk.OPEN_TAB
+                                            + (found ? ":" + id : ""));
+                                    return 1;
+                                })))
                 .executes(context -> {
                     ServerPlayer player = context.getSource().getPlayer();
                     if (player == null) {
@@ -603,10 +617,15 @@ public class EdenCommands {
         }
         var server = context.getSource().getServer();
         int removed = 0;
+        List<String> names = new java.util.ArrayList<>();
         for (var profile : net.minecraft.commands.arguments.GameProfileArgument.getGameProfiles(context, "players")) {
             removed += net.ledok.eden_ld.chat.emoji.FavoriteBonus.clear(server, profile.getId(), kind);
             net.ledok.eden_ld.chat.emoji.EmojiRegistry.limitsChanged(server, profile.getId());
+            names.add(profile.getName());
         }
+        // The broadcast line below says only how many; the log says who cleared whose slots (staff audit trail).
+        net.ledok.eden_ld.EdenLD.LOGGER.info("{} cleared {} bonus slot grants ({}) of {}", context.getSource().getTextName(),
+                removed, kind == null ? "all" : kind.id(), names);
         int count = removed;
         context.getSource().sendSuccess(() -> Component.translatable("message.eden_ld.emoji.bonus.cleared", count), true);
         return removed;

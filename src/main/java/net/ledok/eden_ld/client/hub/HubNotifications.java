@@ -107,6 +107,8 @@ public final class HubNotifications {
             case DAILIES -> enabled(Kind.DAILIES) ? HubState.dailiesClaimable() : 0;
             case KITS -> enabled(Kind.KITS) ? HubState.kitsReady() : 0;
             case REPORTS -> enabled(Kind.REPORTS) ? ReportsTab.unread() : 0;
+            // Staff: reports to do (1.3.137, the server's reports_dirty push); 0 for everyone else.
+            case MODERATION -> ModerationScreen.reportsTodo();
             case ACTIVITIES -> enabled(Kind.ACTIVITIES) ? HubState.activityUnlocks.size() : 0;
             default -> 0;
         };

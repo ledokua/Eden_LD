@@ -61,6 +61,10 @@ final class PunishSection {
     private String query = "";
     @Nullable
     private HubPayloads.PunishPlayers results;
+    /** The newest search sent; answers with another number are for a query typed past and are dropped. */
+    private int searchSeq;
+    /** When the debounced search goes out (epoch millis); 0 when none is waiting. */
+    private long searchDue;
     @Nullable
     private UUID selected;
     private String selectedName = "";
@@ -95,7 +99,7 @@ final class PunishSection {
     // ---------------------------------------------------------------- server answers
 
     void onPlayers(HubPayloads.PunishPlayers players) {
-        if (!players.query().equals(query)) {
+        if (players.seq() != searchSeq) {
             return;
         }
         results = players;
@@ -194,8 +198,60 @@ final class PunishSection {
         }
     }
 
+    /** Searches for {@link #query} now (the section opened, or a player was shown from elsewhere). */
     void requestResults() {
-        ClientPlayNetworking.send(new HubPayloads.PunishSearch(query));
+        searchDue = 0;
+        if (pending == this) {
+            pending = null;
+        }
+        if (tooShort()) {
+            return;
+        }
+        ClientPlayNetworking.send(new HubPayloads.PunishSearch(query, ++searchSeq));
+    }
+
+    /** One character: too broad to search offline players for (the server agrees); blank lists who's online. */
+    private boolean tooShort() {
+        return query.trim().length() == 1;
+    }
+
+    /**
+     * Typing waits {@value #SEARCH_DELAY_MS} ms after the last key before searching (P0 of the 2026-11-27 rework): a
+     * request per keystroke made the server scan every known name each time. The wait is checked on the client tick
+     * (the section has no per-frame hook of its own); only the section that typed last is waiting.
+     */
+    private void searchSoon() {
+        if (tooShort()) {
+            searchDue = 0;
+            // Answers still on their way are for longer or shorter queries: not this one.
+            searchSeq++;
+            results = null;
+            fillResults();
+            screen.relayout();
+            return;
+        }
+        searchDue = System.currentTimeMillis() + SEARCH_DELAY_MS;
+        pending = this;
+    }
+
+    private static final long SEARCH_DELAY_MS = 250;
+    @Nullable
+    private static PunishSection pending;
+
+    static {
+        net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            PunishSection section = pending;
+            if (section == null || section.searchDue == 0 || System.currentTimeMillis() < section.searchDue) {
+                return;
+            }
+            pending = null;
+            // Closed meanwhile: nothing to search for.
+            if (client.screen == section.screen && client.getConnection() != null) {
+                section.requestResults();
+            } else {
+                section.searchDue = 0;
+            }
+        });
     }
 
     // ---------------------------------------------------------------- players
@@ -208,7 +264,7 @@ final class PunishSection {
         left.sizing(Sizing.fixed(LIST), Sizing.fill());
         TextField search = new TextField(LIST, query, value -> {
             query = value;
-            ClientPlayNetworking.send(new HubPayloads.PunishSearch(value));
+            searchSoon();
         });
         search.size(LIST, 16);
         search.hint(Component.translatable("gui.eden_ld.moderation.search_players").getString());
@@ -233,6 +289,10 @@ final class PunishSection {
             return;
         }
         resultsBox.clear();
+        if (tooShort()) {
+            resultsBox.item(text(Component.translatable("gui.eden_ld.moderation.search_more"), DIM, (int) LIST - 8));
+            return;
+        }
         if (results == null) {
             resultsBox.item(text(Component.translatable("gui.eden_ld.hub.home.loading"), DIM));
             return;
@@ -704,13 +764,21 @@ final class PunishSection {
         }
     }
 
+    /**
+     * The tab the next {@link #showPlayer} opens on, when this staff member has it (a report's «Покарати» opens on
+     * {@link #PUNISH}, 1.3.137); otherwise the page keeps the tab it had.
+     */
+    void preferTab(String next) {
+        tab = next;
+    }
+
     /** From the log: show this player in the Players section. */
     void showPlayer(UUID player, String name) {
         selectedName = name;
         selectedOnline = false;
         selectedLastSeen = 0;
         query = name;
-        results = new HubPayloads.PunishPlayers(name, List.of(new PunishPlayer(player, name, false, 0)));
+        results = new HubPayloads.PunishPlayers(name, searchSeq, List.of(new PunishPlayer(player, name, false, 0)));
         requestResults();
         select(player);
     }

@@ -46,9 +46,11 @@ import static net.ledok.eden_ld.client.hub.ModerationScreen.text;
 
 /**
  * The player page's admin tabs besides Punish: <b>Unlocks</b> (themes and profile backgrounds),
- * <b>Dailies</b> (today's quests, extra rerolls, reset), <b>Dungeons</b> (unlock, lock, record a
- * run) and <b>Emojis</b> (bonus favorite-emoji and sticker slots). Built from {@code AdminTools}'
- * data; every button sends an action and the server answers with a notice and fresh data.
+ * <b>Dailies</b> (today's quests, extra rerolls, reset), <b>Activities</b> (area {@code dungeons}: the
+ * player's activity level, clears and best times per difficulty, <i>Complete</i> records a won run,
+ * <i>Reset</i> forgets an activity's stats; there is no unlock or lock any more) and <b>Emojis</b>
+ * (bonus favorite-emoji and sticker slots). Built from {@code AdminTools}' data; every button sends
+ * an action and the server answers with a notice and fresh data.
  */
 final class PlayerTabs {
 

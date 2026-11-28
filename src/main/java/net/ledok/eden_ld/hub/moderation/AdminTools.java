@@ -16,8 +16,6 @@ import net.ledok.eden_ld.hub.HubSettings;
 import net.ledok.eden_ld.hub.activity.Activities;
 import net.ledok.eden_ld.hub.activity.ActivitySource;
 import net.ledok.eden_ld.hub.daily.DailyQuests;
-import net.ledok.eden_ld.hub.guild.Guild;
-import net.ledok.eden_ld.hub.guild.GuildManager;
 import net.ledok.eden_ld.hub.party.Party;
 import net.ledok.eden_ld.hub.party.PartyManager;
 import net.ledok.eden_ld.hub.profile.ProfileServer;
@@ -105,7 +103,7 @@ public final class AdminTools {
             case DAILIES -> dailies(server, target);
             case DUNGEONS -> dungeons(server, target);
             case EMOJIS -> emojis(server, target);
-            case GUILDS -> guilds(server);
+            case GUILDS -> GuildDesk.list(admin, server);
             case GUILD -> GuildDesk.data(admin, server, target);
             case PARTIES -> parties(server);
             case SERVER -> serverData(admin, server);
@@ -240,36 +238,6 @@ public final class AdminTools {
         ServerPlayer online = server.getPlayerList().getPlayer(target);
         tag.putInt("emoji_limit", online == null ? -1 : EmojiRegistry.favoritesLimit(online));
         tag.putInt("sticker_limit", online == null ? -1 : EmojiRegistry.stickersLimit(online));
-        return tag;
-    }
-
-    private static CompoundTag guilds(MinecraftServer server) {
-        CompoundTag tag = new CompoundTag();
-        ListTag list = new ListTag();
-        List<Guild> all = new ArrayList<>(GuildManager.get(server).all());
-        all.sort(Comparator.comparing((Guild g) -> g.tag, String.CASE_INSENSITIVE_ORDER));
-        for (Guild guild : all) {
-            CompoundTag entry = new CompoundTag();
-            entry.putUUID("id", guild.id);
-            entry.putString("tag", guild.tag);
-            entry.putString("name", guild.name);
-            entry.putInt("color", guild.color);
-            entry.putBoolean("frozen", guild.freeze != null);
-            entry.putLong("created", guild.created);
-            UUID leader = guild.leader();
-            entry.putString("leader", leader == null ? "" : guild.memberNames.getOrDefault(leader, "?"));
-            ListTag members = new ListTag();
-            guild.members.forEach((uuid, rank) -> {
-                CompoundTag member = new CompoundTag();
-                member.putString("name", guild.memberNames.getOrDefault(uuid, uuid.toString()));
-                member.putString("rank", rank.name().toLowerCase(Locale.ROOT));
-                member.putBoolean("online", server.getPlayerList().getPlayer(uuid) != null);
-                members.add(member);
-            });
-            entry.put("members", members);
-            list.add(entry);
-        }
-        tag.put("guilds", list);
         return tag;
     }
 
@@ -456,8 +424,11 @@ public final class AdminTools {
             }
             case "emojis/clear" -> {
                 FavoriteBonus.Kind kind = FavoriteBonus.Kind.of(args.getString("kind"));
-                FavoriteBonus.clear(server, target, kind);
+                int removed = FavoriteBonus.clear(server, target, kind);
                 EmojiRegistry.limitsChanged(server, target);
+                // Logged like "emojis/add" (it wasn't: a cleared grant left no trace).
+                EdenLD.LOGGER.info("{} cleared {} bonus slot grants ({}) of {}", name, removed,
+                        kind == null ? "all" : kind.id(), target);
                 yield Component.translatable("message.eden_ld.admin.bonus_cleared");
             }
             // With a reason since 1.3.21 (refused without one).
@@ -540,8 +511,11 @@ public final class AdminTools {
             return;
         }
         if (area.equals(GUILD) && !action.action().equals("view")) {
-            // A rename or a kick changes the list's row too.
-            send(admin, GUILDS, net.minecraft.Util.NIL_UUID);
+            // A rename or a kick changes the list's row too; XP, LC or quests don't, and then nothing more is sent.
+            CompoundTag list = GuildDesk.listIfChanged(admin, server);
+            if (list != null) {
+                ServerPlayNetworking.send(admin, new HubPayloads.AdminData(GUILDS, net.minecraft.Util.NIL_UUID, list));
+            }
         }
         send(admin, area, target);
     }

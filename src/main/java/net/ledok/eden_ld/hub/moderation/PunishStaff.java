@@ -14,8 +14,6 @@ import net.ledok.eden_ld.hub.HubPayloads;
 import net.ledok.eden_ld.hub.HubPayloads.HomeData;
 import net.ledok.eden_ld.hub.HubPayloads.PunishPlayer;
 import net.ledok.eden_ld.hub.HubPayloads.PunishView;
-import net.ledok.eden_ld.mixin.GameProfileCacheAccessor;
-import net.ledok.eden_ld.mixin.GameProfileInfoAccessor;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSource;
 import net.minecraft.commands.CommandSourceStack;
@@ -46,6 +44,8 @@ import java.util.regex.Pattern;
 public final class PunishStaff {
 
     private static final int SEARCH_LIMIT = 40;
+    /** The shortest name part searched for offline players (the window waits for this many too). */
+    private static final int MIN_QUERY = 2;
     /** Offline players listed before anything is typed, most recently active first. */
     private static final int RECENT_LIMIT = 30;
     private static final int HISTORY_LIMIT = 100;
@@ -66,7 +66,8 @@ public final class PunishStaff {
     public static void initialize() {
         // The player search serves the whole player page, BanHammer or not.
         ServerPlayNetworking.registerGlobalReceiver(HubPayloads.PunishSearch.TYPE,
-                (payload, context) -> context.server().execute(() -> search(context.player(), payload.query())));
+                (payload, context) -> context.server().execute(() -> search(context.player(), payload.query(), payload.seq())));
+        NameIndex.initialize();
         if (!BanHammerCompat.LOADED) {
             return;
         }
@@ -128,8 +129,18 @@ public final class PunishStaff {
 
     // ---------------------------------------------------------------- search
 
-    private static void search(ServerPlayer admin, String query) {
+    /**
+     * The Players search, from {@link NameIndex} only: no profile-cache scan and no folder walk on the server thread
+     * (P0 of the 2026-11-27 rework). Blank: everyone online, then the {@value #RECENT_LIMIT} most recently active.
+     * One character: online players only (a one-letter scan matches nearly everyone, and the window waits for two).
+     * The reply carries the request's {@code seq}, so the window drops answers to queries it has typed past.
+     */
+    private static void search(ServerPlayer admin, String query, int seq) {
         if ((EdenPermissions.staff(admin) & HomeData.STAFF_PLAYER_TABS) == 0) {
+            return;
+        }
+        if (!net.ledok.eden_ld.hub.HubRateLimit.MODERATION_SEARCH.tryAcquire(admin)) {
+            // Dropped silently: the window keeps its last list, and the debounced client never gets here by typing.
             return;
         }
         MinecraftServer server = admin.server;
@@ -144,93 +155,53 @@ public final class PunishStaff {
             }
         }
         if (q.isEmpty()) {
-            recent(server, found);
-        }
-        if (!q.isEmpty() && server.getProfileCache() != null) {
-            List<GameProfile> known = new ArrayList<>();
-            for (Object entry : ((GameProfileCacheAccessor) server.getProfileCache()).eden_ld$profilesByName().values()) {
-                GameProfile profile = ((GameProfileInfoAccessor) entry).eden_ld$profile();
-                if (profile != null && profile.getId() != null && profile.getName() != null
-                        && profile.getName().toLowerCase(Locale.ROOT).contains(q)) {
-                    known.add(profile);
+            recent(found);
+        } else if (q.length() >= MIN_QUERY) {
+            List<NameIndex.Entry> known = new ArrayList<>();
+            for (NameIndex.Entry entry : NameIndex.all()) {
+                if (!found.containsKey(entry.uuid()) && entry.name().toLowerCase(Locale.ROOT).contains(q)) {
+                    known.add(entry);
                 }
             }
             // Exact and prefix matches first.
-            known.sort(Comparator.comparingInt((GameProfile p) -> rank(p.getName(), q))
-                    .thenComparing(GameProfile::getName, String.CASE_INSENSITIVE_ORDER));
-            for (GameProfile profile : known) {
+            known.sort(Comparator.comparingInt((NameIndex.Entry e) -> rank(e.name(), q))
+                    .thenComparing(NameIndex.Entry::name, String.CASE_INSENSITIVE_ORDER));
+            for (NameIndex.Entry entry : known) {
                 if (found.size() >= SEARCH_LIMIT) {
                     break;
                 }
-                found.putIfAbsent(profile.getId(), new PunishPlayer(profile.getId(), profile.getName(), false,
-                        lastSeen(server, profile.getId())));
+                found.put(entry.uuid(), new PunishPlayer(entry.uuid(), entry.name(), false, entry.lastSeen()));
             }
         }
         List<PunishPlayer> list = new ArrayList<>(found.values());
         if (list.size() > SEARCH_LIMIT) {
             list = list.subList(0, SEARCH_LIMIT);
         }
-        ServerPlayNetworking.send(admin, new HubPayloads.PunishPlayers(query, List.copyOf(list)));
+        ServerPlayNetworking.send(admin, new HubPayloads.PunishPlayers(query, seq, List.copyOf(list)));
     }
 
     /**
-     * The most recently active offline players: every player's data file is saved when they leave,
-     * so its date is when they were last here (players from before Eden count too).
-     * <p>
-     * Each file's date is read once, in the folder walk (review finding 47): the sort used to call
-     * {@code File::lastModified} on both sides of every comparison, about 2·N·log2 N stat calls on the server thread
-     * (40–150 ms at 3000 players); now it is N, and the sort compares the dates already read.
+     * The most recently active offline players, by {@link NameIndex}'s last-seen dates (each player's data file date,
+     * read once at start, then joins and quits). It used to walk the playerdata folder on every open (review finding
+     * 47 cut that to one stat per file; now there is none).
      */
-    private static void recent(MinecraftServer server, Map<UUID, PunishPlayer> found) {
-        java.nio.file.Path folder = server.getWorldPath(net.minecraft.world.level.storage.LevelResource.PLAYER_DATA_DIR);
-        if (server.getProfileCache() == null || !java.nio.file.Files.isDirectory(folder)) {
-            return;
-        }
-        record Seen(UUID uuid, long time) {
-        }
-        List<Seen> seen = new ArrayList<>();
-        try (java.nio.file.DirectoryStream<java.nio.file.Path> files =
-                     java.nio.file.Files.newDirectoryStream(folder, "*.dat")) {
-            for (java.nio.file.Path file : files) {
-                String name = file.getFileName().toString();
-                UUID uuid;
-                try {
-                    uuid = UUID.fromString(name.substring(0, name.length() - 4));
-                } catch (IllegalArgumentException e) {
-                    continue;
-                }
-                if (found.containsKey(uuid)) {
-                    continue;
-                }
-                try {
-                    seen.add(new Seen(uuid, java.nio.file.Files.getLastModifiedTime(file).toMillis()));
-                } catch (java.io.IOException ignored) {
-                    // Gone since the listing (a save's move): not recent then.
-                }
+    private static void recent(Map<UUID, PunishPlayer> found) {
+        List<NameIndex.Entry> offline = new ArrayList<>();
+        for (NameIndex.Entry entry : NameIndex.all()) {
+            if (!found.containsKey(entry.uuid()) && entry.lastSeen() > 0) {
+                offline.add(entry);
             }
-        } catch (java.io.IOException | java.nio.file.DirectoryIteratorException e) {
-            EdenLD.LOGGER.warn("[Moderation] Couldn't list {} for recent players: {}", folder, e.toString());
-            return;
         }
-        seen.sort(Comparator.comparingLong(Seen::time).reversed());
-        int added = 0;
-        for (Seen entry : seen) {
-            if (added >= RECENT_LIMIT) {
-                break;
-            }
-            java.util.Optional<GameProfile> profile = server.getProfileCache().get(entry.uuid());
-            if (profile.isPresent()) {
-                found.put(entry.uuid(), new PunishPlayer(entry.uuid(), profile.get().getName(), false, entry.time()));
-                added++;
-            }
+        offline.sort(Comparator.comparingLong(NameIndex.Entry::lastSeen).reversed());
+        for (int i = 0; i < offline.size() && i < RECENT_LIMIT; i++) {
+            NameIndex.Entry entry = offline.get(i);
+            found.put(entry.uuid(), new PunishPlayer(entry.uuid(), entry.name(), false, entry.lastSeen()));
         }
     }
 
-    /** When an offline player was last here (their data file's date); 0 when unknown. */
-    static long lastSeen(MinecraftServer server, UUID player) {
-        java.io.File file = server.getWorldPath(net.minecraft.world.level.storage.LevelResource.PLAYER_DATA_DIR)
-                .resolve(player + ".dat").toFile();
-        return file.isFile() ? file.lastModified() : 0;
+    /** When an offline player was last here ({@link NameIndex}, no file IO); 0 when unknown. */
+    static long lastSeen(UUID player) {
+        return NameIndex.lastSeen(player);
     }
 
     private static int rank(String name, String query) {

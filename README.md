@@ -1093,7 +1093,9 @@ the sections you may use:
   refreshes about every 2 s (light: markers and the picked activity only). Every action is logged with
   who did it.
 - **Players**: search anyone who has joined — with nothing typed, who's online and then the 30 most
-  recently active ("3 h ago") — and open their page. Its tabs, each for staff with its node:
+  recently active ("3 h ago"); offline players need at least 2 letters, and the search waits a quarter second
+  after the last key (1.3.137: names and dates come from an index built once at start, off the server thread,
+  and kept by joins and quits, so searching costs the server no file reads) — and open their page. Its tabs, each for staff with its node:
   - **Punish** (with [BanHammer](https://modrinth.com/mod/banhammer)): **Ban, IP ban, Mute, Warn** —
     permanent or for a while (1h, 1d, 7d, 30d, or any length like `2d12h`) — or **Kick**, with a
     reason and optionally **Silent** (only staff see the chat message); lift active punishments
@@ -1113,16 +1115,59 @@ the sections you may use:
     when they end; give more (amount, duration like `30d` or permanent) or clear them.
 - **Punishments** (`eden_ld.admin.punish.log`): everyone's latest punishments from BanHammer's history
   (`storeAllPunishmentsInHistory`, on by default); a click opens that player's page.
-- **Reports** (`eden_ld.admin.reports`): players' complaints that other mods file through
-  `EdenModerationApi` (Duels_LD: disputed wager duels). The list, newest first — **Open** (with the
-  count) / **Handled** / **All**; each row: #id, category · reference, who filed it, how long ago, Open or
-  Handled. The picked report: who and when, its state (handled by whom, when), the player's text, the
-  mod's **log** (scrolls), a **staff note** (≤ 200 characters, staff only) with **Save note**, and
-  **Mark handled** / **Reopen** (the note is saved with them). Changes are logged with who made them.
-  Online staff with the node get "New report #12 (duels_ld:wager #1042) from Alex. **[Open]**" when one
-  is filed, and "There are 3 open reports. **[Open]**" about 3 seconds after joining while any are
-  open; [Open] runs `/hub reports`. A player may file 5 reports per 10 minutes; the world keeps the
-  newest 2000 (`data/eden_ld/reports.dat`; past that, handled ones older than 90 days go first).
+- **Reports** (`eden_ld.admin.reports`): one queue for everything players send staff — their own **bug
+  reports, complaints about a player, ideas and other** (the hub's «Звернення» tab, the inventory button,
+  `/report [player]`), other mods' reports through `EdenModerationApi.report` (Duels_LD: disputed wager duels) and
+  suggestions through `EdenModerationApi.suggest` (Codex_LD entries, DataRewriter recipes). A report is **New**,
+  **Under review**, **Accepted** or **Rejected** (the last two count as handled). The list (the newest 500 of the
+  filter) filters by state — **To do** (new and under review, with the count), **Needs staff** (open ones where the
+  next move is staff's: nobody answered yet, or the reporter wrote last), **Waiting for player** (staff spoke last),
+  **Mine** (open ones you took), **Closed** — each status on its own, **All** — and by type (every type, bugs, complaints, ideas, other, from mods). The
+  **search** runs on the server over every report, not just the loaded rows: `#128` jumps to that report whatever
+  the filters say; anything else (a name, a word, a bare number) looks in the reporter's and the reported
+  player's names, the reference, the text and the conversation, within the filters. Each row shows #id, the type and
+  reference, who sent it (● when they wrote last), an **age chip** (green under 2 hours, amber under a day, red after;
+  dim once handled) and a **state pill**: **NEEDS STAFF** (blue while new), **WAITING FOR PLAYER** or **CLOSED**
+  (in the status's color). The case: one header (#id and type, the state pill, the status and who set it, who has
+  it with **Take it** / **Release**, when it was filed), then **Reporter** and, for a complaint, **Target**, each with
+  **Profile** (their player page), **Punish** (the page on its Punish tab, with BanHammer rights) and **TP** (to where
+  they were when it was filed). Old complaints that kept only the name find the player in the server's user cache
+  only when filed within the last 37 days (a changed name can't pass to someone else sooner); older ones show the
+  name with no player link. Below scrolls the **conversation**: the player's text, the **Evidence** fold (where the
+  reporter — and for a complaint the reported player — was, the time and Eden's version, for a complaint what the
+  reporter's chat showed, and the mod's log), replies to the player and **private notes** (tinted, staff only), up
+  to 60 messages. Under it one composer with two modes: **Reply to player** (they see it in their tab and get Eden
+  mail; a few **Templates**) with **Send and save**, which sends the reply and the status picked next to it in one
+  step (one mail to the reporter; with nothing typed it saves the status only; a plain reply still takes a new
+  report under review), or **Private note** (**Add note**). What you type is kept **per report** for the session
+  (another case, a player page, an editor, closing the window); it clears only when the server confirms that very
+  send. **Reward** (with `eden_ld.admin.mail`) opens the mail composer addressed to the reporter; **Open in editor**
+  opens a suggestion in its mod's review screen, and Esc there comes back to the report. Every change is logged
+  with who made it, and the reporter hears about a new status or reply by mail.
+  - **No overwrites**: every report has a revision number, raised by each change (staff or the reporter). A save
+    made on an older one is refused — "#128 was changed by Evora first: reloaded" — with the fresh report shown, a
+    line under the composer naming who changed it, and your typed reply and picked status kept, so you check and try
+    again.
+  - **Live**: when someone else changes or files a report, the window learns within a second. The list reloads by
+    itself unless you are typing; then a banner says how many reports changed (**N changed: Refresh**, ⟳ in the
+    header does the same). The sidebar shows the counts (**Reports 4 · 2!**: to do, and in orange how many wait
+    for staff), and so does the hub's Moderation tab badge. A new report shows a pop-up while the window is open;
+    **Alerts** in the header mutes it (kept on this computer, `config/eden_ld/moderation_client.json`). Picking a
+    report or acting on one sends back only that report, not the 500 rows.
+  - **Where the window opens** (from the hub tab): on Reports when you have the node and any are to do, else on
+    the section you last used this session, else on your first one. From a report, Profile / Punish open the player
+    page with **← Back to #128** in the sidebar (also from Punishments → a player, and Reward → Mail), back to the
+    same case with the filters, search and scroll as they were; a sidebar click starts over.
+  - **Small windows**: at comfortable sizes the queue sits beside the case; in a small window (1280×720 at GUI
+    scale 3) the queue and the case each take the full width, with **← Reports** back to the queue.
+  - **Sidebar**: Reports, Players and Punishments on top, then the other pages grouped — Communication (Mail, Mail
+    log, News, Polls), World and groups (Activities, World settings, Guilds, Parties), Server (Customization,
+    Server).
+  Online staff with the node also get "New report #12 … **[Open]**" in chat when one is filed, and a count of open
+  reports about 3 seconds after joining while any are open; [Open] runs `/hub reports` (on a new report:
+  `/hub reports <id>`, which opens the window on that case). A player may file 5 reports
+  per 10 minutes (and have at most 10 open); the world keeps the newest 2000 (`data/eden_ld/reports.dat`; past that,
+  handled ones older than 90 days go first).
 - **Guilds** (`eden_ld.admin.guilds`, 1.3.21): every guild in a list (`[TAG] name` in its color,
   members, leader; ❄ while its bank is frozen), and the picked one in sub-tabs:
   - **Overview**: founded, join mode, message of the day, level and XP (into the level / to the next,
@@ -1130,7 +1175,7 @@ the sections you may use:
     upgrades and what members' Prime adds (without OPAC guild claims: says so), the bank's LC and vault
     tabs bought / the cap, pending applications (name, how long ago), and the guild's **staff log**
     (newest first: when, who, what, and the reason; the newest 200 are kept with the guild).
-  - **Members**: online dot or when they were last here (their player file's date, as Players shows),
+  - **Members**: online dot or when they were last here (from the same index as Players),
     rank, the date they joined (members from before 1.3.21 show "—"), the claims their Prime brings,
     what they took from the bank today (items, LC), and on how many of the current board's quests
     they helped.

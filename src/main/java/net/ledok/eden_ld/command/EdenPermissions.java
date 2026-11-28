@@ -33,7 +33,11 @@ public final class EdenPermissions {
     public static final String GUILDS = "eden_ld.admin.guilds";
     /** {@code /party-admin}. */
     public static final String PARTIES = "eden_ld.admin.parties";
-    /** {@code /dungeons unlock|lock|complete}. */
+    /**
+     * {@code /activities complete|reset|level}, the Moderation window's Activities section and the player page's
+     * Activities tab (area {@code dungeons}), and entering an activity closed for maintenance. The node keeps its old
+     * name; {@code /dungeons unlock|lock} are gone.
+     */
     public static final String DUNGEONS = "eden_ld.admin.dungeons";
     /** {@code /dailies give-rerolls|reset}. */
     public static final String DAILIES = "eden_ld.admin.dailies";

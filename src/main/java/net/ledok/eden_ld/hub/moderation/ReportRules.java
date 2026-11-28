@@ -3,6 +3,7 @@ package net.ledok.eden_ld.hub.moderation;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 
 /**
@@ -44,7 +45,175 @@ public final class ReportRules {
     /** Open reports one player may have from the hub and {@code /report} (other mods' filings aren't counted against it). */
     public static final int MAX_OPEN_PER_REPORTER = 10;
 
+    /** The longest search the Moderation window sends (an id, a name, a few words). */
+    public static final int MAX_QUERY = 64;
+
+    /**
+     * Status filters of the Moderation window, as sent: to do (new and being looked at), each status, everything, and
+     * (1.3.137) Mine (open ones the staff member took), Waiting (needs staff: open ones where the next word is staff's),
+     * Waiting for player (open ones where staff spoke last) and Closed (accepted or rejected).
+     */
+    public static final int TO_DO = 0, ACCEPTED_ONLY = 1, REJECTED_ONLY = 2, ALL = 3, NEW_ONLY = 4, REVIEWING_ONLY = 5,
+            MINE = 6, WAITING = 7, WAITING_PLAYER = 8, CLOSED = 9;
+    /** Kind filters: everything, Eden's four kinds, other mods' reports and suggestions. */
+    public static final int ANY_KIND = 0, KIND_BUG = 1, KIND_COMPLAINT = 2, KIND_IDEA = 3, KIND_OTHER = 4, KIND_MODS = 5;
+    /**
+     * Where a report stands, for the state pill (1.3.137), worked out from its status and thread: nobody has answered
+     * yet, the reporter waits for staff, staff wait for the reporter, closed (accepted or rejected).
+     */
+    public static final int STATE_NEW = 0, STATE_WAITING_STAFF = 1, STATE_WAITING_PLAYER = 2, STATE_CLOSED = 3;
+
+    /** Eden's own kinds, as {@code ReportDesk} names them (written out: ReportDesk needs the game to load). */
+    private static final String BUG = "eden_ld:bug", COMPLAINT = "eden_ld:complaint", IDEA = "eden_ld:idea",
+            OTHER = "eden_ld:other";
+    private static final List<String> PLAYER_KINDS = List.of(BUG, COMPLAINT, IDEA, OTHER);
+
     private ReportRules() {
+    }
+
+    // ---------------------------------------------------------------- the Moderation window's view (1.3.137)
+
+    /** The state pill: see {@link #STATE_NEW}. Notes and system lines don't count as anyone's word. */
+    public static int state(Report report) {
+        if (report.handled()) {
+            return STATE_CLOSED;
+        }
+        boolean staffAnswered = !report.reply.isEmpty();
+        int last = -1;
+        for (Report.Message message : report.messages) {
+            if (message.role() == Report.STAFF) {
+                staffAnswered = true;
+                last = Report.STAFF;
+            } else if (message.role() == Report.PLAYER) {
+                last = Report.PLAYER;
+            }
+        }
+        if (last == Report.STAFF || (last == -1 && staffAnswered)) {
+            return STATE_WAITING_PLAYER;
+        }
+        // Nobody on staff has said anything yet: new until someone takes it under review.
+        return !staffAnswered && report.status == Report.NEW ? STATE_NEW : STATE_WAITING_STAFF;
+    }
+
+    /** Open, and the next move is staff's (new, or the reporter spoke last): the Waiting filter and the «2!» count. */
+    public static boolean waiting(Report report) {
+        int state = state(report);
+        return state == STATE_NEW || state == STATE_WAITING_STAFF;
+    }
+
+    /** Whether the report passes a status filter; {@code me} is the staff member's name (Mine). */
+    public static boolean matchesFilter(int filter, Report report, String me) {
+        return switch (filter) {
+            case TO_DO -> !report.handled();
+            case ACCEPTED_ONLY -> report.status == Report.ACCEPTED;
+            case REJECTED_ONLY -> report.status == Report.REJECTED;
+            case NEW_ONLY -> report.status == Report.NEW;
+            case REVIEWING_ONLY -> report.status == Report.REVIEWING;
+            case MINE -> !report.handled() && !report.assignee.isEmpty() && report.assignee.equalsIgnoreCase(me);
+            case WAITING -> !report.handled() && waiting(report);
+            case WAITING_PLAYER -> state(report) == STATE_WAITING_PLAYER;
+            case CLOSED -> report.handled();
+            default -> true;
+        };
+    }
+
+    public static boolean matchesKind(int kind, Report report) {
+        return switch (kind) {
+            case KIND_BUG -> report.category.equals(BUG);
+            case KIND_COMPLAINT -> report.category.equals(COMPLAINT);
+            case KIND_IDEA -> report.category.equals(IDEA);
+            case KIND_OTHER -> report.category.equals(OTHER);
+            case KIND_MODS -> !PLAYER_KINDS.contains(report.category);
+            default -> true;
+        };
+    }
+
+    /** The search as the server keeps it: trimmed, lower case, cut to {@link #MAX_QUERY}. */
+    public static String query(String typed) {
+        return clip(typed, MAX_QUERY).toLowerCase(Locale.ROOT);
+    }
+
+    /** The id a search names ("128" or "#128"), or -1. */
+    static long idOf(String query) {
+        String digits = query.startsWith("#") ? query.substring(1) : query;
+        if (digits.isEmpty() || digits.length() > 18) {
+            return -1;
+        }
+        for (int i = 0; i < digits.length(); i++) {
+            if (digits.charAt(i) < '0' || digits.charAt(i) > '9') {
+                return -1;
+            }
+        }
+        return Long.parseLong(digits);
+    }
+
+    /**
+     * Whether the report shows in the list (server-side search, 1.3.137). "#128" finds that report whatever the
+     * filters say (staff jump to a case they were told about). Any other search keeps the filters and looks in the
+     * reporter's and the target's names, the reference, the text and the thread; a bare number also finds that id.
+     * {@code query} is already {@link #query normalized}.
+     */
+    public static boolean matches(int filter, int kind, String query, String me, Report report) {
+        if (query.startsWith("#") && query.length() > 1) {
+            return report.id == idOf(query);
+        }
+        if (!query.isEmpty() && report.id == idOf(query)) {
+            return true;
+        }
+        return matchesFilter(filter, report, me) && matchesKind(kind, report) && (query.isEmpty() || contains(report, query));
+    }
+
+    private static boolean contains(Report report, String query) {
+        if (has(report.reporterName, query) || has(report.targetName, query) || has(report.reference, query)
+                || has(report.text, query)) {
+            return true;
+        }
+        for (Report.Message message : report.messages) {
+            if (has(message.text(), query)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean has(String value, String query) {
+        return value != null && value.toLowerCase(Locale.ROOT).contains(query);
+    }
+
+    /**
+     * The edit lock (1.3.137): a staff save made on rev {@code sent} of a report now at {@code report.rev} is stale and
+     * refused, so nobody overwrites a change they haven't seen. A save without a rev ({@code hasRev} false: the
+     * reporter's own actions, other mods' verdicts) is never stale.
+     */
+    public static boolean stale(Report report, boolean hasRev, int sent) {
+        return staleBy(report, hasRev, sent, null) != null;
+    }
+
+    /**
+     * The edit lock for a save by staff member {@code by}: who else changed the report since rev {@code sent}, or null
+     * when the save is fresh. Changes {@code by} made themselves don't count: their second quick action (Take, then
+     * Send before the first answer landed) still carries the rev from before the first one, and refusing it would
+     * name themselves as the conflict. When the recent changes don't reach back to {@code sent} (an old rev, a rev from
+     * the future, or a restart: the list is memory only), any difference is stale, as before.
+     */
+    @org.jetbrains.annotations.Nullable
+    public static String staleBy(Report report, boolean hasRev, int sent, @org.jetbrains.annotations.Nullable String by) {
+        if (!hasRev || sent == report.rev) {
+            return null;
+        }
+        String last = report.changedBy.isEmpty() ? "?" : report.changedBy;
+        int since = report.rev - sent;
+        if (by == null || since < 0 || since > report.recentBy.size()) {
+            return last;
+        }
+        Iterator<String> newest = report.recentBy.descendingIterator();
+        for (int i = 0; i < since; i++) {
+            String changer = newest.next();
+            if (!changer.equals(by)) {
+                return changer.isEmpty() ? "?" : changer;
+            }
+        }
+        return null;
     }
 
     /** Trimmed and cut to {@code max} characters (never splitting a surrogate pair); "" for null. */

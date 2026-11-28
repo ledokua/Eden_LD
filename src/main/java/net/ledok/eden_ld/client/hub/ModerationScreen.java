@@ -69,6 +69,11 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
     /** Room kept free on the right for EMI's item list when EMI is installed. */
     private static final float EMI_ROOM = 130;
     private static final float EMI_FOOTER = 22;
+    /**
+     * Below this scale the window counts as small (1280×720 at GUI scale 3 lands near 0.7): sections with two columns
+     * (Reports) show one at a time, full width ({@link #compact}).
+     */
+    private static final float COMPACT_FIT = 0.85f;
     private static final boolean EMI = net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("emi");
     private static final DateTimeFormatterHolder DATES = new DateTimeFormatterHolder();
     private static final float SLOT = 18;
@@ -96,15 +101,48 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
 
     private enum Section { MAIL, LOG, NEWS, CUSTOMIZATION, ACTIVITIES, PLAYERS, PUNISH_LOG, REPORTS, POLLS, GUILDS, PARTIES, WORLD, SERVER }
 
+    /**
+     * The sidebar (1.3.137): the cases on top — Reports and Players (with the punishment log) — then the other pages
+     * grouped by what they're for: communication, the world and its groups, server administration. The enum's own
+     * order stays the "first allowed section" fallback (Mail for an admin), as before.
+     */
+    private static final List<List<Section>> NAVIGATION = List.of(
+            List.of(Section.REPORTS, Section.PLAYERS, Section.PUNISH_LOG),
+            List.of(Section.MAIL, Section.LOG, Section.NEWS, Section.POLLS),
+            List.of(Section.ACTIVITIES, Section.WORLD, Section.GUILDS, Section.PARTIES),
+            List.of(Section.CUSTOMIZATION, Section.SERVER));
+    private static final List<String> NAVIGATION_GROUPS = List.of("cases", "communication", "world", "server");
+
     /** The window open now (payload handlers update it). */
     @Nullable
     private static ModerationScreen open;
+
+    /**
+     * Reports to do and waiting for staff (1.3.137), from the server's {@code reports_dirty} push (on join and after
+     * every change): the sidebar's «Звернення (4) 2!», the hub tab's badge and the landing rule. Kept while no window
+     * is open.
+     */
+    private static int reportsTodo;
+    private static int reportsWaiting;
+    /** The section last used this session: where the window opens when no report waits (the landing rule). */
+    @Nullable
+    private static Section lastSection;
+
+    /** One step back inside the window (1.3.137): the section, and the report it showed («← до #128»). */
+    private record Back(Section section, long report) {
+    }
 
     private final Screen parent;
     private final Flex root;
     private final Flex main;
     private Section section = Section.MAIL;
+    /** Opened from the hub tab: the landing rule picks the section once the rights are known. */
+    private boolean landing;
+    /** The in-window back stack: Report → player page, Punishments → player page, Reports → reward mail. */
+    private final java.util.ArrayDeque<Back> back = new java.util.ArrayDeque<>();
     private float fit = 1f;
+    /** Whether the last build was the compact layout ({@link #compact}). */
+    private boolean builtCompact;
     @Nullable
     private Dropdown<Long> draftList;
 
@@ -189,6 +227,14 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
     public static void openSection(String name) {
         ClientPlayNetworking.send(HubPayloads.ModOpen.INSTANCE);
         ModerationScreen screen = new ModerationScreen(null);
+        // "reports:<id>" (an [Open] on one report): the server already picked it; the case shows.
+        int colon = name.indexOf(':');
+        if (colon >= 0) {
+            if (name.substring(0, colon).equalsIgnoreCase("reports")) {
+                ReportsSection.focusCase();
+            }
+            name = name.substring(0, colon);
+        }
         for (Section candidate : Section.values()) {
             if (candidate.name().equalsIgnoreCase(name)) {
                 screen.section = candidate;
@@ -198,10 +244,61 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
         screen.requestSection();
     }
 
-    /** From the hub's Moderation tab. */
+    /**
+     * Back on the Reports section after a mod's suggestion editor (see {@link ModerationReturn}); the server still has
+     * the report picked. {@code parent} is where Esc goes from here (null: the game).
+     */
+    static void openReportsFrom(@Nullable Screen parent) {
+        ClientPlayNetworking.send(HubPayloads.ModOpen.INSTANCE);
+        ModerationScreen screen = new ModerationScreen(parent);
+        screen.section = Section.REPORTS;
+        // The case shows (a small window shows it instead of the queue).
+        ReportsSection.focusCase();
+        Minecraft.getInstance().setScreen(screen);
+        screen.reports.request();
+    }
+
+    /** From the hub's Moderation tab: where it opens follows the landing rule ({@link #land}). */
     public static void openFrom(Screen parent) {
         ClientPlayNetworking.send(HubPayloads.ModOpen.INSTANCE);
-        Minecraft.getInstance().setScreen(new ModerationScreen(parent));
+        ModerationScreen screen = new ModerationScreen(parent);
+        screen.landing = true;
+        Minecraft.getInstance().setScreen(screen);
+    }
+
+    /** Reports to do (the hub's Moderation tab badge); 0 until the server said. */
+    public static int reportsTodo() {
+        return reportsTodo;
+    }
+
+    /** The counts as the server last sent them (the push): the open window's sidebar follows. */
+    static void reportCounts(int todo, int waiting) {
+        if (storeCounts(todo, waiting) && open != null) {
+            open.rebuild();
+        }
+    }
+
+    /** Keeps the counts without rebuilding (the Reports section's own data: its rebuild follows); true when changed. */
+    static boolean storeCounts(int todo, int waiting) {
+        if (todo == reportsTodo && waiting == reportsWaiting) {
+            return false;
+        }
+        reportsTodo = Math.max(0, todo);
+        reportsWaiting = Math.max(0, waiting);
+        return true;
+    }
+
+    /** Left the server: the counts and the last section were that server's. */
+    static void resetSession() {
+        reportsTodo = 0;
+        reportsWaiting = 0;
+        lastSection = null;
+        ReportsSection.resetSession();
+    }
+
+    /** A small window: two-column sections show one column at a time (Reports: the queue or the case). */
+    boolean compact() {
+        return fit < COMPACT_FIT;
     }
 
     @Override
@@ -219,6 +316,11 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
         // Leave room for EMI's item list and bottom search bar.
         placement(Placement.Screen.center().scale(fit).offset(-room / 2, -footer / 2));
         open = this;
+        // Resized across the compact line (window, F11, GUI scale): the layout reflows; drafts, pick and scroll stay.
+        boolean small = compact();
+        if (small != builtCompact) {
+            rebuild();
+        }
     }
 
     /** A staff window, not an inventory: the inventory key (E) doesn't close it — Esc does. */
@@ -271,6 +373,9 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
         customization.tick();
         // The live poll runs only while the section shows (and stops with the window).
         activities.tick(section == Section.ACTIVITIES);
+        if (section == Section.REPORTS) {
+            reports.tick();
+        }
         if (section == Section.WORLD) {
             world.tick();
         }
@@ -319,7 +424,12 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
             // Opened on a player (the chat's "Moderate"): their page, now that their tabs are known.
             java.util.UUID player = screen.pendingPlayer;
             screen.pendingPlayer = null;
+            // The start section was never shown (and may not be allowed): no «← back» to it.
+            screen.section = Section.PLAYERS;
             screen.openPlayer(player, screen.pendingName);
+            return;
+        }
+        if (first && screen.landing && screen.land()) {
             return;
         }
         if (first && !screen.allowed(screen.section)) {
@@ -370,6 +480,10 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
     }
 
     public static void onAdminData(HubPayloads.AdminData data) {
+        if (data.area().equals(net.ledok.eden_ld.hub.moderation.ReportDesk.DIRTY_AREA)) {
+            onReportsDirty(data.data());
+            return;
+        }
         if (open == null) {
             return;
         }
@@ -407,6 +521,33 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
         } else if (open.section == Section.PLAYERS) {
             open.punish.onAdminData(data);
         }
+    }
+
+    /**
+     * The server's report push (1.3.137): the counts always (sidebar, hub tab); with the window open, new-report toasts
+     * and the Reports section's reload or "updates" banner.
+     */
+    private static void onReportsDirty(net.minecraft.nbt.CompoundTag push) {
+        ModerationScreen screen = open;
+        if (screen == null) {
+            reportCounts(push.getInt("todo"), push.getInt("waiting"));
+            return;
+        }
+        ReportsSection.toasts(screen, push);
+        boolean showing = screen.section == Section.REPORTS;
+        boolean banner = screen.reports.onDirty(push, showing, screen.typing());
+        boolean counts = push.getInt("todo") != reportsTodo || push.getInt("waiting") != reportsWaiting;
+        // New counts rebuild the window by themselves (the sidebar); otherwise only a new banner needs it.
+        reportCounts(push.getInt("todo"), push.getInt("waiting"));
+        if (banner && !counts) {
+            screen.rebuild();
+        }
+    }
+
+    /** Whether a text field has the focus (a push then shows a banner instead of reloading under the typing). */
+    private boolean typing() {
+        return input() != null && (input().focusedNode() instanceof TextField
+                || input().focusedNode() instanceof net.ledok.vectorlib.client.canvas.widget.TextArea);
     }
 
     /** The Activities section's live poll answer (markers, the picked activity's status and history). */
@@ -455,6 +596,7 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
     void rebuild() {
         // A push (a new report, a poll's votes) rebuilds the section: the field being typed in stays focused (#40).
         TypingKeeper.Snapshot typing = TypingKeeper.take(input() != null ? input().focusedNode() : null, root);
+        builtCompact = compact();
         root.clear();
         root.item(sidebar());
         main.clear();
@@ -514,11 +656,81 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
         }
     }
 
-    /** From the punishment log: that player's page in the Players section. */
+    /**
+     * That player's page in the Players section (from the punishment log, a report). The section it came from goes on
+     * the back stack, so «← до #128» returns there.
+     */
     void openPlayer(java.util.UUID player, String name) {
+        remember();
         section = Section.PLAYERS;
         punish.showPlayer(player, name);
         rebuild();
+    }
+
+    /** As {@link #openPlayer}, on the player page's Punish tab (a report's «Покарати»). */
+    void openPlayerToPunish(java.util.UUID player, String name) {
+        punish.preferTab(PunishSection.PUNISH);
+        openPlayer(player, name);
+    }
+
+    /** Whether this staff member has the Players section (a report's Profile button). */
+    boolean mayOpenPlayers() {
+        return allowed(Section.PLAYERS);
+    }
+
+    /** Whether the player page has the Punish tab for this staff member (BanHammer rights). */
+    boolean mayPunish() {
+        return allowed(Section.PLAYERS) && (staff() & HomeData.STAFF_PUNISH) != 0;
+    }
+
+    /** The open section (and its report) onto the back stack, before going elsewhere inside the window. */
+    private void remember() {
+        if (section == Section.PLAYERS) {
+            return;
+        }
+        Back here = new Back(section, section == Section.REPORTS ? reports.shownId() : -1);
+        if (!here.equals(back.peek())) {
+            back.push(here);
+        }
+        while (back.size() > 8) {
+            back.removeLast();
+        }
+    }
+
+    /** «← до #128»: the section (and report) the admin came from. */
+    private void goBack() {
+        Back previous = back.poll();
+        // Skip sections this staff member may not open (rights can change while the window is open).
+        while (previous != null && !allowed(previous.section())) {
+            previous = back.poll();
+        }
+        if (previous == null) {
+            return;
+        }
+        if (previous.section() == Section.REPORTS && previous.report() >= 0) {
+            // The server's view still has the report picked (filters and search too); asked again in case a search
+            // moved it. The case shows, with its draft.
+            reports.showCase(previous.report());
+        }
+        show(previous.section());
+    }
+
+    /**
+     * The landing rule (LeDok's decision 6): Reports when this staff member has them and any are to do, else the
+     * section last used this session, else the first allowed one (the caller's fallback). True when it picked one.
+     */
+    private boolean land() {
+        Section target = null;
+        if (allowed(Section.REPORTS) && reportsTodo > 0) {
+            target = Section.REPORTS;
+        } else if (lastSection != null && allowed(lastSection)) {
+            target = lastSection;
+        }
+        if (target == null) {
+            return false;
+        }
+        show(target);
+        return true;
     }
 
     /** Whether this staff member may write mail (the Reports section's «Нагородити»). */
@@ -542,6 +754,7 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
         reward.setBody(reward.defaultLanguage, body);
         draft = reward;
         changed();
+        remember();
         show(Section.MAIL);
     }
 
@@ -567,6 +780,7 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
     private void show(Section target) {
         saveNow();
         section = target;
+        lastSection = target;
         requestSection();
         rebuild();
     }
@@ -595,20 +809,38 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
         side.background(r -> Shapes.rect(0, 0, r.width(), r.height()).fill(PANEL));
         side.item(text(Component.translatable("gui.eden_ld.moderation.title"), TEXT));
         var sections = Flex.column().gap(3);
-        // Only what this staff member may use.
-        for (Section target : Section.values()) {
-            if (!allowed(target)) {
-                continue;
+        // Only what this staff member may use, in groups (a group's label only when another group came before).
+        for (int group = 0; group < NAVIGATION.size(); group++) {
+            boolean labeled = false;
+            for (Section target : NAVIGATION.get(group)) {
+                if (!allowed(target)) {
+                    continue;
+                }
+                if (!labeled) {
+                    labeled = true;
+                    if (!sections.children().isEmpty()) {
+                        sections.item(gap(2));
+                        sections.item(TextNode.of(Component.translatable("gui.eden_ld.moderation.group."
+                                        + NAVIGATION_GROUPS.get(group))).color(DIM).shadow(false).scale(0.75f)
+                                .maxWidth((int) (SIDEBAR - 18)).ellipsis(true));
+                    }
+                }
+                sections.item(sectionButton(target));
             }
-            if ((target == Section.PLAYERS || target == Section.NEWS || target == Section.GUILDS)
-                    && !sections.children().isEmpty()) {
-                sections.item(gap(6));
-            }
-            sections.item(sectionButton(target));
         }
         ScrollPanel nav = HubScroll.panel("mod/navigation", SIDEBAR - 12, 100, sections);
         nav.sizing(Sizing.fill(), Sizing.expand());
         side.item(nav);
+        Back previous = back.peek();
+        if (previous != null) {
+            Component label = previous.section() == Section.REPORTS && previous.report() >= 0
+                    ? Component.translatable("gui.eden_ld.moderation.back_to_report", previous.report())
+                    : Component.translatable("gui.eden_ld.moderation.back_to", Component.translatable(
+                    "gui.eden_ld.moderation.section." + previous.section().name().toLowerCase(Locale.ROOT)));
+            Button backButton = new Button(SIDEBAR - 12, 14, label, this::goBack);
+            backButton.sizing(Sizing.fixed(SIDEBAR - 12), Sizing.fixed(14));
+            side.item(backButton);
+        }
         side.item(small(parent == null ? "gui.eden_ld.hub.close" : "gui.eden_ld.moderation.back",
                 SIDEBAR - 12, this::onClose));
         return side;
@@ -617,9 +849,20 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
     private Button sectionButton(Section target) {
         Button button = new Button(SIDEBAR - 18, 16,
                 Component.translatable("gui.eden_ld.moderation.section." + target.name().toLowerCase(Locale.ROOT)),
-                () -> show(target));
+                () -> {
+                    // A sidebar click starts over: the back stack is for steps inside a case.
+                    back.clear();
+                    show(target);
+                });
         if (target == section) {
             button.style(SELECTED);
+        }
+        if (target == Section.REPORTS && reportsTodo > 0) {
+            // «Звернення (4) 2!»: to do, and in a bright color how many wait for staff.
+            button.secondary(reportsWaiting > 0 ? Component.literal(reportsTodo + " · " + reportsWaiting + "!")
+                    : Component.literal(String.valueOf(reportsTodo)));
+            button.secondaryColor(reportsWaiting > 0 ? 0xFFF0A040 : DIM);
+            button.tooltip(Component.translatable("gui.eden_ld.moderation.reports.counts", reportsTodo, reportsWaiting));
         }
         return button;
     }
