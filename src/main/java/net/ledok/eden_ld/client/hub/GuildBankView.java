@@ -14,6 +14,7 @@ import net.ledok.eden_ld.hub.HubPayloads.RankRightsView;
 import net.ledok.eden_ld.hub.guild.GuildBank;
 import net.ledok.eden_ld.hub.guild.GuildRank;
 import net.ledok.vectorlib.client.canvas.CanvasGroup;
+import net.ledok.vectorlib.client.canvas.CanvasNode;
 import net.ledok.vectorlib.client.canvas.CanvasRenderContext;
 import net.ledok.vectorlib.client.canvas.Interactive;
 import net.ledok.vectorlib.client.canvas.ItemStackNode;
@@ -50,10 +51,8 @@ import java.util.Locale;
 import java.util.function.Supplier;
 
 /**
- * The Guild tab's bank sub-view: balance, vault tabs and upgrades (left), the viewed vault tab
- * over the player's inventory (center), plus a log dialog and the leader's permissions dialog.
- * Items move by server-side clicks only (left = stack, right or shift = one item); every action
- * is answered with fresh {@link BankData}, which rebuilds the view.
+ * The guild's balance, vault access, upgrades and item storage. Item transfers are sent to the
+ * server and its {@link BankData} pushes refresh the open view.
  */
 final class GuildBankView {
 
@@ -61,6 +60,8 @@ final class GuildBankView {
     private static final float GRID = SLOT * 9;
     private static final float GAP = 8;
     private static final float LANE = 6;
+    private static final float PANEL_PADDING = 6;
+    private static final float STORAGE_CARD = GRID + 2 * PANEL_PADDING;
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm");
 
     /** Vault tab the player looks at (-1 = none chosen yet); survives rebuilds and sub-view switches. */
@@ -120,22 +121,12 @@ final class GuildBankView {
         if (lastScreen.get() != screen) {
             logWindow = null;
             logList = null;
-        }
-        if (lastScreen.get() != screen) {
             request(screen, viewedTab);
         }
-        float leftWidth = width - GRID - GAP;
         BankData bank = HubState.bankData;
-        Flex left = Flex.column().gap(5);
-        left.sizing(Sizing.fixed(leftWidth), Sizing.fill());
-        Flex top = Flex.row().gap(3).alignItems(Align.CENTER);
-        top.sizing(Sizing.fill(), Sizing.fixed(14));
-        left.item(top);
-        container.item(left);
-
         if (bank == null) {
             Flex center = Flex.column().justify(Justify.CENTER).alignItems(Align.CENTER);
-            center.sizing(Sizing.fixed(GRID), Sizing.fill());
+            center.sizing(Sizing.fill(), Sizing.fill());
             center.item(EdenParchment.text(Component.translatable("gui.eden_ld.hub.home.loading"),
                     EdenParchment.INK_DIM));
             container.item(center);
@@ -158,25 +149,13 @@ final class GuildBankView {
 
         // Leader and vice-leader: purchases and the permissions editor.
         boolean leader = bank.myRank() >= GuildRank.VICE_LEADER.level;
-        Button log = EdenParchment.fitButton(tr("bank.log"), 34, 14, () -> openLog(screen));
-        log.id(HubSpotlights.GUILD_BANK_LOG);
-        Button permissions = leader
-                ? EdenParchment.fitButton(tr("bank.permissions"), 50, 14, () -> openPermissions(screen, bank)) : null;
-        // The open storage tab's status leads the row (the vault and inventory need the right column's height).
-        float buttons = log.bounds().width() + (permissions == null ? 0 : permissions.bounds().width() + 3);
-        Label status = tabStatus(bank, leftWidth - buttons - 6);
-        if (status != null) {
-            top.item(status);
-        }
-        top.spacer();
-        top.item(log);
-        if (permissions != null) {
-            top.item(permissions);
-        }
-        left.item(balanceBox(bank, leftWidth - 8));
-        left.item(tabsBox(screen, bank, leftWidth - 8, leader));
-        left.item(upgradesBox(screen, bank, leftWidth - 10, leader));
-        container.item(centerColumn(bank));
+        float wideStorageWidth = 2 * STORAGE_CARD + GAP + LANE;
+        boolean sideBySide = width >= 220 + GAP + wideStorageWidth;
+        float minStorageWidth = sideBySide ? wideStorageWidth : STORAGE_CARD + LANE;
+        float controlsWidth = Math.min(sideBySide ? 318 : 262, width - minStorageWidth - GAP);
+        container.gap(GAP);
+        container.item(bankControls(screen, bank, controlsWidth, leader));
+        container.item(storagePane(bank, width - controlsWidth - GAP, sideBySide));
 
         if (logWindow != null && logList != null) {
             fillLog(logList, bank, logRowWidth(logWindow));
@@ -187,30 +166,61 @@ final class GuildBankView {
         }
     }
 
+    private static Flex bankControls(HubScreen screen, BankData bank, float width, boolean leader) {
+        Flex left = Flex.column().gap(5);
+        left.sizing(Sizing.fixed(width), Sizing.fill());
+        Flex sections = Flex.column().gap(5);
+        sections.sizing(Sizing.fill(), Sizing.content());
+        float inner = width - LANE - 2 * PANEL_PADDING;
+        sections.item(balanceBox(bank, inner));
+        sections.item(tabsBox(screen, bank, inner, leader));
+        sections.item(upgradesBox(screen, bank, inner, leader));
+        ScrollPanel scroll = HubScroll.panel("guild/bank_controls", width, 100, sections);
+        scroll.sizing(Sizing.fill(), Sizing.expand());
+
+        Flex tools = Flex.row().gap(4).alignItems(Align.CENTER);
+        tools.sizing(Sizing.fill(), Sizing.content());
+        Button log = EdenParchment.fitButton(tr("bank.log"), 34, 16, () -> openLog(screen));
+        log.id(HubSpotlights.GUILD_BANK_LOG);
+        tools.item(log);
+        Button upgrades = EdenParchment.fitButton(tr("bank.upgrades"), 56, 16, () -> scroll.scrollTo(Float.MAX_VALUE));
+        upgrades.id(HubSpotlights.GUILD_BANK_UPGRADES);
+        tools.item(upgrades);
+        if (leader) {
+            tools.item(EdenParchment.fitButton(tr("bank.permissions"), 50, 16, () -> openPermissions(screen, bank)));
+        }
+        left.item(tools);
+        left.item(scroll);
+        return left;
+    }
+
     // ---------------------------------------------------------------- balance
 
     private static Flex balanceBox(BankData bank, float inner) {
-        Flex box = Flex.column().gap(3).padding(Insets.of(4, 4, 4, 4));
+        Flex box = Flex.column().gap(4).padding(PANEL_PADDING);
         box.id(HubSpotlights.GUILD_BANK_BALANCE);
         box.sizing(Sizing.fill(), Sizing.content());
         box.background(EdenParchment.framed(EdenParchment.ROW_BG, EdenParchment.HAIRLINE));
 
-        // One line each: big balances side by side would run out of the box.
-        Label balance = Label.of(inner, tr("bank.balance", bank.balance()));
-        balance.color(EdenParchment.INK);
-        balance.tooltipWhenCut(true);
+        Component balanceText = tr("bank.balance", bank.balance());
+        var balance = EdenParchment.text(balanceText, EdenParchment.INK, (int) inner).scale(1.16f).ellipsis(true);
+        balance.tooltip(balanceText);
         box.item(balance);
         if (bank.myBalance() >= 0) {
             // What the player can deposit, right above the field they type it into.
             Label mine = Label.of(inner, tr("bank.my_balance", bank.myBalance()));
-            mine.color(EdenParchment.INK_DIM);
+            mine.color(EdenParchment.INK_MID);
             mine.tooltipWhenCut(true);
             box.item(mine);
         }
-        if (!bank.economy()) {
-            box.item(EdenParchment.text(tr("bank.no_economy"), EdenParchment.DANGER));
-        }
         Component frozen = frozenText();
+        Component withdrawLimit = bank.lcLeft() < 0 ? tr("bank.withdraw_unlimited")
+                : bank.lcLeft() == 0 ? tr("bank.withdraw_none") : tr("bank.withdraw_left", bank.lcLeft());
+        if (bank.economy() && frozen == null) {
+            box.item(EdenParchment.text(withdrawLimit, bank.lcLeft() == 0 ? EdenParchment.WARN : EdenParchment.INK_MID, (int) inner));
+        } else if (!bank.economy()) {
+            box.item(EdenParchment.text(tr("bank.no_economy"), EdenParchment.DANGER, (int) inner));
+        }
         if (frozen != null) {
             box.item(EdenParchment.text(frozen, EdenParchment.DANGER, (int) inner));
         }
@@ -233,10 +243,7 @@ final class GuildBankView {
         Button withdraw = EdenParchment.fitButton(tr("bank.withdraw"), 40, 16, () -> sendLc(Action.WITHDRAW_LC));
         withdraw.enabled(bank.economy() && bank.lcLeft() != 0 && frozen == null);
         withdraw.tooltip(!bank.economy() ? tr("bank.no_economy")
-                : frozen != null ? frozen
-                : bank.lcLeft() < 0 ? tr("bank.withdraw_unlimited")
-                : bank.lcLeft() == 0 ? tr("bank.withdraw_none")
-                : tr("bank.withdraw_left", bank.lcLeft()));
+                : frozen != null ? frozen : withdrawLimit);
         row.item(withdraw);
         box.item(row);
 
@@ -264,19 +271,19 @@ final class GuildBankView {
     // ---------------------------------------------------------------- tabs
 
     private static Flex tabsBox(HubScreen screen, BankData bank, float inner, boolean leader) {
-        Flex box = Flex.column().gap(3).padding(Insets.of(4, 4, 4, 4));
+        Flex box = Flex.column().gap(3).padding(PANEL_PADDING);
         box.id(HubSpotlights.GUILD_BANK_TABS);
-        box.sizing(Sizing.fill(), Sizing.expand());
-        box.background(EdenParchment.framed(EdenParchment.ROW_BG, EdenParchment.HAIRLINE));
+        box.sizing(Sizing.fill(), Sizing.content());
+        box.background(EdenParchment.framed(EdenParchment.ROW_BG_ALT, EdenParchment.HAIRLINE));
 
         Flex header = Flex.row().gap(3).alignItems(Align.CENTER);
         header.sizing(Sizing.fixed(inner), Sizing.content());
-        header.item(EdenParchment.text(tr("bank.tabs"), EdenParchment.INK_MID));
+        header.item(EdenParchment.text(tr("bank.tabs"), EdenParchment.INK));
         header.spacer();
         long cost = bank.nextTabCost();
         if (leader && cost >= 0) {
             int number = bank.tabs().size() + 1;
-            Button buy = EdenParchment.fitButton(tr("bank.buy_tab", cost), 40, 12,
+            Button buy = EdenParchment.fitButton(tr("bank.buy_tab", cost), 40, 14,
                     () -> confirm(screen, tr("bank.confirm_buy_tab", number, cost), tr("bank.buy"),
                             () -> send(BankAction.of(Action.BUY_TAB))));
             buy.enabled(bank.balance() >= cost && frozenText() == null);
@@ -289,34 +296,31 @@ final class GuildBankView {
         }
         box.item(header);
 
-        if (bank.tabs().isEmpty()) {
-            return box;
-        }
-        float cell = (inner - LANE - 4) / 3;
-        Grid grid = Grid.of(3).gap(2).cell(cell, 13);
         for (int i = 0; i < bank.tabs().size(); i++) {
             BankTab tab = bank.tabs().get(i);
             int index = i;
-            Button button = new Button(cell, 13, tabName(index, tab), () -> {
+            Component name = tabName(index, tab);
+            Component access = tr("bank.access." + tab.access());
+            Button button = new Button(inner, 16, name, () -> {
                 if (index != viewedTab) {
                     viewedTab = index;
                     request(screen, index);
                     screen.onGuildData();
                 }
             });
-            button.tooltipWhenCut(true);
+            button.secondary(access);
+            button.secondaryColor(EdenParchment.INK_MID);
             if (index == viewedTab) {
                 button.style(EdenParchment.TAB_ACTIVE);
             }
             if (tab.access() <= GuildBank.Access.NONE.ordinal()) {
                 button.enabled(false);
-                button.tooltip(tr("bank.tab_no_access"));
+                button.tooltip(name, tr("bank.tab_no_access"));
+            } else {
+                button.tooltipWhenCut(true);
             }
-            grid.item(button);
+            box.item(button);
         }
-        ScrollPanel panel = HubScroll.panel("guild/bank_tabs", inner, 40, grid);
-        panel.sizing(Sizing.fixed(inner), Sizing.expand());
-        box.item(panel);
         return box;
     }
 
@@ -331,22 +335,20 @@ final class GuildBankView {
     // ---------------------------------------------------------------- upgrades
 
     private static Flex upgradesBox(HubScreen screen, BankData bank, float inner, boolean leader) {
-        Flex box = Flex.column().gap(3).padding(Insets.of(4, 5, 4, 5));
-        box.id(HubSpotlights.GUILD_BANK_UPGRADES);
+        Flex box = Flex.column().gap(5).padding(PANEL_PADDING);
         box.sizing(Sizing.fill(), Sizing.content());
         box.background(EdenParchment.framed(EdenParchment.ROW_BG_ALT, EdenParchment.HAIRLINE));
+        box.item(EdenParchment.text(tr("bank.upgrades"), EdenParchment.INK));
 
-        // The rows stop short of the frame so the Buy buttons sit clear of it.
-        float rowWidth = inner - 6;
         long memberCost = bank.nextMemberCost();
-        box.item(upgradeRow(bank, rowWidth, leader,
+        box.item(upgradeRow(bank, inner, leader,
                 tr("bank.members_upgrade", bank.memberLevel() * bank.memberStep()),
                 memberCost < 0 ? tr("bank.maxed") : tr("bank.next_members", bank.memberStep(), memberCost),
                 memberCost, () -> confirm(screen, tr("bank.confirm_members", bank.memberStep(), memberCost),
                         tr("bank.buy"), () -> send(BankAction.of(Action.BUY_MEMBERS)))));
 
         long claimCost = bank.nextClaimCost();
-        box.item(upgradeRow(bank, rowWidth, leader,
+        box.item(upgradeRow(bank, inner, leader,
                 tr("bank.claims_upgrade", bank.claimLevel(), bank.claimStep()),
                 claimCost < 0 ? tr("bank.maxed") : tr("bank.next_claims", claimCost),
                 claimCost, () -> confirm(screen, tr("bank.confirm_claims", bank.claimLevel() + 1, claimCost),
@@ -418,16 +420,22 @@ final class GuildBankView {
         return status;
     }
 
-    private static Flex centerColumn(BankData bank) {
-        // The vault, then the player's inventory and hotbar: 6 + 3 + 1 rows, which just fit the smallest hub
-        // under the Guild header (the open tab's status sits in the left column's top row).
-        Flex column = Flex.column();
-        column.sizing(Sizing.fixed(GRID), Sizing.fill());
+    private static Flex storagePane(BankData bank, float width, boolean sideBySide) {
         BankTab tab = viewedTab >= 0 && viewedTab < bank.tabs().size() ? bank.tabs().get(viewedTab) : null;
         int access = tab == null ? 0 : tab.access();
         boolean shown = tab != null && access >= GuildBank.Access.VIEW.ordinal() && bank.viewTab() == viewedTab
                 && bank.contents().size() >= GuildBank.TAB_SIZE;
+        Flex storage = sideBySide ? Flex.row().alignItems(Align.STRETCH) : Flex.column();
+        storage.gap(GAP).sizing(Sizing.fill(), Sizing.content());
 
+        Flex vaultCard = storageCard(sideBySide);
+        if (sideBySide) {
+            vaultCard.item(EdenParchment.text(tr("bank.vault"), EdenParchment.INK, (int) GRID));
+        }
+        Label status = tabStatus(bank, GRID);
+        if (status != null) {
+            vaultCard.item(status);
+        }
         if (shown) {
             Component frozen = frozenText();
             boolean canTake = access == GuildBank.Access.WITHDRAW.ordinal() && tab.itemsLeft() != 0 && frozen == null;
@@ -448,23 +456,32 @@ final class GuildBankView {
                 }
                 vault.item(node);
             }
-            column.item(vault);
+            vaultCard.item(vault);
             // A stack dragged here from the inventory goes in whole (where the player may deposit).
             boolean deposit = access >= GuildBank.Access.DEPOSIT.ordinal();
             dropZone(vault, drag -> !drag.fromVault() && deposit, drag -> drag.move().accept(0));
         } else {
             Component message = bank.tabs().isEmpty() ? tr("bank.no_tabs")
-                    : tab != null && access < GuildBank.Access.VIEW.ordinal() ? tr("bank.no_view")
+                    : tab == null ? tr("bank.no_access")
+                    : access < GuildBank.Access.VIEW.ordinal() ? tr("bank.no_view")
                     : Component.translatable("gui.eden_ld.hub.home.loading");
             Flex box = Flex.column().justify(Justify.CENTER).alignItems(Align.CENTER).padding(Insets.of(6, 8, 6, 8));
             box.sizing(Sizing.fixed(GRID), Sizing.fixed(SLOT * 6));
             box.background(EdenParchment.framed(EdenParchment.ROW_BG, EdenParchment.HAIRLINE));
             box.item(EdenParchment.text(message, EdenParchment.INK_DIM, (int) GRID - 16));
-            column.item(box);
+            vaultCard.item(box);
         }
+        storage.item(vaultCard);
 
         boolean canPut = shown && access >= GuildBank.Access.DEPOSIT.ordinal();
-        column.item(EdenParchment.spacer(3));
+        Flex inventoryCard = storageCard(sideBySide);
+        if (sideBySide) {
+            inventoryCard.item(EdenParchment.text(tr("bank.inventory"), EdenParchment.INK, (int) GRID));
+            // Align the first inventory row with the first vault row when the vault has a status line.
+            if (status != null) {
+                inventoryCard.item(EdenParchment.spacer(status.bounds().height()));
+            }
+        }
         Flex inventory = Flex.column().gap(2);
         inventory.id(HubSpotlights.GUILD_BANK_INVENTORY);
         Grid main = Grid.of(9).cell(SLOT, SLOT);
@@ -477,10 +494,31 @@ final class GuildBankView {
             hotbar.item(inventorySlot(i, canPut));
         }
         inventory.item(hotbar);
-        column.item(inventory);
+        inventoryCard.item(inventory);
+        storage.item(inventoryCard);
         // A stack dragged here from the vault comes out whole (the server keeps to today's limit).
         dropZone(inventory, BankDrag::fromVault, drag -> drag.move().accept(0));
-        return column;
+
+        ScrollPanel panel = HubScroll.panel(sideBySide ? "guild/bank_storage_wide" : "guild/bank_storage", width, 100, storage);
+        panel.sizing(Sizing.fill(), Sizing.expand());
+        Flex pane = Flex.column().gap(5);
+        pane.sizing(Sizing.fixed(width), Sizing.fill());
+        if (!sideBySide) {
+            // Keep both destinations visible when the grids are stacked in the scrolling pane.
+            Flex shortcuts = Flex.row().gap(4);
+            shortcuts.item(EdenParchment.fitButton(tr("bank.vault"), 44, 16, () -> panel.scrollTo(0)));
+            shortcuts.item(EdenParchment.fitButton(tr("bank.inventory"), 70, 16, () -> panel.scrollTo(Float.MAX_VALUE)));
+            pane.item(shortcuts);
+        }
+        pane.item(panel);
+        return pane;
+    }
+
+    private static Flex storageCard(boolean sideBySide) {
+        Flex card = Flex.column().gap(5).padding(PANEL_PADDING).alignItems(Align.CENTER);
+        card.sizing(sideBySide ? Sizing.expand() : Sizing.fill(), Sizing.content());
+        card.background(EdenParchment.framed(EdenParchment.ROW_BG_ALT, EdenParchment.HAIRLINE));
+        return card;
     }
 
     /** A stack picked up from a slot: from the vault or the inventory, and how to move it ({@code 0} = all of it). */
@@ -488,7 +526,7 @@ final class GuildBankView {
     }
 
     /** Takes stacks dragged from the other grid, outlined in the accent while one would land here. */
-    private static void dropZone(net.ledok.vectorlib.client.canvas.CanvasNode zone,
+    private static void dropZone(CanvasNode zone,
                                  java.util.function.Predicate<BankDrag> accepts,
                                  java.util.function.Consumer<BankDrag> drop) {
         net.ledok.vectorlib.client.canvas.DragDrop.zone(zone, payload -> payload instanceof BankDrag drag && accepts.test(drag),
@@ -720,15 +758,18 @@ final class GuildBankView {
         LocalDate today = LocalDate.now();
         for (int i = bank.log().size() - 1; i >= 0; i--) {
             BankLog entry = bank.log().get(i);
-            Flex row = Flex.row().gap(3);
+            Flex row = Flex.row().gap(5).padding(Insets.of(3, 4, 3, 4));
+            row.sizing(Sizing.fixed(rowWidth), Sizing.content());
+            row.backgroundFill(i % 2 == 0 ? EdenParchment.ROW_BG : EdenParchment.ROW_BG_ALT);
             LocalDateTime time = LocalDateTime.ofInstant(Instant.ofEpochMilli(entry.time()), ZoneId.systemDefault());
-            Label stamp = Label.of(26, time.toLocalDate().equals(today) ? time.format(TIME) : HubDates.dayMonth(time));
-            stamp.color(EdenParchment.INK_DIM);
+            Label stamp = Label.of(38, time.toLocalDate().equals(today) ? time.format(TIME) : HubDates.dayMonth(time));
+            stamp.color(EdenParchment.INK_MID);
+            stamp.tooltipWhenCut(true);
             row.item(stamp);
-            float textWidth = rowWidth - 26 - 3;
+            float textWidth = rowWidth - row.padding().horizontal() - stamp.bounds().width() - row.gap();
             if (!entry.stack().isEmpty()) {
                 row.item(ItemStackNode.of(entry.stack(), 0, 0, 9).decorations(false));
-                textWidth -= 12;
+                textWidth -= 9 + row.gap();
             }
             row.item(EdenParchment.text(logText(bank, entry), EdenParchment.INK, (int) textWidth));
             list.item(row);
@@ -807,8 +848,10 @@ final class GuildBankView {
 
         List<Runnable> commits = new ArrayList<>();
         Flex body = Flex.column().gap(3);
-        if (!bank.tabs().isEmpty()) {
-            body.item(EdenParchment.text(tr("bank.tab_names"), EdenParchment.INK_MID));
+        Flex names = Flex.column().gap(3);
+        boolean hasTabs = !bank.tabs().isEmpty();
+        if (hasTabs) {
+            names.item(EdenParchment.text(tr("bank.tab_names"), EdenParchment.INK));
             for (int t = 0; t < bank.tabs().size(); t++) {
                 BankTab tab = bank.tabs().get(t);
                 int index = t;
@@ -821,7 +864,7 @@ final class GuildBankView {
                 name.maxLength(16);
                 name.hint(tr("bank.tab_default", t + 1).getString());
                 row.item(name);
-                body.item(row);
+                names.item(row);
                 commits.add(() -> {
                     String text = name.text().trim();
                     if (!text.equals(tab.name())) {
@@ -850,7 +893,7 @@ final class GuildBankView {
                 }
             });
 
-            if (!bank.tabs().isEmpty()) {
+            if (hasTabs) {
                 Flex columns = Flex.row().gap(4);
                 columns.item(dimLabel(100, tr("bank.col_tab")));
                 columns.item(dimLabel(110, tr("bank.col_access")));
@@ -907,17 +950,24 @@ final class GuildBankView {
             dialog.item(rankRow);
             rankBody.item(sections.get(0));
         }
-        body.item(EdenParchment.spacer(2));
         body.item(rankBody);
+        if (hasTabs) {
+            if (!sections.isEmpty()) {
+                body.item(EdenParchment.hairline());
+            }
+            body.item(names);
+        }
         dialog.item(new ScrollPanel(inner, 140, body));
 
         Modal[] modal = new Modal[1];
         Flex buttons = Flex.row().gap(6).justify(Justify.CENTER);
         buttons.sizing(Sizing.fixed(inner), Sizing.content());
-        buttons.item(EdenParchment.fitButton(tr("save"), 70, 14, () -> {
+        Button save = EdenParchment.fitButton(tr("save"), 70, 14, () -> {
             commits.forEach(Runnable::run);
             modal[0].close();
-        }));
+        });
+        save.style(EdenParchment.TAB_ACTIVE);
+        buttons.item(save);
         buttons.item(EdenParchment.fitButton(tr("cancel"), 70, 14, () -> modal[0].close()));
         dialog.item(buttons);
 

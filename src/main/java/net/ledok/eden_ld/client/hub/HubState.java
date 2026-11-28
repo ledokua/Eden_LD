@@ -78,7 +78,7 @@ public final class HubState {
     /** What staff did to the bank (frozen, staff log reasons), sent after each bank data by 1.3.21+ servers. */
     public static HubPayloads.BankStaff bankStaff;
     /** The Guild tab's open sub-tab. */
-    static GuildView guildView = GuildView.MEMBERS;
+    static GuildView guildView = GuildView.OVERVIEW;
     /** The guild's level and quest board (sub-tabs Quests and Level, the header's XP bar). */
     public static HubPayloads.GuildQuestsData guildQuests;
     public static long guildQuestsReceivedAt;
@@ -133,7 +133,7 @@ public final class HubState {
         guildChat.clear();
         bankData = null;
         bankStaff = null;
-        guildView = GuildView.MEMBERS;
+        guildView = GuildView.OVERVIEW;
         guildQuests = null;
         profileTarget = null;
         profileData = null;

@@ -68,22 +68,23 @@ final class KitsTab {
         float width = HubScreen.innerWidth();
         float cardWidth = width - LANE;
         Flex list = Flex.column().gap(3);
-        var kits = data.kits();
+        List<KitView> kits = new ArrayList<>();
+        List<KitView> remaining = new ArrayList<>();
+        for (KitView kit : data.kits()) {
+            (claimable(kit) ? kits : remaining).add(kit);
+        }
+        int ready = kits.size();
+        kits.addAll(remaining);
         boolean compact = HubWindow.compact();
-        int ready = (int) kits.stream().filter(KitsTab::claimable).count();
-        if (!compact && ready > 0) {
-            kits = kits.stream().sorted(java.util.Comparator.comparing(KitsTab::claimable).reversed()).toList();
+        if (ready > 0) {
             HubRewardRows.readyHeading(list, ready);
         }
-        boolean claimMarked = false;
         for (int i = 0; i < kits.size(); i++) {
             if (!compact && ready > 0 && i == ready) {
                 list.item(EdenParchment.text(tr("other_kits"), EdenParchment.INK_MID));
             }
             KitView kit = kits.get(i);
-            boolean markClaim = !claimMarked && claimable(kit);
-            claimMarked |= markClaim;
-            list.item(card(screen, kit, cardWidth, i == 0, markClaim));
+            list.item(card(screen, kit, cardWidth, i == 0, i < ready));
         }
         ScrollPanel panel = HubScroll.panel("kits", width, 100, list);
         panel.sizing(Sizing.fill(), Sizing.expand());
@@ -109,10 +110,9 @@ final class KitsTab {
         }
     }
 
-    private static Flex card(HubScreen screen, KitView kit, float cardWidth, boolean first, boolean markClaim) {
-        boolean ready = claimable(kit);
+    private static Flex card(HubScreen screen, KitView kit, float cardWidth, boolean first, boolean ready) {
         boolean compact = HubWindow.compact();
-        Flex card = HubRewardRows.card(cardWidth, !compact && ready, !ready);
+        Flex card = HubRewardRows.card(cardWidth, ready, !ready);
         if (first) {
             card.id(HubSpotlights.KITS_FIRST);
         }
@@ -144,7 +144,7 @@ final class KitsTab {
             }
             text.item(items);
         }
-        STATUSES.add(new Status(kit, status, !kit.locked() && HubState.kitRemaining(kit) > 0));
+        STATUSES.add(new Status(kit, status, !ready && !kit.locked() && kit.remainingMillis() > 0));
         card.item(text);
         card.spacer();
 
@@ -155,14 +155,14 @@ final class KitsTab {
         card.item(preview);
         Button claim = EdenParchment.fitButton(claimLabel, 50, compact ? 14 : HubRewardRows.ACTION_HEIGHT, () -> claim(kit));
         claim.enabled(ready);
-        if (ready && !compact) {
+        if (ready) {
             claim.style(EdenParchment.TAB_ACTIVE);
         }
         if (!ready) {
             // Live: the wait counts down here too.
             claim.tooltip(() -> List.of(statusText(kit)));
         }
-        if (markClaim) {
+        if (first && ready) {
             claim.id(HubSpotlights.KITS_CLAIM);
         }
         card.item(claim);

@@ -155,43 +155,17 @@ public final class ReportsTab {
         if (open == null) {
             openThread = -1;
         }
-        if (!HubWindow.compact()) {
-            buildReports(screen, content, data, open, width);
-            return;
-        }
-        if (open != null) {
-            thread(screen, content, open, width, data.allowed(), true);
-            return;
-        }
-        if (data.allowed()) {
-            content.item(form(screen, data, width));
-            content.item(EdenParchment.hairline());
-        } else {
-            content.item(EdenParchment.text(tr("not_allowed"), EdenParchment.INK_DIM, (int) width));
-        }
-        content.item(EdenParchment.text(tr("mine"), EdenParchment.INK));
-        if (data.entries().isEmpty()) {
-            content.item(EdenParchment.text(tr("none"), EdenParchment.INK_DIM, (int) width));
-            return;
-        }
-        Flex list = Flex.column().gap(3);
-        for (ReportEntry entry : data.entries()) {
-            list.item(card(screen, entry, width - LANE, false));
-        }
-        ScrollPanel panel = HubScroll.panel("reports", width, 80, list);
-        panel.sizing(Sizing.fill(), Sizing.expand());
-        content.item(panel);
-    }
-
-    private static void buildReports(HubScreen screen, Flex content, HubPayloads.ReportsData data,
-                                     ReportEntry open, float width) {
+        boolean compact = HubWindow.compact();
+        int spacing = compact ? 4 : 6;
+        int padding = compact ? 5 : 8;
+        int actionHeight = compact ? 14 : 16;
         if (composerOpen && data.allowed()) {
-            screen.titleActions(EdenParchment.fitButton(tr("mine"), 80, 16, () -> backToList(screen)));
-            Flex editor = Flex.column().gap(6).padding(8);
+            screen.titleActions(EdenParchment.fitButton(tr("mine"), 80, actionHeight, () -> backToList(screen)));
+            Flex editor = Flex.column().gap(spacing).padding(padding);
             editor.sizing(Sizing.fill(), Sizing.content());
             editor.background(EdenParchment.framed(EdenParchment.ROW_BG, EdenParchment.HAIRLINE));
             editor.item(EdenParchment.text(tr("new_report"), EdenParchment.INK));
-            editor.item(form(screen, data, width - 16 - LANE));
+            editor.item(form(screen, data, width - 2 * padding - LANE));
             var scroll = HubScroll.panel("reports/compose", width, 80, editor);
             scroll.sizing(Sizing.fill(), Sizing.expand());
             content.item(scroll);
@@ -199,7 +173,7 @@ public final class ReportsTab {
         }
         if (data.allowed()) {
             Component action = tr(text.isBlank() ? "new_report" : "continue_draft");
-            Button compose = EdenParchment.fitButton(action, 80, 16, () -> {
+            Button compose = EdenParchment.fitButton(action, 80, actionHeight, () -> {
                 composerOpen = true;
                 openThread = -1;
                 screen.onReportsData();
@@ -223,16 +197,16 @@ public final class ReportsTab {
         float[] sizes = split.sizesFor(width);
         reportList(screen, split.first().gap(4), data, sizes[0]);
 
-        Flex detail = Flex.column().gap(6).padding(8);
+        Flex detail = Flex.column().gap(spacing).padding(padding);
         detail.sizing(Sizing.fill(), Sizing.fill());
         detail.background(EdenParchment.framed(EdenParchment.ROW_BG, EdenParchment.HAIRLINE));
         if (open == null) {
             Flex prompt = Flex.column().alignItems(Align.CENTER).justify(Justify.CENTER);
             prompt.sizing(Sizing.fill(), Sizing.expand());
-            prompt.item(EdenParchment.text(tr("select_report"), EdenParchment.INK_MID, (int) sizes[1] - 16));
+            prompt.item(EdenParchment.text(tr("select_report"), EdenParchment.INK_MID, (int) sizes[1] - 2 * padding));
             detail.item(prompt);
         } else {
-            thread(screen, detail, open, sizes[1] - 16, data.allowed(), false);
+            thread(screen, detail, open, sizes[1] - 2 * padding, data.allowed(), false);
         }
         split.second().item(detail);
         content.item(split);
@@ -240,13 +214,13 @@ public final class ReportsTab {
 
     private static void reportList(HubScreen screen, Flex container, HubPayloads.ReportsData data, float width) {
         container.item(EdenParchment.text(tr("mine"), EdenParchment.INK));
-        Flex list = Flex.column().gap(4);
+        Flex list = Flex.column().gap(HubWindow.compact() ? 3 : 4);
         List<ReportEntry> entries = new ArrayList<>(data.entries());
         entries.sort(Comparator.comparing(ReportEntry::unread).reversed());
         for (ReportEntry entry : entries) {
-            list.item(card(screen, entry, width - LANE, true));
+            list.item(card(screen, entry, width - LANE));
         }
-        ScrollPanel panel = HubScroll.panel("reports/modern", width, 80, list);
+        ScrollPanel panel = HubScroll.panel("reports/list", width, 80, list);
         panel.sizing(Sizing.fill(), Sizing.expand());
         container.item(panel);
     }
@@ -323,8 +297,8 @@ public final class ReportsTab {
         form.item(area);
 
         Flex actions = Flex.row().gap(6).alignItems(Align.CENTER);
+        actions.sizing(Sizing.fill(), Sizing.content());
         if (!HubWindow.compact()) {
-            actions.sizing(Sizing.fill(), Sizing.content());
             send.style(EdenParchment.TAB_ACTIVE);
         }
         actions.spacer();
@@ -373,15 +347,16 @@ public final class ReportsTab {
     // ---------------------------------------------------------------- the list
 
     /** A submission in the list: #, kind, status, the start of its text, a new-reply mark, and Open. */
-    private static Flex card(HubScreen screen, ReportEntry entry, float width, boolean modern) {
+    private static Flex card(HubScreen screen, ReportEntry entry, float width) {
         // Room on the right past the theme's row border, and a gap before the scrollbar (1.3.113: «Відкрити» sat
         // against the edge).
         width -= 3;
-        Flex card = Flex.column().gap(2).padding(Insets.of(4, 12, 4, 8));
+        int verticalPadding = HubWindow.compact() ? 2 : 4;
+        Flex card = Flex.column().gap(2).padding(Insets.of(verticalPadding, 12, verticalPadding, 8));
         card.sizing(Sizing.fixed(width), Sizing.content());
-        boolean selected = modern && entry.id() == openThread;
+        boolean selected = entry.id() == openThread;
         int border = selected ? EdenParchment.ACCENT
-                : modern && entry.unread() ? EdenParchment.NOTIFY : EdenParchment.HAIRLINE;
+                : entry.unread() ? EdenParchment.NOTIFY : EdenParchment.HAIRLINE;
         int fill = selected || entry.status() >= 2 ? EdenParchment.ROW_BG_ALT : EdenParchment.ROW_BG;
         card.background(EdenParchment.framed(fill, border));
         float inner = width - 20;
@@ -406,11 +381,7 @@ public final class ReportsTab {
         } else if (!entry.messages().isEmpty()) {
             meta = Component.empty().append(meta).append("  ").append(tr("messages", entry.messages().size() + 1));
         }
-        if (modern) {
-            card.item(Label.of(inner, meta).color(EdenParchment.INK_MID).tooltipWhenCut(true));
-        } else {
-            card.item(EdenParchment.text(meta, EdenParchment.INK_DIM));
-        }
+        card.item(Label.of(inner, meta).color(EdenParchment.INK_MID).tooltipWhenCut(true));
         return card;
     }
 
@@ -447,7 +418,7 @@ public final class ReportsTab {
     }
 
     static boolean backToList(HubScreen screen) {
-        if (openThread < 0 && (HubWindow.compact() || !composerOpen)) {
+        if (openThread < 0 && !composerOpen) {
             return false;
         }
         composerOpen = false;

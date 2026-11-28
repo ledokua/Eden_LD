@@ -9,7 +9,6 @@ import net.ledok.vectorlib.client.canvas.ItemStackNode;
 import net.ledok.vectorlib.client.canvas.TextNode;
 import net.ledok.vectorlib.client.canvas.layout.Align;
 import net.ledok.vectorlib.client.canvas.layout.Flex;
-import net.ledok.vectorlib.client.canvas.layout.Grid;
 import net.ledok.vectorlib.client.canvas.layout.Insets;
 import net.ledok.vectorlib.client.canvas.layout.Justify;
 import net.ledok.vectorlib.client.canvas.layout.Sizing;
@@ -25,24 +24,14 @@ import net.minecraft.world.item.Items;
 import java.util.List;
 
 /**
- * The Guild tab's Quests sub-tab: the daily and the weekly board, each with its reset countdown,
- * as a two-column grid of cards (icon, name, shared progress, rewards, the viewer's share). Quests
- * complete on their own; the server pushes the board while members make progress.
+ * The daily and weekly guild quest boards with separate reset times, progress and rewards.
  */
 final class GuildQuestsView {
 
     private static final float LANE = 6;
-    private static final float GAP = 4;
-    /** A card's narrowest width before a row drops a column (two at the smallest hub). */
-    private static final float CARD_MIN = 200;
-    /** Set as the view builds, from the tab's width. */
-    private static float width = HubScreen.MIN_WIDTH - 24;
-    private static int columns = 2;
-    private static float cardWidth = (width - LANE - GAP) / 2;
-    private static final float ICON = 18;
+    private static final float CARD_MIN = 195;
     private static final float REWARD_ICON = 12;
-    /** Title, bar (12, tall enough for its "12 / 40"), rewards line, padding. */
-    private static final float CARD_HEIGHT = 50;
+    private static final float REWARD_GAP = 3;
 
     private static Label dailyReset;
     private static Label weeklyReset;
@@ -68,12 +57,11 @@ final class GuildQuestsView {
             content.item(center);
             return;
         }
-        width = HubScreen.innerWidth();
-        columns = Math.max(2, (int) ((width - LANE + GAP) / (CARD_MIN + GAP)));
-        cardWidth = (width - LANE - GAP * (columns - 1)) / columns;
-        Flex list = Flex.column().gap(4);
-        dailyReset = section(list, data, 0, tr("daily"));
-        weeklyReset = section(list, data, 1, tr("weekly"));
+        float width = HubScreen.innerWidth();
+        boolean compact = HubWindow.compact();
+        Flex list = Flex.column().gap(compact ? 8 : 12);
+        dailyReset = section(list, data, 0, tr("daily"), width - LANE, compact);
+        weeklyReset = section(list, data, 1, tr("weekly"), width - LANE, compact);
         ScrollPanel panel = HubScroll.panel("guild/quests", width, 100, list);
         panel.id(HubSpotlights.GUILD_QUESTS);
         panel.sizing(Sizing.fill(), Sizing.expand());
@@ -82,58 +70,88 @@ final class GuildQuestsView {
     }
 
     /** A period's heading ("Daily guild quests · 2 / 5 done … resets in 5 h") and its cards. */
-    private static Label section(Flex list, GuildQuestsData data, int period, Component title) {
+    private static Label section(Flex list, GuildQuestsData data, int period, Component title,
+                                 float width, boolean compact) {
         List<GuildQuestEntry> quests = data.quests().stream().filter(q -> q.period() == period).toList();
         if (quests.isEmpty()) {
             return null;
         }
         long done = quests.stream().filter(GuildQuestEntry::done).count();
+        float gap = compact ? 4 : 6;
+        Flex board = Flex.column().gap(gap);
+        board.sizing(Sizing.fixed(width), Sizing.content());
+        list.item(board);
+
+        float inset = compact ? 5 : 8;
+        float lineWidth = width - inset * 2;
+        Flex summary = Flex.column().gap(compact ? 2 : 4)
+                .padding(Insets.of(compact ? 3 : 5, inset, compact ? 3 : 5, inset));
+        summary.sizing(Sizing.fill(), Sizing.content());
+        summary.background(EdenParchment.framed(EdenParchment.ROW_BG_ALT, EdenParchment.HAIRLINE));
         Flex heading = Flex.row().gap(6).alignItems(Align.CENTER);
-        heading.sizing(Sizing.fixed(width - LANE), Sizing.content());
-        heading.item(EdenParchment.text(title, EdenParchment.INK_MID));
-        heading.item(EdenParchment.text(tr("done_count", done, quests.size()), EdenParchment.INK_DIM));
-        heading.spacer();
+        heading.sizing(Sizing.fill(), Sizing.content());
         var font = Minecraft.getInstance().font;
-        float width = Math.max(font.width(tr("resets_days", 6, 23)), font.width(tr("resets_hours", 23, 59))) + 2;
-        Label reset = Label.of(width, Component.empty());
-        reset.color(EdenParchment.INK_DIM);
+        float timerWidth = Math.max(font.width(tr("resets_days", 6, 23)), font.width(tr("resets_hours", 23, 59))) + 2;
+        Label headingTitle = Label.of(Math.max(1, lineWidth - timerWidth - 6), title).color(EdenParchment.INK);
+        headingTitle.tooltipWhenCut(true);
+        heading.item(headingTitle);
+        Label reset = Label.of(timerWidth, Component.empty());
+        reset.color(EdenParchment.INK_MID);
         reset.align(TextNode.Align.RIGHT);
         heading.item(reset);
-        list.item(heading);
-        Grid grid = Grid.of(columns).gap(GAP, GAP).cell(cardWidth, CARD_HEIGHT);
-        for (GuildQuestEntry quest : quests) {
-            grid.item(card(quest));
+        summary.item(heading);
+        summary.item(EdenParchment.progressBar(lineWidth, compact ? 11 : 13, (float) done / quests.size(),
+                tr("done_count", done, quests.size()), done == quests.size()));
+        board.item(summary);
+
+        int columns = Math.max(1, (int) ((width + gap) / (CARD_MIN + gap)));
+        float cardWidth = (width - gap * (columns - 1)) / columns;
+        for (int start = 0; start < quests.size(); start += columns) {
+            Flex row = Flex.row().gap(gap).alignItems(Align.STRETCH);
+            row.sizing(Sizing.fill(), Sizing.content());
+            for (int index = start; index < Math.min(start + columns, quests.size()); index++) {
+                row.item(card(quests.get(index), cardWidth, compact));
+            }
+            board.item(row);
         }
-        list.item(grid);
         return reset;
     }
 
-    private static Flex card(GuildQuestEntry quest) {
-        Flex card = Flex.row().gap(5).padding(Insets.of(4, 5, 4, 5)).alignItems(Align.CENTER);
-        card.sizing(Sizing.fixed(cardWidth), Sizing.fixed(CARD_HEIGHT));
-        card.background(EdenParchment.framed(quest.done() ? EdenParchment.ROW_BG_ALT : EdenParchment.ROW_BG,
-                EdenParchment.HAIRLINE));
-        ItemStack icon = new ItemStack(BuiltInRegistries.ITEM.getOptional(quest.icon()).orElse(Items.PAPER));
-        card.item(ItemStackNode.of(icon, 0, 0, ICON).decorations(false).stackTooltip(false));
+    private static Flex card(GuildQuestEntry quest, float width, boolean compact) {
+        int inset = compact ? 5 : 8;
+        int iconSize = compact ? 15 : 20;
+        int gap = compact ? 3 : 5;
+        Flex card = Flex.column().gap(gap).padding(Insets.of(inset));
+        card.sizing(Sizing.fixed(width), Sizing.content());
+        card.background(EdenParchment.framed(EdenParchment.ROW_BG,
+                quest.done() ? EdenParchment.GOOD : EdenParchment.HAIRLINE));
+        float innerWidth = width - inset * 2;
 
-        float textWidth = cardWidth - 10 - ICON - 5;
-        Flex text = Flex.column().gap(2);
-        Label name = Label.of(textWidth, quest.title());
-        name.color(quest.done() ? EdenParchment.INK_DIM : EdenParchment.INK);
-        name.tooltipWhenCut(true);
+        Flex heading = Flex.row().gap(gap).alignItems(Align.CENTER);
+        heading.sizing(Sizing.fill(), Sizing.content());
+        ItemStack icon = new ItemStack(BuiltInRegistries.ITEM.getOptional(quest.icon()).orElse(Items.PAPER));
+        heading.item(ItemStackNode.of(icon, 0, 0, iconSize).decorations(false).stackTooltip(false));
+        TextNode name = EdenParchment.text(quest.title(), EdenParchment.INK, (int) (innerWidth - iconSize - gap));
+        heading.item(name);
+        card.item(heading);
         if (!quest.objective().getString().isEmpty()) {
-            name.tooltip(quest.title(), quest.objective());
+            card.item(EdenParchment.text(quest.objective(), EdenParchment.INK_MID, (int) innerWidth));
         }
-        text.item(name);
-        var bar = EdenParchment.progressBar(textWidth, 12,
+
+        var bar = EdenParchment.progressBar(innerWidth, compact ? 11 : 13,
                 quest.goal() <= 0 ? 1 : (float) quest.progress() / quest.goal(),
                 quest.done() ? tr("done") : tr("progress", quest.progress(), quest.goal()), quest.done())
                 .remember("eden_ld/guild-quest/" + quest.period() + "/" + quest.title().getString());
         bar.pickable(true);
         bar.tooltip(contribution(quest));
-        text.item(bar);
-        text.item(rewards(quest, textWidth));
-        card.item(text);
+        card.item(bar);
+        Label share = Label.of(innerWidth, contribution(quest)).color(EdenParchment.INK_MID);
+        share.tooltipWhenCut(true);
+        card.item(share);
+        if (quest.guildXp() > 0 || quest.lc() > 0 || !quest.items().isEmpty()) {
+            card.item(EdenParchment.hairline());
+            card.item(rewards(quest, innerWidth));
+        }
         return card;
     }
 
@@ -146,40 +164,31 @@ final class GuildQuestsView {
         return line;
     }
 
-    /** "+100 guild XP · 1000 LC" then the mailed item icons. */
+    /** Quantities and mailed item icons, wrapping stacks onto further rows as needed. */
     private static Flex rewards(GuildQuestEntry quest, float width) {
-        Flex row = Flex.row().gap(3).alignItems(Align.CENTER);
-        row.sizing(Sizing.fixed(width), Sizing.fixed(REWARD_ICON));
-        MutableComponent line = Component.empty();
+        Flex box = Flex.column().gap(REWARD_GAP);
+        box.sizing(Sizing.fill(), Sizing.content());
+        MutableComponent line = tr("rewards").copy();
         if (quest.guildXp() > 0) {
-            line.append(tr("reward_xp", quest.guildXp()));
+            line.append(" · ").append(tr("reward_xp", quest.guildXp()));
         }
         if (quest.lc() > 0) {
-            if (!line.getSiblings().isEmpty()) {
-                line.append(" · ");
+            line.append(" · ").append(tr("reward_lc", quest.lc()));
+        }
+        TextNode label = EdenParchment.text(line, EdenParchment.INK, (int) width);
+        label.pickable(true);
+        label.tooltip(rewardTooltip(quest));
+        box.item(label);
+
+        int perRow = Math.max(1, (int) ((width + REWARD_GAP) / (REWARD_ICON + REWARD_GAP)));
+        for (int start = 0; start < quest.items().size(); start += perRow) {
+            Flex row = Flex.row().gap(REWARD_GAP).alignItems(Align.CENTER);
+            for (int index = start; index < Math.min(start + perRow, quest.items().size()); index++) {
+                row.item(ItemStackNode.of(quest.items().get(index), 0, 0, REWARD_ICON));
             }
-            line.append(tr("reward_lc", quest.lc()));
+            box.item(row);
         }
-        float iconsWidth = quest.items().size() * (REWARD_ICON + 3);
-        if (!line.getSiblings().isEmpty()) {
-            float textWidth = Math.min(Minecraft.getInstance().font.width(line), Math.max(20, width - iconsWidth));
-            Label label = Label.of(textWidth, line);
-            label.color(EdenParchment.INK_DIM);
-            label.pickable(true);
-            label.tooltip(rewardTooltip(quest));
-            row.item(label);
-        }
-        for (ItemStack stack : quest.items()) {
-            row.item(ItemStackNode.of(stack, 0, 0, REWARD_ICON));
-        }
-        if (!quest.items().isEmpty()) {
-            Label mailed = Label.of(10, Component.literal("✉"));
-            mailed.color(EdenParchment.INK_DIM);
-            mailed.pickable(true);
-            mailed.tooltip(tr("items_mailed"));
-            row.item(mailed);
-        }
-        return row;
+        return box;
     }
 
     private static Component[] rewardTooltip(GuildQuestEntry quest) {

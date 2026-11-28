@@ -2,7 +2,7 @@ package net.ledok.eden_ld.client.hub;
 
 /** The Guild tab's sub-tabs (in a guild). */
 enum GuildView {
-    MEMBERS, RECRUITING, QUESTS, LEVEL, BANK;
+    OVERVIEW, MEMBERS, RECRUITING, QUESTS, LEVEL, BANK;
 
     /** Recruiting is for officers and up. */
     boolean visibleTo(int rank) {

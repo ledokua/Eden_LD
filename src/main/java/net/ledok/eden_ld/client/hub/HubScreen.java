@@ -1254,10 +1254,11 @@ public class HubScreen extends CanvasScreen {
         });
     }
 
-    /** Fresh guild level/quest data: only the sub-tabs that show it rebuild (not the chat). */
+    /** Fresh guild level and quest data refreshes the views that show it. */
     public void onGuildQuests() {
         if (HubState.lastTab == HubTab.GUILD
-                && (HubState.guildView == GuildView.QUESTS || HubState.guildView == GuildView.LEVEL)) {
+                && (HubState.guildView == GuildView.OVERVIEW
+                    || HubState.guildView == GuildView.QUESTS || HubState.guildView == GuildView.LEVEL)) {
             refill(() -> GuildTab.build(this, content));
         }
     }
