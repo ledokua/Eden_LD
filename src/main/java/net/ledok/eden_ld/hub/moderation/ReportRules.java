@@ -62,6 +62,16 @@ public final class ReportRules {
      * yet, the reporter waits for staff, staff wait for the reporter, closed (accepted or rejected).
      */
     public static final int STATE_NEW = 0, STATE_WAITING_STAFF = 1, STATE_WAITING_PLAYER = 2, STATE_CLOSED = 3;
+    /** Closed as a duplicate, merged into another report (1.3.141): a closed state of its own. */
+    public static final int STATE_MERGED = 4;
+    /** Reports one «Close selected» may close (1.3.141). */
+    public static final int MAX_BULK = 50;
+    /** Merge candidates the case offers (open reports about the same people). */
+    public static final int MAX_MERGE_CANDIDATES = 8;
+    /** A merged report's copied evidence: at most this many lines, and this many characters for the whole block. */
+    public static final int MERGE_LOG_LINES = 40, MAX_MERGE_BLOCK = 8000;
+    /** Merge links followed at most (a merged report into one merged later, …). */
+    private static final int MAX_MERGE_HOPS = 16;
 
     /** Eden's own kinds, as {@code ReportDesk} names them (written out: ReportDesk needs the game to load). */
     private static final String BUG = "eden_ld:bug", COMPLAINT = "eden_ld:complaint", IDEA = "eden_ld:idea",
@@ -76,7 +86,7 @@ public final class ReportRules {
     /** The state pill: see {@link #STATE_NEW}. Notes and system lines don't count as anyone's word. */
     public static int state(Report report) {
         if (report.handled()) {
-            return STATE_CLOSED;
+            return report.merged() ? STATE_MERGED : STATE_CLOSED;
         }
         boolean staffAnswered = !report.reply.isEmpty();
         int last = -1;
@@ -216,6 +226,147 @@ public final class ReportRules {
         return null;
     }
 
+    // ---------------------------------------------------------------- merging duplicates (1.3.141)
+
+    /**
+     * Where a merge into {@code into} really goes: a report that was merged itself is followed to the report it went
+     * into, and so on, to the end of the chain (the "root"), so merges never form chains of closed reports. Null when a
+     * link is gone (pruned) or the chain loops or runs too long.
+     */
+    @org.jetbrains.annotations.Nullable
+    public static Report mergeRoot(Report into, java.util.function.LongFunction<Report> byId) {
+        Report at = into;
+        for (int hops = 0; at != null && at.merged(); hops++) {
+            if (hops >= MAX_MERGE_HOPS) {
+                return null;
+            }
+            at = byId.apply(at.mergedInto);
+        }
+        return at;
+    }
+
+    /**
+     * Why {@code from} can't be merged into {@code into} (already followed to its {@link #mergeRoot root}): a lang key
+     * suffix ({@code message.eden_ld.reports.<key>}), or null when it can. Not into itself, not into a closed report,
+     * not a closed report or one with an open promise, and at most {@link Report#MAX_MERGED} into one.
+     */
+    @org.jetbrains.annotations.Nullable
+    public static String mergeRefusal(Report from, @org.jetbrains.annotations.Nullable Report into) {
+        if (into == null) {
+            return "gone";
+        }
+        if (into.id == from.id) {
+            return "merge_self";
+        }
+        if (from.handled()) {
+            return "merge_source_closed";
+        }
+        if (from.openPromise()) {
+            // A promise to this reporter would be left open on a closed report: keep or remove it first.
+            return "merge_promise";
+        }
+        if (into.handled()) {
+            return "merge_closed";
+        }
+        // Blocks are counted too: one left by a report that was opened again stays, and is replaced (not added) when
+        // that report is merged here again (Reports.addMergeBlock), so a report never holds more than MAX_MERGED.
+        if (into.mergedFrom.size() >= Report.MAX_MERGED
+                || into.mergeBlocks() >= Report.MAX_MERGED && !into.hasMergeBlock(from.id)) {
+            return "merge_full";
+        }
+        return null;
+    }
+
+    /**
+     * Open reports {@code report} may be a duplicate of: about the same complaint target (by uuid, else by name) or from
+     * the same reporter, newest first, at most {@link #MAX_MERGE_CANDIDATES}; none for a closed report.
+     */
+    public static List<Report> mergeCandidates(List<Report> reports, Report report) {
+        List<Report> out = new ArrayList<>();
+        if (report.handled()) {
+            return out;
+        }
+        for (int i = reports.size() - 1; i >= 0 && out.size() < MAX_MERGE_CANDIDATES; i--) {
+            Report other = reports.get(i);
+            if (other.id != report.id && !other.handled() && sameTarget(report, other) != null) {
+                out.add(other);
+            }
+        }
+        return out;
+    }
+
+    /** How {@code other} relates to {@code report}: "target" (the same complaint target), "reporter", or null. */
+    @org.jetbrains.annotations.Nullable
+    public static String sameTarget(Report report, Report other) {
+        if (report.target != null ? report.target.equals(other.target)
+                : !report.targetName.isEmpty() && report.targetName.equalsIgnoreCase(other.targetName)) {
+            return "target";
+        }
+        return report.reporter.equals(other.reporter) ? "reporter" : null;
+    }
+
+    /**
+     * The staff-only block a merged report leaves in the one it went into: {@code merge_block|id|reporter|} and then its
+     * text, a "--" line and the first {@link #MERGE_LOG_LINES} evidence lines (its own words and evidence come first, so
+     * a long thread never pushes them out), then its conversation ({@code [name] text}; staff notes marked ✎), its staff
+     * note, and the blocks of reports merged into it earlier ({@code #id (reporter):} and their lines), cut to
+     * {@link #MAX_MERGE_BLOCK}. The block is a readable copy, not the only one: a merged report is kept from
+     * {@link #prune} while the case it went into is still open, so its full thread and log stay reachable.
+     */
+    public static String mergeBlock(Report from) {
+        StringBuilder body = new StringBuilder(from.text);
+        if (!from.log.isEmpty()) {
+            body.append("\n--");
+            for (int i = 0; i < from.log.size() && i < MERGE_LOG_LINES; i++) {
+                body.append('\n').append(from.log.get(i));
+            }
+            if (from.log.size() > MERGE_LOG_LINES) {
+                body.append("\n… (+").append(from.log.size() - MERGE_LOG_LINES).append(")");
+            }
+            body.append("\n--");
+        }
+        for (Report.Message message : from.messages) {
+            int role = message.role();
+            if (role == Report.PLAYER || role == Report.STAFF || role == Report.NOTE) {
+                body.append('\n').append(role == Report.NOTE ? "✎ " : "").append('[')
+                        .append(message.author().isEmpty() ? "?" : message.author()).append("] ").append(message.text());
+            }
+        }
+        if (!from.note.isEmpty()) {
+            body.append("\n✎ ").append(from.note);
+        }
+        for (Report.Message message : from.messages) {
+            if (message.mergeBlock()) {
+                String[] parts = message.text().split("\\|", 4);
+                body.append("\n#").append(parts.length > 1 ? parts[1] : "?").append(" (")
+                        .append(parts.length > 2 ? parts[2] : "?").append("):");
+                if (parts.length > 3) {
+                    body.append('\n').append(parts[3]);
+                }
+            }
+        }
+        String head = Report.MERGE_BLOCK + from.id + "|" + from.reporterName.replace("|", "") + "|";
+        return head + clip(body.toString(), MAX_MERGE_BLOCK);
+    }
+
+    /**
+     * Undoes a merge when the merged report is opened again (review of 1.3.141): {@code from} no longer points anywhere
+     * and the report it went into no longer lists it (its copied block stays there, as words kept with that case).
+     * Returns the report it was merged into (null when none or pruned); {@code from.mergedInto} is 0 afterwards.
+     */
+    @org.jetbrains.annotations.Nullable
+    public static Report unmerge(Report from, java.util.function.LongFunction<Report> byId) {
+        if (from.mergedInto <= 0) {
+            return null;
+        }
+        Report into = byId.apply(from.mergedInto);
+        from.mergedInto = 0;
+        if (into != null) {
+            into.mergedFrom.remove(Long.valueOf(from.id));
+        }
+        return into;
+    }
+
     /** Trimmed and cut to {@code max} characters (never splitting a surrogate pair); "" for null. */
     public static String clip(String value, int max) {
         if (value == null) {
@@ -295,24 +446,40 @@ public final class ReportRules {
      * Drops reports past {@code keep} ({@code reports} oldest first): handled ones older than the age first, then the
      * oldest handled ones. Open ones are never dropped (review finding 30: a flood of filings used to push pending
      * complaints out, with their text, evidence and thread, and nobody was told); {@link #mayOpen} bounds them instead.
+     * Nor is a merged report whose case (its {@link #mergeRoot root}) is still open: its thread and evidence belong to
+     * that case until it closes.
      */
     public static void prune(List<Report> reports, long now, int keep) {
         int excess = reports.size() - keep;
         if (excess <= 0) {
             return;
         }
+        java.util.Map<Long, Report> byId = new java.util.HashMap<>();
+        for (Report report : reports) {
+            byId.put(report.id, report);
+        }
         for (Iterator<Report> it = reports.iterator(); it.hasNext() && excess > 0; ) {
             Report report = it.next();
-            if (report.handled() && now - report.time > HANDLED_AGE_MILLIS) {
+            if (report.handled() && now - report.time > HANDLED_AGE_MILLIS && !caseOpen(report, byId::get)) {
                 it.remove();
                 excess--;
             }
         }
         for (Iterator<Report> it = reports.iterator(); it.hasNext() && excess > 0; ) {
-            if (it.next().handled()) {
+            Report report = it.next();
+            if (report.handled() && !caseOpen(report, byId::get)) {
                 it.remove();
                 excess--;
             }
         }
+    }
+
+    /** A merged report whose case (the end of its merge chain) is still open. */
+    private static boolean caseOpen(Report report, java.util.function.LongFunction<Report> byId) {
+        if (!report.merged()) {
+            return false;
+        }
+        Report root = mergeRoot(report, byId);
+        return root != null && !root.handled();
     }
 }

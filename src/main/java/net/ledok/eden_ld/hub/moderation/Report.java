@@ -121,6 +121,19 @@ public final class Report {
         }
     }
 
+    /**
+     * Duplicates (1.3.141, «Об'єднати з…»): the report this one was merged into (0 for none; a merged report is closed),
+     * and the reports merged into this one, oldest first (at most {@link #MAX_MERGED}).
+     */
+    long mergedInto;
+    final List<Long> mergedFrom = new java.util.ArrayList<>();
+    static final int MAX_MERGED = 20;
+
+    /** Closed as a duplicate of another report. */
+    boolean merged() {
+        return mergedInto > 0 && handled();
+    }
+
     /** An open (not kept yet) promise. */
     boolean openPromise() {
         return promise != null && promise.open();
@@ -136,19 +149,53 @@ public final class Report {
     static final String PROMISE_LINE = "promise_", MAIL_LINE = "mail_";
     /** Punishments issued or changed from the report (1.3.139): staff only as well. */
     static final String PUNISH_LINE = "punish_";
+    /**
+     * Merges (1.3.141), staff only: {@code merge_into|N} in the merged report, and in the one it went into
+     * {@code merge_block|a|reporter|text and evidence} — the merged report's words kept with the case. A block is neither
+     * conversation nor bookkeeping: it is never dropped, one per merged report (merging it again replaces it), and
+     * {@link #MAX_MERGED} bounds how many a report holds.
+     */
+    static final String MERGE_LINE = "merge_", MERGE_BLOCK = "merge_block|";
 
     /** One message of the thread. */
     record Message(long time, String author, int role, String text) {
         /** Seen by staff only: notes, and the promise, mail and punishment system lines. */
         boolean staffOnly() {
             return role == NOTE || role == SYSTEM && (text.startsWith(PROMISE_LINE) || text.startsWith(MAIL_LINE)
-                    || text.startsWith(PUNISH_LINE));
+                    || text.startsWith(PUNISH_LINE) || text.startsWith(MERGE_LINE));
         }
 
         /** A staff-only system line (promise, mail, punishment): kept apart from the conversation's message cap. */
         boolean bookkeeping() {
-            return role == SYSTEM && staffOnly();
+            return role == SYSTEM && staffOnly() && !mergeBlock();
         }
+
+        /** A merged report's copied words ({@link #MERGE_BLOCK}). */
+        boolean mergeBlock() {
+            return role == SYSTEM && text.startsWith(MERGE_BLOCK);
+        }
+    }
+
+    /** How many merge blocks ({@link #MERGE_BLOCK}) the thread holds. */
+    int mergeBlocks() {
+        int count = 0;
+        for (Message message : messages) {
+            if (message.mergeBlock()) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /** Whether the thread holds the merge block of report {@code from}. */
+    boolean hasMergeBlock(long from) {
+        String head = MERGE_BLOCK + from + "|";
+        for (Message message : messages) {
+            if (message.mergeBlock() && message.text().startsWith(head)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -158,7 +205,7 @@ public final class Report {
     int conversationSize() {
         int size = 0;
         for (Message message : messages) {
-            if (!message.bookkeeping()) {
+            if (!message.bookkeeping() && !message.mergeBlock()) {
                 size++;
             }
         }

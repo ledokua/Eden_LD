@@ -66,7 +66,9 @@ public final class StaffAuditLog {
      * The view actions (plan 2a decision 8: a look at a player's private data), the Staff log's "views only" filter.
      * Any later action ending in {@code .view} counts too ({@link #isView}).
      */
-    public static final Set<String> VIEW_ACTIONS = Set.of("inv.view", "echest.view", "deaths.view", "playtime.view");
+    public static final Set<String> VIEW_ACTIONS = Set.of("inv.view", "echest.view", "deaths.view", "playtime.view",
+            // 1.3.141: the Economy tab and the Ledger button (a search is a look too).
+            "economy.view", "ledger.search");
 
     /**
      * The Staff log's section filter, in menu order: an action's first part ({@code punish.tempban} → punish), with

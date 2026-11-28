@@ -56,9 +56,10 @@ import java.util.regex.Pattern;
  * their profile (LeDok's decision 9); that look is audited ({@code playtime.view}).
  * <p>
  * <b>Buttons</b> (area {@value #ACTIONS}): teleport to the player ({@link EdenPermissions#TELEPORT}, online targets),
- * InvView's inventory and ender chest, DeathsHelper_LD's death log. The last three run that mod's own command as the
- * staff member, so its nodes, protected players and messages apply exactly as if they had typed it; Eden only checks
- * the command tree first (to refuse cleanly) and audits. Every button is checked here, never trusted from the window.
+ * InvView's inventory and ender chest, DeathsHelper_LD's death log, and (1.3.141) Ledger's search of the last 24 hours
+ * (its results go to the staff member's chat; the window closes so they can read them). The last four run that mod's
+ * own command as the staff member, so its nodes, protected players and messages apply exactly as if they had typed
+ * it; Eden only checks the command tree first (to refuse cleanly) and audits. Every button is checked here, never trusted from the window.
  */
 public final class PlayerSummary {
 
@@ -68,6 +69,13 @@ public final class PlayerSummary {
     public static final boolean INVVIEW = FabricLoader.getInstance().isModLoaded("invview");
     /** DeathsHelper_LD (LeDok's DeathLog fork): {@code /deaths view <player>} opens its log screen for the runner. */
     public static final boolean DEATHS = FabricLoader.getInstance().isModLoaded("deathshelper_ld");
+    /**
+     * Ledger 1.3.5 (pack mod, 1.3.141): {@code /ledger search source:<player> after:1d}, node
+     * {@code ledger.commands.search} (op 3). Its search runs async in Ledger and prints its own pages to chat.
+     */
+    public static final boolean LEDGER = FabricLoader.getInstance().isModLoaded("ledger");
+    /** How far back the Ledger button searches. */
+    private static final String LEDGER_RANGE = "1d";
 
     /** Economy_LD's node for another player's balance; unset, Economy_LD lets everyone (op level 0). */
     private static final String BALANCE_OTHERS = "economy_ld.balance.others";
@@ -93,6 +101,8 @@ public final class PlayerSummary {
     }
 
     static void initialize() {
+        // The Economy tab's server side (1.3.141) keeps per-staff state of its own.
+        PlayerEconomy.initialize();
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> OnServerThread.run(server, () -> {
             UUID uuid = handler.getPlayer().getUUID();
             LATEST.remove(uuid);
@@ -339,6 +349,7 @@ public final class PlayerSummary {
         actions.putBoolean("inv", named && INVVIEW && canRun(staff, "view", "inv"));
         actions.putBoolean("echest", named && INVVIEW && canRun(staff, "view", "echest"));
         actions.putBoolean("deaths", named && DEATHS && canRun(staff, "deaths", "view"));
+        actions.putBoolean("ledger", named && LEDGER && canRun(staff, "ledger", "search"));
         return actions;
     }
 
@@ -355,7 +366,7 @@ public final class PlayerSummary {
 
     // ---------------------------------------------------------------- buttons
 
-    /** A player page button: {@code tp}, {@code inv}, {@code echest} or {@code deaths}. Server thread. */
+    /** A player page button: {@code tp}, {@code inv}, {@code echest}, {@code deaths} or {@code ledger}. Server thread. */
     static void act(ServerPlayer staff, String action, @Nullable UUID target) {
         if (target == null || Util.NIL_UUID.equals(target) || !mayView(staff)) {
             return;
@@ -417,6 +428,40 @@ public final class PlayerSummary {
                 StaffAudit.record(staff, "deaths.view", target, name + " (DeathsHelper_LD)");
                 EdenLD.LOGGER.info("[Moderation] {} opened the death log of {} (DeathsHelper_LD)", staffName, name);
                 run(staff, "deaths view " + name);
+            }
+            case "ledger" -> {
+                // The window closes as the button is pressed (Ledger answers in chat), so a refusal goes to chat as
+                // well: the notice alone would land on a closed window and never be seen.
+                if (!LEDGER || !canRun(staff, "ledger", "search")) {
+                    Component refusal = Component.translatable("message.eden_ld.moderation.not_allowed");
+                    AdminTools.notice(staff, refusal, false);
+                    staff.sendSystemMessage(refusal.copy().withStyle(net.minecraft.ChatFormatting.RED));
+                    return;
+                }
+                // Ledger resolves source:<name> through the user cache, so the name must resolve from memory, as
+                // for InvView (no Mojang lookup on the server thread, no renamed player's old name).
+                String name = commandName(staff, target);
+                if (name == null) {
+                    String known = nameOf(server, target);
+                    staff.sendSystemMessage(Component.translatable("message.eden_ld.moderation.player.name_unresolved",
+                            known == null ? target.toString() : known).withStyle(net.minecraft.ChatFormatting.RED));
+                    return;
+                }
+                String command = "ledger search source:" + name + " after:" + LEDGER_RANGE;
+                if (Vanish.hiddenFrom(staff, target)) {
+                    // Vanished and hidden from this staff member: only what they did while still seen, so the search
+                    // never shows them active now (Ledger's before:<n>s = earlier than n seconds ago).
+                    ServerPlayer real = server.getPlayerList().getPlayer(target);
+                    long since = real == null ? 0 : Vanish.lastVisible(real);
+                    if (since <= 0) {
+                        since = NameIndex.lastSeen(target);
+                    }
+                    long ago = since <= 0 ? 86_400L : Math.max(1L, (System.currentTimeMillis() - since) / 1000L);
+                    command += " before:" + ago + "s";
+                }
+                StaffAudit.record(staff, "ledger.search", target, name + " (Ledger, " + LEDGER_RANGE + ")");
+                EdenLD.LOGGER.info("[Moderation] {} searched Ledger for {} ({})", staffName, name, LEDGER_RANGE);
+                run(staff, command);
             }
             default -> EdenLD.LOGGER.warn("[Moderation] {} sent an unknown player action {}; nothing done.", staffName,
                     action);

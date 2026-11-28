@@ -80,6 +80,19 @@ public final class Reports extends SavedData {
         report.status = valid;
         report.handledBy = by;
         report.handledAt = now;
+        if (!report.handled() && report.mergedInto > 0) {
+            // Opened again after a merge (review of 1.3.141): the merge is undone both ways, so the report never shows
+            // as merged once closed the normal way, and no merge can loop back through it.
+            long was = report.mergedInto;
+            Report into = ReportRules.unmerge(report, this::byId);
+            addBookkeeping(report, new Report.Message(now, by, Report.SYSTEM, "merge_undone|" + was),
+                    ReportDesk.MAX_BOOKKEEPING);
+            if (into != null) {
+                addBookkeeping(into, new Report.Message(now, by, Report.SYSTEM, "merge_left|" + report.id),
+                        ReportDesk.MAX_BOOKKEEPING);
+                ReportDesk.touchedElsewhere(this, into, by);
+            }
+        }
         setDirty();
         return true;
     }
@@ -111,6 +124,23 @@ public final class Reports extends SavedData {
 
     void addMessage(Report report, Report.Message message) {
         report.messages.add(message);
+        setDirty();
+    }
+
+    /**
+     * Adds report {@code from}'s merge block ({@link Report#MERGE_BLOCK}) to {@code into}'s thread, replacing the one an
+     * earlier merge of it left (it was opened again and merged again), so blocks never pile up per report.
+     */
+    void addMergeBlock(Report into, long from, Report.Message message) {
+        String head = Report.MERGE_BLOCK + from + "|";
+        for (int i = 0; i < into.messages.size(); i++) {
+            Report.Message m = into.messages.get(i);
+            if (m.mergeBlock() && m.text().startsWith(head)) {
+                into.messages.remove(i);
+                break;
+            }
+        }
+        into.messages.add(message);
         setDirty();
     }
 
@@ -164,6 +194,18 @@ public final class Reports extends SavedData {
 
     /** Stored changes of a linked mail's state (Economy_LD's answer). */
     void mailsChanged() {
+        setDirty();
+    }
+
+    /**
+     * Links a merge (1.3.141): {@code from} now points at {@code into}, and {@code into} lists it. The status, the
+     * thread lines and the edit lock are the caller's ({@code ReportDesk}).
+     */
+    void linkMerge(Report from, Report into) {
+        from.mergedInto = into.id;
+        if (!into.mergedFrom.contains(from.id)) {
+            into.mergedFrom.add(from.id);
+        }
         setDirty();
     }
 
@@ -309,6 +351,12 @@ public final class Reports extends SavedData {
                 }
                 r.put("promise", p);
             }
+            if (report.mergedInto > 0) {
+                r.putLong("merged_into", report.mergedInto);
+            }
+            if (!report.mergedFrom.isEmpty()) {
+                r.putLongArray("merged_from", report.mergedFrom.stream().mapToLong(Long::longValue).toArray());
+            }
             if (!report.mails.isEmpty()) {
                 ListTag mails = new ListTag();
                 for (Report.LinkedMail mail : report.mails) {
@@ -378,6 +426,11 @@ public final class Reports extends SavedData {
                     promise.doneAt = p.getLong("done_at");
                     report.promise = promise;
                 }
+            }
+            // 1.3.141: absent on reports never merged.
+            report.mergedInto = r.getLong("merged_into");
+            for (long from : r.getLongArray("merged_from")) {
+                report.mergedFrom.add(from);
             }
             ListTag mails = r.getList("mails", Tag.TAG_COMPOUND);
             for (int j = 0; j < mails.size(); j++) {

@@ -94,10 +94,11 @@ final class ArenasIntegration implements ActivitySource {
         if (RELATIONS) {
             ArenasRelations.register();
         }
+        boolean visibility = registerVisibility();
         EdenLD.LOGGER.info("[Arenas] Arenas_LD APIs found: admin {}, cooldown resets {}, run details {}, own lobby {}, "
                 + "rental builds {}, invite filter {}, open lobbies {}, lobby creation {}, party sidebar {}, "
-                + "invite relations {}.", ADMIN, RESET_COOLDOWNS, RUN_DETAILS, OWN_LOBBY, RENTAL, INVITE_FILTER,
-                OPEN_LOBBIES, CREATE, PARTY, RELATIONS);
+                + "invite relations {}, player visibility {}.", ADMIN, RESET_COOLDOWNS, RUN_DETAILS, OWN_LOBBY, RENTAL,
+                INVITE_FILTER, OPEN_LOBBIES, CREATE, PARTY, RELATIONS, visibility);
         if (!ADMIN) {
             EdenLD.LOGGER.info("[Arenas] This Arenas_LD has no admin API (4.9.0+): Moderation's controller actions stay hidden.");
         }
@@ -168,6 +169,24 @@ final class ArenasIntegration implements ActivitySource {
     private static boolean runSettingsApi() {
         try {
             ArenasApi.class.getMethod("baseLootRolls", MinecraftServer.class, ResourceLocation.class);
+            return true;
+        } catch (ReflectiveOperationException | LinkageError e) {
+            return false;
+        }
+    }
+
+    /**
+     * Arenas_LD 4.45.2+ {@code setPlayerVisibility}: vanished staff (1.3.140) are left out of the lobby invite picker
+     * and the controllers' busy marks for viewers who may not see them. Called by reflection: Eden compiles against an
+     * older Arenas_LD, where this is a no-op. Typed-name invites are already refused by {@link ArenasInvites}.
+     */
+    private static boolean registerVisibility() {
+        try {
+            java.lang.reflect.Method method = ArenasApi.class.getMethod("setPlayerVisibility",
+                    java.util.function.BiPredicate.class);
+            java.util.function.BiPredicate<ServerPlayer, ServerPlayer> visible =
+                    (viewer, candidate) -> !net.ledok.eden_ld.hub.moderation.Vanish.hides(viewer, candidate);
+            method.invoke(null, visible);
             return true;
         } catch (ReflectiveOperationException | LinkageError e) {
             return false;

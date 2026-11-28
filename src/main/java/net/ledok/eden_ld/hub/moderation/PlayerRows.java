@@ -43,10 +43,15 @@ import java.util.UUID;
  * renter gets it at their next login), PvP ({@link EdenPermissions#WORLD}: {@code pvp} = {@code /eden pvp player
  * on|off}, offline too). Every action is checked here (never trusted from the window), answered with a notice and
  * fresh data, and recorded with {@link StaffAudit}.
+ * <p>
+ * Area {@value #ECONOMY} (1.3.141): the read-only Economy tab, gathered and answered by {@link PlayerEconomy}; it has
+ * no actions.
  */
 public final class PlayerRows {
 
     public static final String TITLES = "titles", STATES = "player_states";
+    /** The Economy tab (1.3.141, read-only; {@link PlayerEconomy}); its right comes with the states row. */
+    public static final String ECONOMY = "economy";
 
     private PlayerRows() {
     }
@@ -90,6 +95,11 @@ public final class PlayerRows {
         }
         if (STATES.equals(area)) {
             ServerPlayNetworking.send(staff, new HubPayloads.AdminData(STATES, target, states(staff, server, target)));
+            return;
+        }
+        if (ECONOMY.equals(area)) {
+            // Economy_LD's database, read off the server thread; PlayerEconomy sends the answer itself.
+            PlayerEconomy.send(staff, target);
         }
     }
 
@@ -137,6 +147,8 @@ public final class PlayerRows {
         rights.putBoolean("tutorial", mayTutorial(staff));
         rights.putBoolean("rental", EdenPermissions.mayRental(staff));
         rights.putBoolean("pvp", mayPvp(staff));
+        // The Economy tab (1.3.141): no HomeData bit, so the window learns it here, as the Titles tab.
+        rights.putBoolean("economy", PlayerEconomy.mayView(staff));
         tag.put("rights", rights);
 
         if (rights.getBoolean("tutorial")) {

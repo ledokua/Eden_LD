@@ -91,7 +91,8 @@ public final class AdminTools {
             // The player page's summary and buttons (1.3.138): each button checks its own right too.
             case PlayerSummary.INFO, PlayerSummary.ACTIONS -> PlayerSummary.mayView(admin);
             // The player page's Titles tab and states row (1.3.140): each part checks its own node too.
-            case PlayerRows.TITLES, PlayerRows.STATES -> PlayerRows.mayView(admin);
+            // And the read-only Economy tab (1.3.141), which checks Economy_LD's node there.
+            case PlayerRows.TITLES, PlayerRows.STATES, PlayerRows.ECONOMY -> PlayerRows.mayView(admin);
             // The Staff log (1.3.139): anyone in the window; StaffLogDesk decides whose entries.
             case StaffLogDesk.AREA -> StaffLogDesk.mayView(admin);
             // Rules, punish presets and reply templates (1.3.139, config/eden_ld/moderation.json).
@@ -113,8 +114,9 @@ public final class AdminTools {
             PlayerSummary.send(admin, target);
             return;
         }
-        if (PlayerRows.TITLES.equals(area) || PlayerRows.STATES.equals(area)) {
-            // Titles wait for an offline player's wardrobe file; PlayerRows sends the answer itself.
+        if (PlayerRows.TITLES.equals(area) || PlayerRows.STATES.equals(area) || PlayerRows.ECONOMY.equals(area)) {
+            // Titles wait for an offline player's wardrobe file, Economy for Economy_LD's database; PlayerRows
+            // (PlayerEconomy) sends the answer itself.
             PlayerRows.send(admin, area, target);
             return;
         }
@@ -377,8 +379,8 @@ public final class AdminTools {
             PlayerSummary.act(admin, action.action(), action.target());
             return;
         }
-        if (PlayerRows.TITLES.equals(area) || PlayerRows.STATES.equals(area)) {
-            // Titles tab and states row (1.3.140): checked, audited, answered and resent there.
+        if (PlayerRows.TITLES.equals(area) || PlayerRows.STATES.equals(area) || PlayerRows.ECONOMY.equals(area)) {
+            // Titles tab and states row (1.3.140): checked, audited, answered and resent there (Economy: no actions).
             PlayerRows.act(admin, area, action.action(), action.target(), action.args());
             return;
         }

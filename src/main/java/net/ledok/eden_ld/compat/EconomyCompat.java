@@ -8,8 +8,11 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
 import java.lang.reflect.Method;
+import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 
 /**
  * Optional Economy_LD access via reflection (same approach as Arenas_LD's compat):
@@ -206,6 +209,139 @@ public final class EconomyCompat {
         } catch (Exception e) {
             EdenLD.LOGGER.error("[Economy] take threw.", e);
             onResult.accept(false);
+        }
+    }
+
+    // ---------------------------------------------------------------- staff reads (1.3.141, Moderation's Economy tab)
+
+    /**
+     * One row of Economy_LD's transaction log ({@code /ecoadmin history}): {@code type} as Economy_LD logs it
+     * ({@code PAY}, {@code ADMIN_GIVE}, {@code ADMIN_TAKE}, {@code ADMIN_SET}, {@code COIN_DEPOSIT},
+     * {@code COIN_WITHDRAW}), the wallets' names (null for the server side), {@code time} epoch seconds.
+     */
+    public record Transaction(String type, @org.jetbrains.annotations.Nullable String from,
+                              @org.jetbrains.annotations.Nullable String to, long amount,
+                              @org.jetbrains.annotations.Nullable String note, long time) {
+    }
+
+    /**
+     * One mail in a player's mailbox as staff see it: no body, no items, only what it carries. {@code title} is the
+     * written title in its default language (blank for a translated mail, which has {@code titleKey} and {@code args});
+     * {@code created} / {@code expires} epoch seconds.
+     */
+    public record MailRow(long id, String kind, String sender, String title, String titleKey, List<String> args,
+                          long coins, int stacks, int extras, long created, long expires, boolean read,
+                          boolean claimed, boolean unclaimed) {
+    }
+
+    /**
+     * Economy_LD's transaction log for a player, newest first (at most {@code limit}, Economy_LD caps it at 100): a
+     * database read on Economy_LD's own thread. {@code onResult} runs once on the server thread: the rows, or empty when
+     * Economy_LD is missing, failed, or gave no answer in {@link #ANSWER_TIMEOUT_SECONDS}.
+     */
+    public static void fetchHistory(@org.jetbrains.annotations.Nullable MinecraftServer server, UUID uuid, int limit,
+                                    Consumer<Optional<List<Transaction>>> onResult) {
+        if (server == null || !available()) {
+            onResult.accept(Optional.empty());
+            return;
+        }
+        CompletableFuture<List<Transaction>> future;
+        try {
+            future = Api.history(uuid, limit);
+        } catch (Exception | LinkageError e) {
+            EdenLD.LOGGER.warn("[Economy] Reading the transactions of {} threw.", uuid, e);
+            onResult.accept(Optional.empty());
+            return;
+        }
+        answerOnce(server, future, "transactions of " + uuid, onResult);
+    }
+
+    /** A player's mailbox (what they can still see), newest first; as {@link #fetchHistory} otherwise. */
+    public static void fetchMail(@org.jetbrains.annotations.Nullable MinecraftServer server, UUID uuid,
+                                 Consumer<Optional<List<MailRow>>> onResult) {
+        if (server == null || !available()) {
+            onResult.accept(Optional.empty());
+            return;
+        }
+        CompletableFuture<List<MailRow>> future;
+        try {
+            future = Api.mail(uuid);
+        } catch (Exception | LinkageError e) {
+            EdenLD.LOGGER.warn("[Economy] Reading the mail of {} threw.", uuid, e);
+            onResult.accept(Optional.empty());
+            return;
+        }
+        answerOnce(server, future, "mail of " + uuid, onResult);
+    }
+
+    /** Delivers {@code future}'s value on the server thread once: by the answer, or empty after the timeout. */
+    private static <T> void answerOnce(MinecraftServer server, CompletableFuture<T> future, String what,
+                                       Consumer<Optional<T>> onResult) {
+        java.util.concurrent.atomic.AtomicBoolean answered = new java.util.concurrent.atomic.AtomicBoolean();
+        future.whenComplete((value, cause) -> OnServerThread.run(server, () -> {
+            if (!answered.compareAndSet(false, true)) {
+                return;
+            }
+            if (cause != null) {
+                EdenLD.LOGGER.warn("[Economy] Reading the {} failed: {}", what, cause.toString());
+            }
+            onResult.accept(cause == null ? Optional.ofNullable(value) : Optional.empty());
+        }));
+        CompletableFuture.delayedExecutor(ANSWER_TIMEOUT_SECONDS, java.util.concurrent.TimeUnit.SECONDS)
+                .execute(() -> OnServerThread.run(server, () -> {
+                    if (answered.compareAndSet(false, true)) {
+                        EdenLD.LOGGER.warn("[Economy] Reading the {} gave no answer in {} s.", what,
+                                ANSWER_TIMEOUT_SECONDS);
+                        onResult.accept(Optional.empty());
+                    }
+                }));
+    }
+
+    /**
+     * Economy_LD's classes, referenced only from here (loaded on first use, after {@link #available()} said the mod is
+     * there; Eden compiles against its jar as compileOnly, as the Mail tab does). The mapping runs on Economy_LD's
+     * database thread: plain records, no game state.
+     */
+    private static final class Api {
+
+        static CompletableFuture<List<Transaction>> history(UUID uuid, int limit) {
+            return net.ledok.economy_ld.manager.EconomyManager.getInstance().getTransactionHistory(uuid, limit)
+                    .thenApply(entries -> {
+                        List<Transaction> rows = new java.util.ArrayList<>(entries.size());
+                        for (net.ledok.economy_ld.db.EconomyDatabase.TransactionEntry entry : entries) {
+                            rows.add(new Transaction(entry.type() == null ? "" : entry.type(), entry.fromName(),
+                                    entry.toName(), entry.amount(), entry.note(), entry.timestamp()));
+                        }
+                        return rows;
+                    });
+        }
+
+        static CompletableFuture<List<MailRow>> mail(UUID uuid) {
+            if (!net.ledok.economy_ld.manager.EconomyManager.getInstance().isRunning()) {
+                return CompletableFuture.failedFuture(new IllegalStateException("Economy_LD is not running"));
+            }
+            return net.ledok.economy_ld.mail.EconomyMail.list(uuid).thenApply(mails -> {
+                List<MailRow> rows = new java.util.ArrayList<>(mails.size());
+                for (net.ledok.economy_ld.mail.Mail mail : mails) {
+                    net.ledok.economy_ld.mail.MailContent content = mail.content();
+                    String title = "";
+                    String titleKey = "";
+                    List<String> args = List.of();
+                    if (content != null && content.isTranslated()) {
+                        titleKey = content.titleKey() == null ? "" : content.titleKey();
+                        args = content.args() == null ? List.of() : List.copyOf(content.args());
+                    } else if (content != null) {
+                        net.ledok.economy_ld.mail.MailContent.Text text =
+                                content.forLanguage(content.defaultLanguage() == null ? "" : content.defaultLanguage());
+                        title = text == null || text.title() == null ? "" : text.title();
+                    }
+                    rows.add(new MailRow(mail.id(), mail.kind() == null ? "" : mail.kind().name(),
+                            mail.senderName() == null ? "" : mail.senderName(), title, titleKey, args, mail.coins(),
+                            mail.items().size(), mail.extras().size(), mail.createdAt(), mail.expiresAt(), mail.read(),
+                            mail.claimed(), mail.hasUnclaimed()));
+                }
+                return rows;
+            });
         }
     }
 

@@ -164,6 +164,29 @@ final class ReportsSection {
     private String promiseDate = "";
     /** The typed date changed: the form is rebuilt on the next frame (its quick-day pick and "Until …" follow it). */
     private boolean promiseDateChanged;
+    /**
+     * The merge picker (1.3.141, «Merge into…»): the report it's open on (-1: closed), the #id typed to look one up,
+     * and the report picked to merge into (-1: none; its rev is read from the case's fresh data when sent).
+     */
+    private long mergeFor = -1;
+    private String mergeTyped = "";
+    private long mergePick = -1;
+    /**
+     * Selection mode (1.3.141, «Close selected»): ticked open reports with the rev they were listed at (sent with them:
+     * one changed since is skipped), the status to close them with (accepted or rejected) and an optional public reply.
+     * Kept while the section shows, and after «Close selected» until the server's answer: then ticks on reports that
+     * closed drop (pruneSelection), the reply clears if any closed, and selection ends once none is left.
+     */
+    private static boolean selecting;
+    /** «Close selected» was sent and its answer (the whole view) is awaited. */
+    private static boolean bulkSent;
+    private static final Map<Long, Integer> SELECTED = new LinkedHashMap<>();
+    private static int bulkStatus = 2;
+    private static String bulkReply = "";
+    /** A merged report's pill (1.3.141). */
+    private static final int MERGED = 0xFFB08CE0;
+    /** The land line under a person (OPAC claim owner, 1.3.141). */
+    private static final int LAND = 0xFF9FB8A0;
 
     ReportsSection(ModerationScreen screen, float width) {
         this.screen = screen;
@@ -178,6 +201,10 @@ final class ReportsSection {
     static void resetSession() {
         DRAFTS.clear();
         caseOpen = false;
+        selecting = false;
+        SELECTED.clear();
+        bulkReply = "";
+        bulkSent = false;
         ModerationPresets.reset();
     }
 
@@ -213,6 +240,9 @@ final class ReportsSection {
      */
     void showCase(long id) {
         caseOpen = true;
+        // A case asked for by name shows, not the selection panel that would take its place in a wide window.
+        selecting = false;
+        SELECTED.clear();
         view(null, null, id);
     }
 
@@ -259,6 +289,25 @@ final class ReportsSection {
         }
         // The section's answer rebuilds the window anyway (ModerationScreen.onAdminData): the sidebar follows with it.
         ModerationScreen.storeCounts(data.getInt("open"), data.getInt("waiting"));
+        int ticked = SELECTED.size();
+        pruneSelection();
+        if (bulkSent && !tag.getBoolean("partial")) {
+            // «Close selected»'s answer: closed ones dropped above; skipped ones (changed since listed, a promise) stay
+            // ticked at the rev the list shows now (the answer's toast named them), and the reply stays for them
+            // unless something closed with it.
+            bulkSent = false;
+            if (SELECTED.size() < ticked) {
+                bulkReply = "";
+            }
+            ListTag rows = data.getList("rows", Tag.TAG_COMPOUND);
+            for (int i = 0; i < rows.size(); i++) {
+                CompoundTag row = rows.getCompound(i);
+                SELECTED.computeIfPresent(row.getLong("id"), (key, rev) -> row.getInt("rev"));
+            }
+            if (SELECTED.isEmpty()) {
+                selecting = false;
+            }
+        }
         CompoundTag detail = data.getCompound("detail");
         long id = data.contains("detail", Tag.TAG_COMPOUND) ? detail.getLong("id") : -1;
         updates.remove(id);
@@ -266,6 +315,25 @@ final class ReportsSection {
         shownRev = detail.getInt("rev");
         settle(tag);
         return true;
+    }
+
+    /**
+     * Keeps only ticks on open reports the list shows now: a filter, kind or search change, or a report closed by
+     * someone else, drops the rest, so «Close selected» never acts on reports staff can't see.
+     */
+    private void pruneSelection() {
+        if (SELECTED.isEmpty()) {
+            return;
+        }
+        java.util.Set<Long> open = new java.util.HashSet<>();
+        ListTag rows = data.getList("rows", Tag.TAG_COMPOUND);
+        for (int i = 0; i < rows.size(); i++) {
+            CompoundTag row = rows.getCompound(i);
+            if (!row.getBoolean("handled")) {
+                open.add(row.getLong("id"));
+            }
+        }
+        SELECTED.keySet().retainAll(open);
     }
 
     /**
@@ -431,6 +499,20 @@ final class ReportsSection {
             header.item(filters);
             header.item(new Dropdown<>(96, KINDS, data.getInt("kind"), value -> tr("kind." + value),
                     value -> view(null, value, null)));
+            // «Select» (1.3.141): tick open reports in the list and close them together.
+            Button select = small("gui.eden_ld.moderation.reports.select", 40, () -> {
+                UiSounds.click();
+                selecting = !selecting;
+                if (!selecting) {
+                    SELECTED.clear();
+                }
+                screen.rebuild();
+            });
+            select.tooltip(tr("select.hint", ReportRules.MAX_BULK));
+            if (selecting) {
+                select.style(ModerationScreen.SELECTED);
+            }
+            header.item(select);
         }
         if (showCase && !updates.isEmpty()) {
             header.item(updatesButton(110));
@@ -496,13 +578,18 @@ final class ReportsSection {
             // A banner, not a reload under the admin's typing (the #40 bug class): reloads on click.
             left.item(updatesButton(listWidth));
         }
+        if (selecting && compact) {
+            left.item(bulkPanel(listWidth));
+        }
         left.item(scroll);
         columns.item(left);
 
         if (!compact) {
             Flex right = Flex.column().gap(4);
             right.sizing(Sizing.expand(), Sizing.fill());
-            if (detail != null) {
+            if (selecting) {
+                right.item(bulkPanel(width - LIST - 8));
+            } else if (detail != null) {
                 buildDetail(right, detail, width - LIST - 8);
             } else {
                 right.item(text(tr("select_report"), DIM, (int) (width - LIST - 8)));
@@ -555,18 +642,29 @@ final class ReportsSection {
         box.item(state);
         long time = report.getLong("time");
         box.item(text(tr("filed", PunishSection.ago(time), DATE.format(Instant.ofEpochMilli(time))), DIM, (int) w));
+        buildMerged(box, report, w);
         buildPromise(box, report, id, w);
+        if (mergeFor == id && (report.getBoolean("handled") || report.contains("merged_into"))) {
+            // The merge went through (or someone closed it): the picker is done. A refusal keeps it as it was.
+            mergeFor = -1;
+            mergePick = -1;
+        }
+        if (mergeFor == id) {
+            box.item(mergeForm(report, id, w));
+        }
 
         // The people: distinct, labeled links to the reporter's and a complaint's target's player pages.
         String reporterName = report.getString("reporter");
         UUID reporterId = report.hasUUID("reporter_uuid") ? report.getUUID("reporter_uuid") : null;
         box.item(personRow(w, tr("person.reporter", reporterName), reporterId, reporterName,
                 report.getBoolean("has_reporter_pos") ? () -> teleport(id, false) : null, "tp.hint"));
+        land(box, report.getCompound("claim_reporter"), w);
         String targetName = report.getString("target");
         if (!targetName.isEmpty()) {
             UUID targetId = report.hasUUID("target_uuid") ? report.getUUID("target_uuid") : null;
             box.item(personRow(w, tr("person.target", targetName), targetId, targetName,
                     report.getBoolean("has_target_pos") ? () -> teleport(id, true) : null, "tp_target.hint"));
+            land(box, report.getCompound("claim_target"), w);
             if (targetId == null) {
                 // An old name-only complaint whose player can't be told for sure: the name, no page that may be
                 // someone else's.
@@ -601,7 +699,7 @@ final class ReportsSection {
             body.item(text(tr("thread", messages.size()), DIM, (int) inner));
         }
         for (int i = 0; i < messages.size(); i++) {
-            body.item(message(messages.getCompound(i), inner));
+            body.item(message(messages.getCompound(i), inner, id));
         }
         ScrollPanel scroll = HubScroll.panel("mod/reports/detail/" + id, w, 40, body);
         scroll.sizing(Sizing.fill(), Sizing.fill());
@@ -615,7 +713,7 @@ final class ReportsSection {
     }
 
     /** One thread message: the player's, a staff reply the player sees, a private note (tinted), a system line. */
-    private Flex message(CompoundTag message, float w) {
+    private Flex message(CompoundTag message, float w, long reportId) {
         int role = message.getInt("role");
         String author = message.getString("author");
         Component when = message.getLong("time") > 0 ? PunishSection.ago(message.getLong("time")) : Component.empty();
@@ -643,6 +741,25 @@ final class ReportsSection {
             group.add(bar);
             return group;
         });
+        if (role == 3 && message.getString("text").startsWith("merge_block|")) {
+            // A merged report's words (1.3.141): who and which, then its text and evidence, folded.
+            String[] parts = message.getString("text").split("\\|", 4);
+            Component head = Component.empty().append(Component.translatable("gui.eden_ld.hub.reports.system.merge_block",
+                    parts.length > 1 ? parts[1] : "?", parts.length > 2 ? parts[2] : "?"));
+            if (!author.isEmpty()) {
+                head = Component.empty().append(head).append(" · " + author + " ").append(when);
+            }
+            String[] lines = parts.length > 3 ? parts[3].split("\n") : new String[0];
+            Collapsible block = new Collapsible(head).count(lines.length).expanded(false)
+                    .remember("mod/reports/merge_block/" + reportId + "/" + (parts.length > 1 ? parts[1] : "?"))
+                    .titleColor(DIM);
+            block.body().gap(1);
+            for (String line : lines) {
+                block.body().item(text(Component.literal(line), 0xFFC8CCD2, (int) w - 12));
+            }
+            box.item(block);
+            return box;
+        }
         if (role == 3) {
             box.item(text(systemLine(message.getString("text"), author, when), DIM, (int) w - 8));
             return box;
@@ -747,6 +864,18 @@ final class ReportsSection {
             });
             reward.tooltip(tr("reward.hint"));
             tools.add(reward);
+        }
+        if (!report.getBoolean("handled") && mergeFor != id) {
+            // «Merge into…» (1.3.141): close this one as a duplicate of another open report.
+            Button merge = small("gui.eden_ld.moderation.reports.merge.button", 60, () -> {
+                UiSounds.click();
+                mergeFor = id;
+                mergeTyped = "";
+                mergePick = -1;
+                screen.rebuild();
+            });
+            merge.tooltip(tr("merge.button.hint"));
+            tools.add(merge);
         }
         if (!openPromise(report) && promiseFor != id) {
             Button promise = small("gui.eden_ld.moderation.reports.promise.button", 60, () -> openPromiseForm(id, null));
@@ -1224,6 +1353,338 @@ final class ReportsSection {
         send("tp", id, args);
     }
 
+    // ---------------------------------------------------------------- land, merging and bulk close (1.3.141)
+
+    /**
+     * "Land: Bob's claim (party Foxes)" / "Land: unclaimed" under a person row: who owns the OPAC claim where the
+     * evidence put them, as it is now. Nothing when the server sent none (no OPAC, no position).
+     */
+    private void land(Flex box, CompoundTag claim, float w) {
+        if (!claim.contains("state", Tag.TAG_STRING)) {
+            return;
+        }
+        String state = claim.getString("state");
+        Component line = switch (state) {
+            case "owned" -> claim.getString("party").isEmpty() ? tr("claim.owned", claim.getString("name"))
+                    : tr("claim.owned_party", claim.getString("name"), claim.getString("party"));
+            case "server", "expired", "unclaimed" -> tr("claim." + state);
+            default -> null;
+        };
+        if (line == null) {
+            return;
+        }
+        TextNode node = TextNode.of(line).color(LAND).shadow(false).scale(0.8f).maxWidth((int) w).ellipsis(true);
+        node.tooltip(tr("claim.hint"));
+        box.item(node);
+    }
+
+    /** "Merged into #N [#N]" on a merged report, "Merged here: [#a] [#b]" on the one others went into. */
+    private void buildMerged(Flex box, CompoundTag report, float w) {
+        if (report.getLong("merged_into") > 0) {
+            long into = report.getLong("merged_into");
+            Button open = new Button(36, 12, Component.literal("#" + into), () -> {
+                UiSounds.click();
+                showCase(into);
+            });
+            open.sizing(Sizing.fixed(36), Sizing.fixed(12));
+            open.tooltip(tr("merge.open", into));
+            Flex row = Flex.row().gap(4).alignItems(Align.CENTER);
+            row.sizing(Sizing.fixed(w), Sizing.content());
+            row.item(text(tr("merged_into", into), MERGED));
+            row.item(open);
+            box.item(row);
+        }
+        long[] from = report.getLongArray("merged_from");
+        if (from.length > 0) {
+            box.item(text(tr("merged_from", from.length), MERGED, (int) w));
+            List<Widget> items = new java.util.ArrayList<>();
+            for (long id : from) {
+                Component label = Component.literal("#" + id);
+                float bw = Math.max(24, net.minecraft.client.Minecraft.getInstance().font.width(label) + 8);
+                Button open = new Button(bw, 12, label, () -> {
+                    UiSounds.click();
+                    showCase(id);
+                });
+                open.sizing(Sizing.fixed(bw), Sizing.fixed(12));
+                open.tooltip(tr("merge.open", id));
+                items.add(open);
+            }
+            box.item(ModerationScreen.wrapped(items, w, 3));
+        }
+    }
+
+    /**
+     * The merge picker under the case header: open reports about the same people (the server's candidates), the one
+     * looked up by #id, and «Merge into #N» (confirmed first). Each offered report carries its rev: the merge is refused
+     * when either report changed since it was shown.
+     */
+    private Flex mergeForm(CompoundTag report, long id, float w) {
+        Flex form = Flex.column().gap(3).padding(Insets.of(3, 4, 3, 4));
+        form.sizing(Sizing.fixed(w), Sizing.content());
+        form.background(r -> Shapes.rect(0, 0, r.width(), r.height()).fill(PANEL).stroke(Stroke.of(LINE, 1)));
+        float inner = w - 8;
+        form.item(text(tr("merge.title", id), TEXT, (int) inner));
+        List<CompoundTag> offered = mergeOffers(report);
+        if (mergePick < 0 && report.contains("merge_preview", Tag.TAG_COMPOUND)) {
+            // Just looked up: picked at once.
+            mergePick = report.getCompound("merge_preview").getLong("id");
+        }
+        if (offered.isEmpty()) {
+            form.item(text(tr("merge.none"), DIM, (int) inner));
+        } else {
+            form.item(text(tr("merge.candidates"), DIM, (int) inner));
+        }
+        for (CompoundTag offer : offered) {
+            long other = offer.getLong("id");
+            // «#57 · Complaint» on the left, the rest as the dim secondary that takes the cut (a Button's plain label is
+            // centered and never cut, so a long Ukrainian line spilled out of the panel); all of it in the tooltip.
+            Component label = Component.literal("#" + other + " · ").append(label(offer));
+            Component rest = Component.literal(offer.getString("reporter") + " · ")
+                    .append(PunishSection.ago(offer.getLong("time")))
+                    .append(" · ").append(tr("merge.same." + offer.getString("same")));
+            Button pick = new Button(inner, 13, label, () -> {
+                UiSounds.click();
+                mergePick = other;
+                screen.rebuild();
+            });
+            pick.secondary(rest).cutSecondaryFirst(true);
+            pick.sizing(Sizing.fixed(inner), Sizing.fixed(13));
+            Component full = Component.empty().append(label).append(" · ").append(rest);
+            if (!offer.getString("target").isEmpty()) {
+                pick.tooltip(full, tr("merge.about", offer.getString("target")));
+            } else {
+                pick.tooltip(full);
+            }
+            if (mergePick == other) {
+                pick.style(ModerationScreen.SELECTED);
+            }
+            form.item(pick);
+        }
+        Flex find = Flex.row().gap(4).alignItems(Align.CENTER);
+        find.sizing(Sizing.fixed(inner), Sizing.content());
+        TextField typed = new TextField(60, mergeTyped, value -> mergeTyped = value);
+        typed.id("mod/reports/merge/id");
+        typed.size(60, 12);
+        typed.maxLength(19);
+        typed.hint(tr("merge.id_hint").getString());
+        typed.onSubmit(() -> mergeLookup(id));
+        find.item(typed);
+        Button lookup = small("gui.eden_ld.moderation.reports.merge.find", 36, () -> mergeLookup(id));
+        lookup.tooltip(tr("merge.find.hint"));
+        find.item(lookup);
+        form.item(find);
+        Flex actions = Flex.row().gap(4).alignItems(Align.CENTER);
+        actions.sizing(Sizing.fixed(inner), Sizing.content());
+        actions.item(PlayerTabs.spacer());
+        CompoundTag picked = offer(offered, mergePick);
+        if (picked != null) {
+            Button merge = new Button(Math.max(70, net.minecraft.client.Minecraft.getInstance().font
+                    .width(tr("merge.pick", mergePick)) + 10), 14, tr("merge.pick", mergePick),
+                    () -> confirmMerge(id, picked.getLong("id")));
+            merge.sizing(Sizing.fixed(merge.width()), Sizing.fixed(14));
+            actions.item(merge);
+        }
+        Button cancel = small("gui.eden_ld.moderation.cancel", 40, () -> {
+            UiSounds.click();
+            mergeFor = -1;
+            mergePick = -1;
+            screen.rebuild();
+        });
+        actions.item(cancel);
+        form.item(actions);
+        return form;
+    }
+
+    /** The reports the picker offers: the looked-up one first, then the candidates (each once). */
+    private static List<CompoundTag> mergeOffers(@Nullable CompoundTag report) {
+        List<CompoundTag> out = new java.util.ArrayList<>();
+        if (report == null) {
+            return out;
+        }
+        if (report.contains("merge_preview", Tag.TAG_COMPOUND)) {
+            out.add(report.getCompound("merge_preview"));
+        }
+        ListTag candidates = report.getList("merge_candidates", Tag.TAG_COMPOUND);
+        for (int i = 0; i < candidates.size(); i++) {
+            if (offer(out, candidates.getCompound(i).getLong("id")) == null) {
+                out.add(candidates.getCompound(i));
+            }
+        }
+        return out;
+    }
+
+    @Nullable
+    private static CompoundTag offer(List<CompoundTag> offers, long id) {
+        for (CompoundTag offer : offers) {
+            if (offer.getLong("id") == id) {
+                return offer;
+            }
+        }
+        return null;
+    }
+
+    /** «Find»: the server looks the typed #id up (followed to the report it was merged into, if it was). */
+    private void mergeLookup(long id) {
+        String digits = mergeTyped.strip();
+        digits = digits.startsWith("#") ? digits.substring(1) : digits;
+        long typed = digits.matches("\\d{1,18}") ? Long.parseLong(digits) : -1;
+        if (typed <= 0) {
+            Toast.text(screen.canvas(), tr("merge.bad_id"), WARN);
+            return;
+        }
+        UiSounds.click();
+        mergePick = -1;
+        CompoundTag args = new CompoundTag();
+        args.putLong("into", typed);
+        send("merge_lookup", id, args);
+    }
+
+    /** «Merge #a into #N? …» and then the merge, with both revs as the case shows them now. */
+    private void confirmMerge(long id, long into) {
+        UiSounds.click();
+        Flex dialog = Flex.column().gap(6).padding(Insets.of(8, 10, 8, 10));
+        dialog.sizing(Sizing.fixed(260), Sizing.content());
+        dialog.background(r -> Shapes.rect(0, 0, r.width(), r.height()).fill(PANEL).stroke(Stroke.of(LINE, 1)));
+        dialog.item(text(tr("merge.confirm", id, into), TEXT, 240));
+        Modal[] modal = new Modal[1];
+        Flex buttons = Flex.row().gap(6).justify(Justify.END);
+        buttons.sizing(Sizing.fill(), Sizing.content());
+        buttons.item(new Button(80, 16, tr("merge.confirm_button"), () -> {
+            modal[0].close();
+            // The rev of #N as the case has it now (candidates and the looked-up one come fresh with every answer).
+            CompoundTag offer = offer(mergeOffers(shownDetail(id)), into);
+            if (offer == null) {
+                screen.rebuild();
+                return;
+            }
+            CompoundTag args = new CompoundTag();
+            args.putLong("into", into);
+            args.putInt("into_rev", offer.getInt("rev"));
+            // The picker stays until the answer: a refused merge keeps the pick (closed in buildDetail once merged).
+            send("merge", id, args);
+        }));
+        buttons.item(new Button(60, 16, Component.translatable("gui.eden_ld.moderation.cancel"), () -> modal[0].close()));
+        dialog.item(buttons);
+        modal[0] = Modal.open(screen.canvas(), dialog);
+        modal[0].closeOnClickOutside(true);
+    }
+
+    /** Ticks or unticks a row in selection mode: open reports only, at most {@link ReportRules#MAX_BULK}. */
+    private void toggle(CompoundTag row) {
+        long id = row.getLong("id");
+        if (SELECTED.remove(id) == null) {
+            if (row.getBoolean("handled")) {
+                return;
+            }
+            if (SELECTED.size() >= ReportRules.MAX_BULK) {
+                Toast.text(screen.canvas(), tr("bulk.limit", ReportRules.MAX_BULK), WARN);
+                return;
+            }
+            SELECTED.put(id, row.getInt("rev"));
+        }
+        screen.rebuild();
+    }
+
+    /**
+     * The selection panel (beside the queue, or above it in a small window): how many are ticked, tick all open ones
+     * on the list or none, the status to close them with, an optional public reply, and «Close selected».
+     */
+    private Flex bulkPanel(float w) {
+        Flex panel = Flex.column().gap(3).padding(Insets.of(3, 4, 3, 4));
+        panel.sizing(Sizing.fixed(w), Sizing.content());
+        panel.background(r -> Shapes.rect(0, 0, r.width(), r.height()).fill(PANEL).stroke(Stroke.of(LINE, 1)));
+        float inner = w - 8;
+        panel.item(text(tr("bulk.title"), TEXT, (int) inner));
+        panel.item(text(SELECTED.isEmpty() ? tr("bulk.none") : tr("bulk.count", SELECTED.size(), ReportRules.MAX_BULK),
+                DIM, (int) inner));
+        List<Widget> picks = new java.util.ArrayList<>();
+        Button all = small("gui.eden_ld.moderation.reports.bulk.all", 40, () -> {
+            UiSounds.click();
+            ListTag rows = data == null ? new ListTag() : data.getList("rows", Tag.TAG_COMPOUND);
+            for (int i = 0; i < rows.size() && SELECTED.size() < ReportRules.MAX_BULK; i++) {
+                CompoundTag row = rows.getCompound(i);
+                if (!row.getBoolean("handled")) {
+                    SELECTED.putIfAbsent(row.getLong("id"), row.getInt("rev"));
+                }
+            }
+            screen.rebuild();
+        });
+        all.tooltip(tr("bulk.all.hint", ReportRules.MAX_BULK));
+        picks.add(all);
+        picks.add(small("gui.eden_ld.moderation.reports.bulk.clear", 40, () -> {
+            UiSounds.click();
+            SELECTED.clear();
+            screen.rebuild();
+        }));
+        panel.item(ModerationScreen.wrapped(picks, inner, 4));
+        Flex status = Flex.row().gap(4).alignItems(Align.CENTER);
+        status.sizing(Sizing.fixed(inner), Sizing.content());
+        status.item(text(tr("bulk.status"), DIM));
+        status.item(new Dropdown<>(92, List.of(2, 3), bulkStatus, value -> tr("status." + value), value -> bulkStatus = value));
+        panel.item(status);
+        TextArea reply = new TextArea(inner, 30, bulkReply, value -> bulkReply = value);
+        reply.id("mod/reports/bulk/reply");
+        reply.size(inner, 30);
+        reply.maxLength(ReportRules.MAX_REPLY);
+        reply.hint(tr("bulk.reply_hint").getString());
+        panel.item(reply);
+        Flex actions = Flex.row().gap(4).alignItems(Align.CENTER);
+        actions.sizing(Sizing.fixed(inner), Sizing.content());
+        actions.item(PlayerTabs.spacer());
+        Button close = small("gui.eden_ld.moderation.reports.bulk.close", 70, this::confirmBulk);
+        close.tooltip(tr("bulk.close.hint"));
+        close.enabled(!SELECTED.isEmpty());
+        actions.item(close);
+        panel.item(actions);
+        return panel;
+    }
+
+    /** «Close N reports as Accepted?» (with how many have an open promise), then one request for them all. */
+    private void confirmBulk() {
+        if (SELECTED.isEmpty()) {
+            return;
+        }
+        UiSounds.click();
+        // Ticks are kept to open reports on the list (pruneSelection), so the rows cover every ticked one.
+        int promised = 0;
+        ListTag rows = data == null ? new ListTag() : data.getList("rows", Tag.TAG_COMPOUND);
+        for (int i = 0; i < rows.size(); i++) {
+            CompoundTag row = rows.getCompound(i);
+            if (SELECTED.containsKey(row.getLong("id")) && row.getBoolean("promised")) {
+                promised++;
+            }
+        }
+        Flex dialog = Flex.column().gap(6).padding(Insets.of(8, 10, 8, 10));
+        dialog.sizing(Sizing.fixed(260), Sizing.content());
+        dialog.background(r -> Shapes.rect(0, 0, r.width(), r.height()).fill(PANEL).stroke(Stroke.of(LINE, 1)));
+        dialog.item(text(tr("bulk.confirm", SELECTED.size(), tr("status." + bulkStatus)), TEXT, 240));
+        if (!bulkReply.isBlank()) {
+            dialog.item(text(tr("bulk.confirm_reply"), DIM, 240));
+        }
+        if (promised > 0) {
+            dialog.item(text(tr("bulk.confirm_promises", promised), PROMISE_OPEN, 240));
+        }
+        Modal[] modal = new Modal[1];
+        Flex buttons = Flex.row().gap(6).justify(Justify.END);
+        buttons.sizing(Sizing.fill(), Sizing.content());
+        buttons.item(new Button(90, 16, tr("bulk.confirm_button", SELECTED.size()), () -> {
+            modal[0].close();
+            CompoundTag args = new CompoundTag();
+            args.putLongArray("ids", SELECTED.keySet().stream().mapToLong(Long::longValue).toArray());
+            args.putIntArray("revs", SELECTED.values().stream().mapToInt(Integer::intValue).toArray());
+            args.putInt("status", bulkStatus);
+            args.putString("reply", bulkReply.strip());
+            PlayerTabs.action(AdminTools.REPORTS, Util.NIL_UUID, "bulk_close", args);
+            // Ticks and reply stay until the answer (onData): skipped reports keep them.
+            bulkSent = true;
+            screen.rebuild();
+        }));
+        buttons.item(new Button(60, 16, Component.translatable("gui.eden_ld.moderation.cancel"), () -> modal[0].close()));
+        dialog.item(buttons);
+        modal[0] = Modal.open(screen.canvas(), dialog);
+        modal[0].closeOnClickOutside(true);
+    }
+
     /** A state pill (the case header's): the label in a tinted, framed round box. */
     private static final class Pill extends Widget {
         private final Component label;
@@ -1297,11 +1758,14 @@ final class ReportsSection {
      */
     private static Component stateLabel(CompoundTag row) {
         int state = row.getInt("state");
-        return tr("state." + Math.max(1, Math.min(3, state)));
+        return tr("state." + Math.max(1, Math.min(ReportRules.STATE_MERGED, state)));
     }
 
     private static int stateColor(CompoundTag row) {
         int state = row.getInt("state");
+        if (state == ReportRules.STATE_MERGED) {
+            return MERGED;
+        }
         return state == ReportRules.STATE_CLOSED ? STATUS_COLORS[Math.max(0, Math.min(3, row.getInt("status")))]
                 : STATE_COLORS[Math.max(0, Math.min(2, state))];
     }
@@ -1394,6 +1858,23 @@ final class ReportsSection {
             add(Shapes.rect(0, 0, width, height).fill(on ? PANEL : 0xFF22252A)
                     .stroke(Stroke.of(on || focused ? ACCENT : changed ? WARN : hovered ? DIM : LINE, 1)));
             net.minecraft.client.gui.Font font = net.minecraft.client.Minecraft.getInstance().font;
+            if (selecting) {
+                // The tick box (1.3.141), at the left of the first line; closed reports get none.
+                if (!row.getBoolean("handled")) {
+                    boolean ticked = SELECTED.containsKey(row.getLong("id"));
+                    add(Shapes.rect(4, 3, 8, 8).fill(ticked ? ACCENT : 0xFF17191C).stroke(Stroke.of(ticked ? ACCENT : DIM, 1)));
+                    if (ticked) {
+                        add(TextNode.of(Component.literal("✓")).at(5, 3).color(0xFF17191C).shadow(false).scale(0.8f));
+                    }
+                }
+                rebuildText(font, 14);
+                return;
+            }
+            rebuildText(font, 0);
+        }
+
+        /** The row's text, moved right by {@code indent} (the tick box). */
+        private void rebuildText(net.minecraft.client.gui.Font font, float indent) {
             // Who took it, right-aligned on the first line: the second keeps clear of the pill.
             String assignee = row.getString("assignee");
             int assigneeWidth = 0;
@@ -1403,7 +1884,8 @@ final class ReportsSection {
                 add(TextNode.of(taken).at(width - 4, 3).align(TextNode.Align.RIGHT).color(DIM).shadow(false));
             }
             add(TextNode.of(Component.literal("#" + row.getLong("id") + "  ").append(label(row)))
-                    .at(4, 3).maxWidth((int) width - 8 - assigneeWidth).ellipsis(true).color(TEXT).shadow(false));
+                    .at(4 + indent, 3).maxWidth((int) (width - 8 - indent) - assigneeWidth).ellipsis(true).color(TEXT)
+                    .shadow(false));
             // The state pill, right-aligned on the second line.
             float scale = 0.7f;
             Component state = stateLabel(row);
@@ -1457,6 +1939,10 @@ final class ReportsSection {
 
         private void select() {
             UiSounds.click();
+            if (selecting) {
+                toggle(row);
+                return;
+            }
             // Compact mode then shows the case (once its answer is in); wide mode shows it beside the queue anyway.
             caseOpen = true;
             view(null, null, row.getLong("id"));

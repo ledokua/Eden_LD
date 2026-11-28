@@ -97,6 +97,14 @@ public final class ReportDesk {
      */
     private static final Map<UUID, long[]> SUBMIT = new ConcurrentHashMap<>();
     /**
+     * A report a staff member looked up by #id to merge into ({@code merge_lookup}, 1.3.141): {source, target}. The case
+     * of {@code source} then offers {@code target} ({@code merge_preview}, fresh with every answer) beside the
+     * candidates. Dropped by the merge, another lookup, or leaving.
+     */
+    private static final Map<UUID, long[]> MERGE_PREVIEW = new ConcurrentHashMap<>();
+    /** The OPAC claim lookup failed once (a different OPAC API): logged once, then the case just has no land line. */
+    private static volatile boolean claimLookupFailed;
+    /**
      * How long a complaint's name is trusted to be the same player when only the name was kept (filed before the uuid
      * was): a Minecraft name changed away is held for 37 days before anyone else may take it.
      */
@@ -141,6 +149,7 @@ public final class ReportDesk {
                     REFUSED.remove(uuid);
                     KEPT.remove(uuid);
                     SUBMIT.remove(uuid);
+                    MERGE_PREVIEW.remove(uuid);
                 }));
         // Staff get the counts on join, so the hub tab and the Moderation window's landing rule know them at once.
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) ->
@@ -157,6 +166,7 @@ public final class ReportDesk {
             REFUSED.clear();
             KEPT.clear();
             SUBMIT.clear();
+            MERGE_PREVIEW.clear();
             DIRTY.clear();
             FRESH.clear();
             lastPush = 0;
@@ -178,6 +188,11 @@ public final class ReportDesk {
     private static void touched(Reports store, Report report, String by) {
         store.touch(report, by);
         dirty(report.id, by);
+    }
+
+    /** {@link #touched} for a change {@code Reports} makes to a second report (a merge undone by a reopen). */
+    static void touchedElsewhere(Reports store, Report report, String by) {
+        touched(store, report, by);
     }
 
     /**
@@ -705,7 +720,8 @@ public final class ReportDesk {
             tag.putBoolean("partial", true);
             tag.putBoolean("in_view", ReportRules.matches(view.filter(), view.kind(), view.query(), me, partial));
             tag.put("row", row(partial));
-            tag.put("detail", detail(server, store, partial, EdenPermissions.mayTeleport(admin)));
+            tag.put("detail", withPreview(uuid, store, partial,
+                    detail(server, store, partial, EdenPermissions.mayTeleport(admin))));
             return tag;
         }
         Report selected = view.selected() >= 0 ? store.byId(view.selected()) : null;
@@ -714,9 +730,22 @@ public final class ReportDesk {
         }
         tag.put("rows", rows);
         if (selected != null) {
-            tag.put("detail", detail(server, store, selected, EdenPermissions.mayTeleport(admin)));
+            tag.put("detail", withPreview(uuid, store, selected,
+                    detail(server, store, selected, EdenPermissions.mayTeleport(admin))));
         }
         return tag;
+    }
+
+    /** The report this staff member looked up to merge {@code report} into, when it still can be ({@link #MERGE_PREVIEW}). */
+    private static CompoundTag withPreview(UUID admin, Reports store, Report report, CompoundTag detail) {
+        long[] preview = MERGE_PREVIEW.get(admin);
+        if (preview != null && preview[0] == report.id) {
+            Report into = ReportRules.mergeRoot(store.byId(preview[1]), store::byId);
+            if (into != null && ReportRules.mergeRefusal(report, into) == null) {
+                detail.put("merge_preview", candidate(report, into, "found"));
+            }
+        }
+        return detail;
     }
 
     /**
@@ -739,34 +768,78 @@ public final class ReportDesk {
      */
     @Nullable
     private static Component teleport(ServerPlayer admin, Report report, boolean target) {
-        String prefix = target ? "Target: " : "Reporter: ";
+        Position at = position(report, target ? "Target: " : "Reporter: ");
+        var level = at == null ? null : admin.server.getLevel(net.minecraft.resources.ResourceKey.create(
+                net.minecraft.core.registries.Registries.DIMENSION, at.dimension()));
+        if (level == null) {
+            return Component.translatable("message.eden_ld.reports.no_position");
+        }
+        admin.teleportTo(level, at.pos().getX() + 0.5, at.pos().getY(), at.pos().getZ() + 0.5, admin.getYRot(),
+                admin.getXRot());
+        EdenLD.LOGGER.info("[Reports] {} teleported to #{}'s {}", admin.getGameProfile().getName(), report.id,
+                target ? "target" : "reporter");
+        StaffAudit.record(admin, "tp.report", target ? report.target : report.reporter,
+                "#" + report.id + " " + (target ? "target" : "reporter") + " @ " + at.dimension() + " "
+                        + at.pos().getX() + " " + at.pos().getY() + " " + at.pos().getZ());
+        return null;
+    }
+
+    /** Where a report's evidence puts someone: the dimension and block. */
+    private record Position(net.minecraft.resources.ResourceLocation dimension, net.minecraft.core.BlockPos pos) {
+    }
+
+    /**
+     * The first evidence line {@code prefix} … " @ dimension x y z" ("Reporter: ", "Target: ") as a position; null when
+     * there is none or it doesn't parse.
+     */
+    @Nullable
+    private static Position position(Report report, String prefix) {
         for (String line : report.log) {
             if (!line.startsWith(prefix) || !line.contains(" @ ")) {
                 continue;
             }
             String[] parts = line.substring(line.indexOf(" @ ") + 3).trim().split(" ");
             if (parts.length < 4) {
-                break;
+                return null;
             }
             net.minecraft.resources.ResourceLocation dimension = net.minecraft.resources.ResourceLocation.tryParse(parts[0]);
-            var level = dimension == null ? null : admin.server.getLevel(net.minecraft.resources.ResourceKey.create(
-                    net.minecraft.core.registries.Registries.DIMENSION, dimension));
             try {
-                if (level != null) {
-                    admin.teleportTo(level, Integer.parseInt(parts[1]) + 0.5, Integer.parseInt(parts[2]),
-                            Integer.parseInt(parts[3]) + 0.5, admin.getYRot(), admin.getXRot());
-                    EdenLD.LOGGER.info("[Reports] {} teleported to #{}'s {}", admin.getGameProfile().getName(), report.id,
-                            target ? "target" : "reporter");
-                    StaffAudit.record(admin, "tp.report", target ? report.target : report.reporter,
-                            "#" + report.id + " " + (target ? "target" : "reporter") + " @ " + parts[0] + " "
-                                    + parts[1] + " " + parts[2] + " " + parts[3]);
-                    return null;
-                }
-            } catch (NumberFormatException ignored) {
-                break;
+                return dimension == null ? null : new Position(dimension, new net.minecraft.core.BlockPos(
+                        Integer.parseInt(parts[1]), Integer.parseInt(parts[2]), Integer.parseInt(parts[3])));
+            } catch (NumberFormatException e) {
+                return null;
             }
         }
-        return Component.translatable("message.eden_ld.reports.no_position");
+        return null;
+    }
+
+    /**
+     * Who owns the land claim (Open Parties and Claims, 1.3.141) where the evidence puts the reporter or the target, as
+     * it is now: {@code state} unclaimed / server / expired / owned, and for an owned one {@code name} and {@code party}.
+     * Null without OPAC, without a position, or when OPAC's API doesn't answer (logged once). In-memory, server thread.
+     */
+    @Nullable
+    private static CompoundTag claimAt(MinecraftServer server, Report report, String prefix) {
+        if (!net.ledok.eden_ld.compat.opac.OpacCompat.LOADED) {
+            return null;
+        }
+        Position at = position(report, prefix);
+        if (at == null) {
+            return null;
+        }
+        try {
+            CompoundTag claim = net.ledok.eden_ld.compat.opac.OpacClaimOwner.at(server, at.dimension(), at.pos());
+            if (claim.hasUUID("owner") && claim.getString("name").isEmpty()) {
+                claim.putString("name", name(server, claim.getUUID("owner")));
+            }
+            return claim;
+        } catch (RuntimeException | LinkageError e) {
+            if (!claimLookupFailed) {
+                claimLookupFailed = true;
+                EdenLD.LOGGER.warn("[Reports] Open Parties and Claims claim lookup failed; cases show no land owner.", e);
+            }
+            return null;
+        }
     }
 
     private static CompoundTag row(Report report) {
@@ -779,6 +852,11 @@ public final class ReportDesk {
         row.putBoolean("handled", report.handled());
         row.putInt("status", report.status);
         row.putString("assignee", report.assignee);
+        // The edit lock for «Close selected» (1.3.141): each ticked report goes with the rev it was listed at.
+        row.putInt("rev", report.rev);
+        if (report.merged()) {
+            row.putLong("merged_into", report.mergedInto);
+        }
         int state = ReportRules.state(report);
         // "waiting" (the ● mark) is the reporter's word last; "state" the pill (1.3.137).
         row.putBoolean("waiting", state == ReportRules.STATE_WAITING_STAFF);
@@ -841,6 +919,32 @@ public final class ReportDesk {
         tag.putBoolean("has_reporter_pos", teleport && hasPosition(report, "Reporter: "));
         tag.putBoolean("has_target_pos", teleport && hasPosition(report, "Target: "));
         tag.putBoolean("may_tp", teleport);
+        // Who owns the land there now (OPAC, 1.3.141): beside the reporter's and the target's rows.
+        CompoundTag reporterClaim = claimAt(server, report, "Reporter: ");
+        if (reporterClaim != null) {
+            tag.put("claim_reporter", reporterClaim);
+        }
+        CompoundTag targetClaim = claimAt(server, report, "Target: ");
+        if (targetClaim != null) {
+            tag.put("claim_target", targetClaim);
+        }
+        // Duplicates (1.3.141): what this one was merged into, what was merged here, and open reports about the same
+        // people to merge it into.
+        if (report.merged()) {
+            tag.putLong("merged_into", report.mergedInto);
+        }
+        if (!report.mergedFrom.isEmpty()) {
+            tag.putLongArray("merged_from", report.mergedFrom.stream().mapToLong(Long::longValue).toArray());
+        }
+        ListTag candidates = new ListTag();
+        for (Report other : ReportRules.mergeCandidates(store.all(), report)) {
+            if (ReportRules.mergeRefusal(report, other) == null) {
+                candidates.add(candidate(report, other, ReportRules.sameTarget(report, other)));
+            }
+        }
+        if (!candidates.isEmpty()) {
+            tag.put("merge_candidates", candidates);
+        }
         if (report.promise != null) {
             Report.Promise promise = report.promise;
             CompoundTag p = new CompoundTag();
@@ -869,6 +973,20 @@ public final class ReportDesk {
             // The case shows the mail's state as Economy_LD last told it; ask again (off-thread, at most every 30 s).
             checkMails(server, report);
         }
+        return tag;
+    }
+
+    /** A report to merge {@code report} into, as the case lists it: {@code same} is "target", "reporter" or "found". */
+    private static CompoundTag candidate(Report report, Report other, @Nullable String same) {
+        CompoundTag tag = new CompoundTag();
+        tag.putLong("id", other.id);
+        tag.putLong("time", other.time);
+        tag.putString("category", other.category);
+        tag.putString("reference", other.reference);
+        tag.putString("reporter", other.reporterName);
+        tag.putString("target", other.targetName);
+        tag.putInt("rev", other.rev);
+        tag.putString("same", same == null ? "found" : same);
         return tag;
     }
 
@@ -944,7 +1062,7 @@ public final class ReportDesk {
     /** Actions that change a report, so the edit lock ({@code rev}) applies; a staff-only note never overwrites. */
     private static boolean locked(String action, CompoundTag args) {
         return switch (action) {
-            case "save", "assign", "handle", "reopen", "note", "promise", "promise_done", "promise_remove" -> true;
+            case "save", "assign", "handle", "reopen", "note", "promise", "promise_done", "promise_remove", "merge" -> true;
             case "message" -> !args.getBoolean("note") || args.contains("status");
             default -> false;
         };
@@ -955,7 +1073,8 @@ public final class ReportDesk {
      * {@code save} ({@code status}, {@code reply}, {@code note}); {@code message} (a reply or a staff note; with
      * {@code status}, «Send and save»: the reply and the status in one step and one mail); {@code assign};
      * {@code tp}; the older {@code handle} / {@code reopen} / {@code note}; {@code editor} (the suggestion's review
-     * screen). Changes carry the {@code rev} they were made on (the edit lock). Null when there's nothing to say.
+     * screen); since 1.3.141 {@code merge_lookup} ({@code into}), {@code merge} ({@code into}, {@code into_rev}) and
+     * {@code bulk_close} ({@code ids}, {@code revs}, {@code status}, {@code reply}; no {@code id}). Changes carry the {@code rev} they were made on (the edit lock). Null when there's nothing to say.
      */
     @Nullable
     static Component act(ServerPlayer admin, String action, CompoundTag args) {
@@ -975,6 +1094,10 @@ public final class ReportDesk {
                 PARTIAL.put(uuid, selected);
             }
             return null;
+        }
+        if (action.equals("bulk_close")) {
+            // Many reports at once (1.3.141): the answer is the whole view again, the pick unchanged.
+            return bulkClose(admin, args);
         }
         Reports store = Reports.get(admin.server);
         Report report = store.byId(args.getLong("id"));
@@ -1009,6 +1132,8 @@ public final class ReportDesk {
                 yield Component.translatable("message.eden_ld.reports.saved", report.id);
             }
             case "message" -> message(admin, store, report, args, name);
+            case "merge_lookup" -> mergeLookup(admin, store, report, args.getLong("into"));
+            case "merge" -> merge(admin, store, report, args, name);
             case "promise" -> promise(admin, store, report, args, name);
             case "promise_done" -> {
                 if (!report.openPromise()) {
@@ -1137,6 +1262,163 @@ public final class ReportDesk {
         }
         changed.accept(report.reporter);
         return withStatus ? Component.translatable("message.eden_ld.reports.saved", report.id) : null;
+    }
+
+    // ---------------------------------------------------------------- duplicates and bulk close (1.3.141)
+
+    /** Why {@code from} can't go into {@code into}: {@link ReportRules#mergeRefusal}'s key as a notice. */
+    private static Component mergeRefused(String why, Report from, @Nullable Report into, long typed) {
+        return switch (why) {
+            case "merge_source_closed", "merge_promise" -> Component.translatable("message.eden_ld.reports." + why, from.id);
+            case "merge_closed" -> Component.translatable("message.eden_ld.reports." + why, into == null ? typed : into.id);
+            case "merge_full" -> Component.translatable("message.eden_ld.reports." + why, into == null ? typed : into.id,
+                    Report.MAX_MERGED);
+            default -> Component.translatable("message.eden_ld.reports." + why);
+        };
+    }
+
+    /**
+     * «Find #id» in the merge picker: report {@code typed}, followed to its {@link ReportRules#mergeRoot root} when it
+     * was merged itself, is offered in the case ({@code merge_preview}) when {@code report} can go into it.
+     */
+    @Nullable
+    private static Component mergeLookup(ServerPlayer admin, Reports store, Report report, long typed) {
+        MERGE_PREVIEW.remove(admin.getUUID());
+        Report found = store.byId(typed);
+        Report into = found == null ? null : ReportRules.mergeRoot(found, store::byId);
+        String why = ReportRules.mergeRefusal(report, into);
+        if (why != null) {
+            return mergeRefused(why, report, into, typed);
+        }
+        MERGE_PREVIEW.put(admin.getUUID(), new long[]{report.id, into.id});
+        return into.id != typed ? Component.translatable("message.eden_ld.reports.merge_followed", typed, into.id) : null;
+    }
+
+    /**
+     * Merges {@code report} (a duplicate) into {@code into} (1.3.141): it closes as accepted and "merged into #N", its
+     * text and evidence are copied into #N's thread as a staff-only block, both list each other, and its reporter gets a
+     * neutral line and mail (never the other report's number or reporter). The edit lock applies to both: {@code rev}
+     * (checked in {@link #act}) and {@code into_rev}. A report that was merged itself is followed to the report it went
+     * into ({@link ReportRules#mergeRoot}); closed ones, itself, and one with an open promise are refused. The answer is
+     * the whole view, on #N.
+     */
+    @Nullable
+    private static Component merge(ServerPlayer admin, Reports store, Report report, CompoundTag args, String name) {
+        long typed = args.getLong("into");
+        Report found = store.byId(typed);
+        Report into = found == null ? null : ReportRules.mergeRoot(found, store::byId);
+        String why = ReportRules.mergeRefusal(report, into);
+        if (why != null) {
+            return mergeRefused(why, report, into, typed);
+        }
+        // The window offers only reports it was sent with their rev (candidates, the looked-up one): a merge without one
+        // never saw #N, and one made on an older rev of it is refused like any stale save.
+        String by = into.id != typed || !args.contains("into_rev") ? "?"
+                : ReportRules.staleBy(into, true, args.getInt("into_rev"), name);
+        if (by != null) {
+            EdenLD.LOGGER.info("[Reports] {}'s merge of #{} into #{} was refused: #{} changed by {} first", name, report.id,
+                    into.id, into.id, by);
+            return Component.translatableWithFallback("message.eden_ld.reports.stale",
+                    "#%s was changed by %s: reloaded. Check it and try again.", into.id, by);
+        }
+        long now = System.currentTimeMillis();
+        // The merged one: the reporter's neutral line, staff's link, closed.
+        store.addMessage(report, new Report.Message(now, name, Report.SYSTEM, "merged"));
+        store.addBookkeeping(report, new Report.Message(now, name, Report.SYSTEM, "merge_into|" + into.id),
+                MAX_BOOKKEEPING);
+        store.setStatus(report, Report.ACCEPTED, name, now);
+        store.linkMerge(report, into);
+        touched(store, report, name);
+        // The one it went into: the merged report's words, for staff.
+        store.addMergeBlock(into, report.id,
+                new Report.Message(now, name, Report.SYSTEM, ReportRules.mergeBlock(report)));
+        touched(store, into, name);
+        MERGE_PREVIEW.remove(admin.getUUID());
+        // The whole view, on #N (both rows changed).
+        UUID uuid = admin.getUUID();
+        PARTIAL.remove(uuid);
+        View view = VIEWS.getOrDefault(uuid, DEFAULT_VIEW);
+        VIEWS.put(uuid, new View(view.filter(), view.kind(), view.query(), into.id));
+        EdenLD.LOGGER.info("[Reports] {} merged #{} into #{}", name, report.id, into.id);
+        StaffAudit.record(admin, "report.merge", report.reporter, "#" + report.id + " into #" + into.id);
+        net.ledok.eden_ld.hub.mail.MailHub.reportMergedMail(report.reporter, report.id, excerpt(report.text));
+        changed.accept(report.reporter);
+        return Component.translatable("message.eden_ld.reports.merged", report.id, into.id);
+    }
+
+    /**
+     * «Close selected» (1.3.141): {@code ids} with the {@code revs} they were listed at (at most
+     * {@link ReportRules#MAX_BULK}), {@code status} accepted or rejected, and an optional public {@code reply} sent to
+     * each. Each report is closed on its own, as «Send and save» would (the reply in its thread, one mail); one that is
+     * gone, already closed or changed since it was listed (the edit lock) is skipped. One audit entry names them all.
+     */
+    private static Component bulkClose(ServerPlayer admin, CompoundTag args) {
+        long[] ids = args.getLongArray("ids");
+        int[] revs = args.getIntArray("revs");
+        int status = args.getInt("status");
+        if (ids.length == 0) {
+            return Component.translatable("message.eden_ld.reports.bulk_empty");
+        }
+        if (ids.length > ReportRules.MAX_BULK) {
+            return Component.translatable("message.eden_ld.reports.bulk_limit", ReportRules.MAX_BULK);
+        }
+        if (status != Report.ACCEPTED && status != Report.REJECTED) {
+            return Component.translatable("message.eden_ld.moderation.not_allowed");
+        }
+        String reply = ReportRules.clip(args.getString("reply"), ReportRules.MAX_REPLY);
+        String name = admin.getGameProfile().getName();
+        Reports store = Reports.get(admin.server);
+        long now = System.currentTimeMillis();
+        List<Long> closed = new ArrayList<>();
+        List<Long> skipped = new ArrayList<>();
+        List<Long> promised = new ArrayList<>();
+        java.util.Set<Long> seen = new java.util.HashSet<>();
+        for (int i = 0; i < ids.length; i++) {
+            if (!seen.add(ids[i])) {
+                continue;
+            }
+            Report report = store.byId(ids[i]);
+            if (report == null || report.handled() || i >= revs.length
+                    || ReportRules.staleBy(report, true, revs[i], name) != null) {
+                skipped.add(ids[i]);
+                continue;
+            }
+            if (report.openPromise()) {
+                // As merge refuses: a promise to this reporter would be left open on a closed report.
+                promised.add(report.id);
+                continue;
+            }
+            if (!reply.isEmpty()) {
+                store.addMessage(report, new Report.Message(now, name, Report.STAFF, reply));
+            }
+            store.setStatus(report, status, name, now);
+            touched(store, report, name);
+            mailStatus(report, reply);
+            closed.add(report.id);
+            // Per report too, with its reporter, so their player page and the Staff log by player show it.
+            StaffAudit.record(admin, "report.bulk_close", report.reporter, "#" + report.id + " status " + status
+                    + (reply.isEmpty() ? "" : ": " + reply));
+        }
+        EdenLD.LOGGER.info("[Reports] {} closed {} reports as status {} (skipped {}, promised {}){}", name, closed, status,
+                skipped, promised, reply.isEmpty() ? "" : ": " + reply);
+        StaffAudit.record(admin, "report.bulk_close", null, "status " + status + " closed " + ids(closed)
+                + (skipped.isEmpty() ? "" : " skipped " + ids(skipped))
+                + (promised.isEmpty() ? "" : " promised " + ids(promised)) + (reply.isEmpty() ? "" : " reply: " + reply));
+        Component done = Component.translatable("message.eden_ld.reports.bulk_done", closed.size(), skipped.size());
+        return promised.isEmpty() ? done : Component.empty().append(done).append(" ")
+                .append(Component.translatable("message.eden_ld.reports.bulk_promised", ids(promised)));
+    }
+
+    /** "#1, #2, #3", or "-" for none. */
+    private static String ids(List<Long> ids) {
+        if (ids.isEmpty()) {
+            return "-";
+        }
+        StringBuilder out = new StringBuilder();
+        for (long id : ids) {
+            out.append(out.isEmpty() ? "#" : ", #").append(id);
+        }
+        return out.toString();
     }
 
     // ---------------------------------------------------------------- promises and linked mail (1.3.139)

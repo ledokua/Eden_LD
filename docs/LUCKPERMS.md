@@ -207,7 +207,7 @@ them without OP, set to `false` an OP loses them. Changes apply live.
 | `eden_ld.admin.punish.log` | the Moderation window's Punishments log (everyone's BanHammer punishments) |
 | `eden_ld.admin.world` | Moderation → World settings, `/eden gamerule`, `/eden pvp`, `/eden difficulty` (a dimension's own gamerules, PvP mode, difficulty and border; the server-wide gamerules), `/eden pvp player` (players' own PvP switch, no cooldown), and since 1.3.140 the player page's **PvP** line (their switch and where they are the world's mode; **Turn on / off**, offline too, audited as `pvp.on\|off`). The line is on the player page, so it also needs one of the nodes that open the **Players** section (a BanHammer punish node, see "Punishing" below, or `eden_ld.admin.backgrounds`, `.themes`, `.dailies`, `.dungeons` or `.emojis`) |
 | `eden_ld.admin.tutorial` | `/eden tutorial start\|finish\|status` (the guide runs `finish` from the console), and since 1.3.140 the player page's **Tutorial** line (done / in progress / not started; **Start** / **Finish** for online players, audited as `tutorial.start\|finish`). The line is on the player page, so it also needs one of the nodes that open the **Players** section (a BanHammer punish node, see "Punishing" below, or `eden_ld.admin.backgrounds`, `.themes`, `.dailies`, `.dungeons` or `.emojis`) |
-| `eden_ld.admin.reports` | Moderation → Reports (players' own reports, complaints and ideas from the hub's «Звернення» tab, and other mods' reports and suggestions): status, reply, `/hub reports`, and the chat lines about new and open ones; since 1.3.139 also a report's **Promise** (set, edit, done, remove). **Reward** (a mail linked to the report) needs `eden_ld.admin.mail` as well |
+| `eden_ld.admin.reports` | Moderation → Reports (players' own reports, complaints and ideas from the hub's «Звернення» tab, and other mods' reports and suggestions): status, reply, `/hub reports`, and the chat lines about new and open ones; since 1.3.139 also a report's **Promise** (set, edit, done, remove); since 1.3.141 **Merge into…** (duplicates), **Close selected** (up to 50 at once) and the case's OPAC land-owner line, with no extra node. **Reward** (a mail linked to the report) needs `eden_ld.admin.mail` as well |
 | `eden_ld.admin.poll` | Polls for every online player: `/poll start <seconds> "question" [answers]`, `/poll stop`, and Moderation → Polls (who voted what) |
 | `eden_ld.report.submit` | Not an admin node: filing from the hub's «Звернення» tab and `/report`. **On for everyone unless set to false** (take it away from a player who abuses it) |
 | `eden_ld.admin.titles` | `/eden title give\|take\|list\|set\|grants apply` (wardrobe titles, 1.3.134: give and take titles, offline players and names never seen too, and apply the grant lists in `eden_ld_wardrobe/grants/`). Since 1.3.140 also the player page's **Titles** tab (owned titles, shown title, passive slots; Give / Take / Show, offline players too, each audited as `title.give\|take\|set`). An add-on to the Players section: alone it doesn't open the Moderation window |
@@ -241,7 +241,8 @@ and they stop seeing other vanished staff at once.
 
 **Player page tool buttons** (1.3.138) run the other mod's command as you, so they need that mod's own nodes:
 **Inventory** / **Ender chest** need InvView's `invview.command.root` plus `invview.command.inv` /
-`invview.command.echest`; **Deaths** needs DeathsHelper_LD's `deathshelper_ld.view` (falls back to op level 4).
+`invview.command.echest`; **Deaths** needs DeathsHelper_LD's `deathshelper_ld.view` (falls back to op level 4);
+**Ledger 24h** (1.3.141) needs Ledger's `ledger.commands.root` and `ledger.commands.search` (fall back to op level 3).
 Without them the button is hidden.
 
 ```
@@ -249,6 +250,17 @@ Without them the button is hidden.
 /lp group moderator permission set invview.command.inv true
 /lp group moderator permission set invview.command.echest true
 /lp group moderator permission set deathshelper_ld.view true
+/lp group moderator permission set ledger.commands.root true
+/lp group moderator permission set ledger.commands.search true
+```
+
+The player page's read-only **Economy** tab (1.3.141: balance, transaction log, mailbox) needs Economy_LD's
+`economy_ld.admin.history` (what `/ecoadmin history` needs; unset, OPs of level 2 have it) and
+`economy_ld.balance.others`, the node the summary's LC line uses (unset, everyone has it). Grant `history` to the
+staff groups that should read players' transactions and mail:
+
+```
+/lp group moderator permission set economy_ld.admin.history true
 ```
 
 **Staff audit** (1.3.138). Every staff action taken in the Moderation window or with `/poll` — punishments and
@@ -294,9 +306,9 @@ OP, `false` takes it from an OP. `/balance <player>` is open to everyone until y
 
 | Node | What it gives |
 | --- | --- |
-| `economy_ld.balance.others` | `/balance <player>` (everyone by default) |
+| `economy_ld.balance.others` | `/balance <player>` (everyone by default); in Eden, the LC line of the Moderation player page (and, with `history`, the **Economy** tab) |
 | `economy_ld.auction.remote` | `/ah` from anywhere, when `accessMode` is `"block"` (a VIP perk) |
-| `economy_ld.admin.give` / `take` / `set` / `balance` / `history` | `/eco` money commands |
+| `economy_ld.admin.give` / `take` / `set` / `balance` / `history` | `/eco` money commands; `history` also opens Eden's **Economy** tab on the Moderation player page (transaction log and mailbox) |
 | `economy_ld.admin.reload` | `/eco reload` |
 | `economy_ld.admin.adminmode` | Admin mode |
 | `economy_ld.admin.auction_cancel` | Cancel anyone's auction |

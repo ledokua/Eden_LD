@@ -87,6 +87,8 @@ final class PunishSection {
     private net.minecraft.nbt.CompoundTag states;
     /** Whether the last states answer gave the Titles tab (kept across players, so the tab doesn't flicker). */
     private static boolean titlesTab;
+    /** Whether the last states answer gave the Economy tab (1.3.141; Economy_LD's node), kept as {@link #titlesTab}. */
+    private static boolean economyTab;
     /** Whether the summary's report index is unfolded (per player: folded again when another one is picked). */
     private boolean reportsOpen;
     /** Whether the summary shows at all (folded by its header button for more room; kept for the session). */
@@ -157,9 +159,11 @@ final class PunishSection {
             // The states row (1.3.140); it also says whether this staff member has the Titles tab.
             states = data.data();
             boolean titles = PlayerRowsView.titlesRight(states);
-            if (titles != titlesTab) {
+            boolean economy = PlayerEconomyView.right(states);
+            if (titles != titlesTab || economy != economyTab) {
                 titlesTab = titles;
-                if (!titles && net.ledok.eden_ld.hub.moderation.PlayerRows.TITLES.equals(tab) || titles && tab == null) {
+                economyTab = economy;
+                if (tab == null || !tabs().contains(tab)) {
                     List<String> left = tabs();
                     tab = left.isEmpty() ? null : left.get(0);
                     if (tab != null && !PUNISH.equals(tab)) {
@@ -217,6 +221,10 @@ final class PunishSection {
         if (titlesTab) {
             // eden_ld.admin.titles (1.3.140): known from the states answer, there is no HomeData bit for it.
             tabs.add(net.ledok.eden_ld.hub.moderation.PlayerRows.TITLES);
+        }
+        if (economyTab) {
+            // Read-only (1.3.141): known from the states answer, as the Titles tab.
+            tabs.add(net.ledok.eden_ld.hub.moderation.PlayerRows.ECONOMY);
         }
         return tabs;
     }
@@ -550,7 +558,14 @@ final class PunishSection {
         if (!PUNISH.equals(tab)) {
             net.minecraft.nbt.CompoundTag data = tabData.get(tab);
             if (data == null) {
-                pageBox.item(text(Component.translatable("gui.eden_ld.hub.home.loading"), DIM));
+                if (net.ledok.eden_ld.hub.moderation.PlayerRows.ECONOMY.equals(tab) && selected != null) {
+                    // With ⟳: a request the rate limit dropped would otherwise leave "Loading…" for good.
+                    Flex waitingBox = Flex.column().gap(3);
+                    PlayerEconomyView.waiting(waitingBox, selected, w - 10, false);
+                    pageBox.item(waitingBox);
+                } else {
+                    pageBox.item(text(Component.translatable("gui.eden_ld.hub.home.loading"), DIM));
+                }
                 return;
             }
             Flex content = Flex.column().gap(3);
@@ -564,6 +579,8 @@ final class PunishSection {
                 case net.ledok.eden_ld.hub.moderation.AdminTools.EMOJIS -> PlayerTabs.emojis(screen, content, data, selected, inner);
                 case net.ledok.eden_ld.hub.moderation.PlayerRows.TITLES ->
                         PlayerRowsView.titles(screen, content, data, selected, inner, selectedName);
+                case net.ledok.eden_ld.hub.moderation.PlayerRows.ECONOMY ->
+                        PlayerEconomyView.economy(content, data, selected, inner);
                 default -> {
                 }
             }
@@ -741,6 +758,17 @@ final class PunishSection {
             });
             button.tooltip(Component.translatable("gui.eden_ld.moderation.player." + kind + "_hint"));
             buttons.add(button);
+        }
+        if (actions.getBoolean("ledger")) {
+            // Ledger's search (1.3.141) prints its pages to chat: the window closes so they can be read (and paged
+            // with Ledger's own links); Moderation is opened again from the hub.
+            Button ledger = small("gui.eden_ld.moderation.player.ledger", 40, () -> {
+                PlayerTabs.action(PlayerSummary.ACTIONS, target, "ledger", new net.minecraft.nbt.CompoundTag());
+                ModerationReturn.disarm();
+                Minecraft.getInstance().setScreen(null);
+            });
+            ledger.tooltip(Component.translatable("gui.eden_ld.moderation.player.ledger_hint"));
+            buttons.add(ledger);
         }
         if (!buttons.isEmpty()) {
             box.item(ModerationScreen.wrapped(buttons, inner, 3));

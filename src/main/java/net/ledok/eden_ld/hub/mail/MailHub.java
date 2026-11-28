@@ -141,6 +141,16 @@ public final class MailHub {
             Economy.reportMail(to, id, "mail.eden_ld.report.reply_title", "mail.eden_ld.report.body_reply", excerpt, reply);
         }
     }
+
+    /**
+     * A report merged into another one (1.3.141): «handled together with another submission», neutral — never the
+     * other report's number or reporter.
+     */
+    public static void reportMergedMail(java.util.UUID to, long id, String excerpt) {
+        if (LOADED) {
+            Economy.reportMail(to, id, "mail.eden_ld.report.merged_title", "mail.eden_ld.report.body_merged", excerpt, "");
+        }
+    }
     /** The only class touching Economy_LD types (besides {@link WardrobeMailExtra}, the extra handler). */
     /** The only class touching Economy_LD types. */
     static final class Economy {

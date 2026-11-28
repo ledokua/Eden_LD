@@ -1108,8 +1108,11 @@ the sections you may use:
   [InvView](https://www.curseforge.com/minecraft/mc-mods/inv-view): runs `/view inv|echest <player>` as you, so InvView's
   `invview.command.*` nodes and protected players apply; `inv.view` / `echest.view`) and **Deaths** (with
   DeathsHelper_LD: runs `/deaths view <player>` as you, opening its death log with restore and delete as its
-  `deathshelper_ld.*` nodes allow; `deaths.view`). A button shows only when its mod is installed and you may run
-  its command. Under the summary (1.3.140, folded with it) the **states** lines, each only with its node, each button
+  `deathshelper_ld.*` nodes allow; `deaths.view`) and **Ledger 24h** (1.3.141, with
+  [Ledger](https://modrinth.com/mod/ledger): runs `/ledger search source:<player> after:1d` as you, so Ledger's
+  `ledger.commands.search` node applies; its results come in your chat, so the window closes (a refusal is said in chat too); `ledger.search`; for
+  a vanished player you may not see, only what they did before vanishing is searched). A button shows only when its
+  mod is installed and you may run its command. Under the summary (1.3.140, folded with it) the **states** lines, each only with its node, each button
   checked on the server and recorded in the staff audit:
   - **Tutorial** (`eden_ld.admin.tutorial`): done / skipped / in progress / not started (offline: done or skipped from
     hub data, else "not done"); **Start** (as `/eden tutorial start`; refused while they rent a build) and **Finish**
@@ -1170,6 +1173,16 @@ the sections you may use:
     and the passive slots used (the limit while they're online); **Show** / **None** set the shown title, **Take**
     takes one (confirmed), **Give ▾** picks any defined title they don't have (searchable). The same calls as
     `/eden title give|take|set active`, offline players too (their wardrobe file); `title.give|take|set`.
+  - **Economy** (1.3.141, with Economy_LD, its `economy_ld.admin.history` (unset: op level 2, as `/ecoadmin history`)
+    and its `economy_ld.balance.others`; read-only): their LC balance,
+    Economy_LD's transaction log for them (newest 60: payments, `/ecoadmin` gives / takes / sets, coin deposits and
+    withdrawals, shop buys and sells, auction buyouts, sales and fees, with + / − and the other side; older ones with `/ecoadmin history`) and their mailbox (the newest 40
+    mails: kind, sender, title, the LC / item stacks / extras each carries and whether it was claimed, with totals of
+    what is still unclaimed). Read from Economy_LD's database off the server thread; ⟳ reads it again (rate-limited
+    with the player page; when the limit refuses one, the tab says so and ⟳ asks again). Each look is recorded in the staff audit as `economy.view` (once per player per 10
+    minutes). For a vanished player you may not see, the balance, the whole transaction log («not available right
+    now»), mails from after they vanished and the mails' claimed marks are left out. Money is changed only with
+    `/ecoadmin`.
 - **Punishments** (`eden_ld.admin.punish.log`): everyone's latest punishments from BanHammer's history
   (`storeAllPunishmentsInHistory`, on by default); the player's name is a **▸ link** (with the Players section) that
   opens their page, and «← Покарання» comes back to the log.
@@ -1219,6 +1232,31 @@ the sections you may use:
     the mail log's audience says `· report #128`, and the audit has `report.reward` and `report.mail`. An open
     promise without a mail takes the first one sent; when the player **claims** it, the promise is marked kept on
     its own (a mail with nothing to claim, text only, needs **Done** by hand).
+  - **Merge duplicates** (1.3.141): **Merge into…** on an open case lists the open reports from the same reporter or
+    about the same complaint target (newest 8), and **Find** looks one up by `#number`. Merging closes this report as
+    accepted with the state **MERGED** («ОБ'ЄДНАНО») and «Merged into #N», copies its text and the first 40 evidence
+    lines (first, so a long thread never pushes them out) into #N's thread as a folded staff-only block (then its
+    conversation, staff notes and the blocks of reports merged into it before; at most 8000 characters). A merged
+    report is never pruned while the case it went into is still open, so its full thread and evidence stay there, and lists it on #N («Merged here: #a, #b», each a link). Its
+    reporter gets a neutral line in their tab and a mail («handled together with another submission») without the
+    other report's number or reporter. Not into itself or a closed report, not a closed report, not one with an
+    open promise (keep or remove it first), at most 20 into one report. A report that was merged itself is followed to
+    the report it went into (so there are no chains of closed reports). The edit lock applies to both reports; the
+    audit has `report.merge`. Opening a merged report again (a status of New or Reviewing) undoes the merge both ways
+    (staff-only lines in both threads); its copied block stays in #N, and merging it again replaces that block.
+  - **Close selected** (1.3.141): **Select** in the header shows tick boxes on open reports (a click ticks, **All on
+    the list**, **Clear**; at most 50). The panel picks **Accepted** or **Rejected** and an optional short public
+    reply, sent to each reporter as with Send and save; a confirm dialog gives the count (and how many have an open
+    promise). Ticks are kept only on open reports the list shows (a filter or search change drops the rest), and
+    opening a case from elsewhere leaves selection mode. The server closes each one on its own, skips those changed
+    since they were listed (the edit lock), already closed, or with an open promise (named in the answer), says
+    "Closed: N. Skipped: M." and writes a `report.bulk_close` audit entry per report (with its reporter) plus one with
+    all the ids. Skipped reports stay ticked (at their current state) with the typed reply, so they can be checked
+    and closed again; the reply clears once some closed, and selection mode ends when no tick is left.
+  - **Land owner** (1.3.141, with Open Parties and Claims): under the reporter and the target, «Land there: Bob's
+    claim (party Foxes)» / unclaimed / server claim: who owns the claim now at the position the evidence recorded
+    when the report was filed. Looked up in OPAC's memory when the case is sent; without OPAC (or if its API
+    changes) the line is just missing.
   - **No overwrites**: every report has a revision number, raised by each change (staff or the reporter). A save
     made on an older one is refused — "#128 was changed by Evora first: reloaded" — with the fresh report shown, a
     line under the composer naming who changed it, and your typed reply and picked status kept, so you check and try
@@ -1303,7 +1341,7 @@ the sections you may use:
   **everyone's** and gets a **Who** menu. The server decides whose rows go out, whatever the window asks. Filters:
   section (punish, reports, teleport, views, mail, guilds, parties, polls, activities, dailies, emojis, unlocks,
   server), player (name part or UUID, sent a moment after the last key), **Views only** (`inv.view`, `echest.view`,
-  `deaths.view`, `playtime.view`). By default it pages through the **newest 2000 actions** kept in memory (this run
+  `deaths.view`, `playtime.view`, `economy.view`, `ledger.search`). By default it pages through the **newest 2000 actions** kept in memory (this run
   plus what was read back from this and last month's files at start); **This and last month** searches those two
   files instead, off the server thread (the newest 5000 matches; kept a minute per staff member for paging). Older
   months are only on disk in `eden_ld_staff_audit/`. Each row: local time, staff member, section, action, the player
@@ -1376,7 +1414,9 @@ The inventory key doesn't close the window (it isn't an inventory); Esc does.
     refused with a hint so you don't give yourself away; `/s` and DMs still work. An action bar reminder
     (**VANISHED** / **НЕВИДИМИЙ**) shows every 3 s. Audited as `vanish.on` / `vanish.off`. Losing the node while
     vanished makes you visible (audited as `vanish.off`, detail "node removed").
-  - **Known leaks** (other mods Eden can't steer cleanly): the Arenas_LD lobby invite picker and Duels_LD's player
+  - **Arenas_LD 4.45.2+** (1.3.141): its lobby invite picker and the controllers' busy marks leave vanished staff
+    out through `ArenasApi.setPlayerVisibility` (found by reflection; older Arenas_LD still lists them).
+  - **Known leaks** (other mods Eden can't steer cleanly): the Arenas_LD invite picker before 4.45.2, Duels_LD's player
     pickers (they list online players themselves; they need a visibility hook of their own), Open Parties and Claims' party member list, Polls' "didn't vote" count,
     the profile's "last seen" (updated at join), the platform's own online state in Minestar mode, containers of
     other mods (only vanilla's opener counting is silenced), arrows you shoot and blocks you change (visible as
