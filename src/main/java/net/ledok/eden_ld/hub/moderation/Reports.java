@@ -114,6 +114,59 @@ public final class Reports extends SavedData {
         setDirty();
     }
 
+    /**
+     * Adds a staff-only bookkeeping line ({@link Report.Message#bookkeeping}); at {@code max} of them, the oldest one is
+     * dropped first, so repeated promise edits, mails and punishments never grow the thread without limit.
+     */
+    void addBookkeeping(Report report, Report.Message message, int max) {
+        int count = 0;
+        for (Report.Message m : report.messages) {
+            if (m.bookkeeping()) {
+                count++;
+            }
+        }
+        for (var it = report.messages.iterator(); count >= max && it.hasNext(); ) {
+            if (it.next().bookkeeping()) {
+                it.remove();
+                count--;
+            }
+        }
+        report.messages.add(message);
+        setDirty();
+    }
+
+    /** Sets, replaces or (null) removes the promise (1.3.139). */
+    void setPromise(Report report, @Nullable Report.Promise promise) {
+        report.promise = promise;
+        setDirty();
+    }
+
+    /** Marks the promise kept. */
+    void promiseDone(Report report, long now) {
+        if (report.promise != null && !report.promise.done) {
+            report.promise.done = true;
+            report.promise.doneAt = now;
+            setDirty();
+        }
+    }
+
+    /** A staff mail sent from the report; links it to an open promise that has none yet. */
+    void addMail(Report report, Report.LinkedMail mail) {
+        report.mails.add(mail);
+        while (report.mails.size() > Report.MAX_MAILS) {
+            report.mails.remove(0);
+        }
+        if (report.openPromise() && report.promise.mailId == 0) {
+            report.promise.mailId = mail.id;
+        }
+        setDirty();
+    }
+
+    /** Stored changes of a linked mail's state (Economy_LD's answer). */
+    void mailsChanged() {
+        setDirty();
+    }
+
     void setAssignee(Report report, String assignee) {
         report.assignee = assignee;
         setDirty();
@@ -239,6 +292,37 @@ public final class Reports extends SavedData {
                 r.putInt("rev", report.rev);
                 r.putString("changed_by", report.changedBy);
             }
+            if (report.promise != null) {
+                Report.Promise promise = report.promise;
+                CompoundTag p = new CompoundTag();
+                p.putString("text", promise.text);
+                p.putLong("due", promise.due);
+                p.putUUID("by", promise.by);
+                p.putString("by_name", promise.byName);
+                p.putLong("set_at", promise.setAt);
+                if (promise.mailId != 0) {
+                    p.putLong("mail_id", promise.mailId);
+                }
+                if (promise.done) {
+                    p.putBoolean("done", true);
+                    p.putLong("done_at", promise.doneAt);
+                }
+                r.put("promise", p);
+            }
+            if (!report.mails.isEmpty()) {
+                ListTag mails = new ListTag();
+                for (Report.LinkedMail mail : report.mails) {
+                    CompoundTag m = new CompoundTag();
+                    m.putLong("id", mail.id);
+                    m.putLong("sent_at", mail.sentAt);
+                    m.putString("by", mail.by);
+                    m.putBoolean("read", mail.read);
+                    m.putBoolean("claimed", mail.claimed);
+                    m.putBoolean("gone", mail.gone);
+                    mails.add(m);
+                }
+                r.put("mails", mails);
+            }
             list.add(r);
         }
         tag.put("reports", list);
@@ -283,6 +367,27 @@ public final class Reports extends SavedData {
             report.readAt = r.getLong("read_at");
             report.rev = r.getInt("rev");
             report.changedBy = r.getString("changed_by");
+            // 1.3.139: absent on older reports (no promise, no linked mail).
+            if (r.contains("promise", Tag.TAG_COMPOUND)) {
+                CompoundTag p = r.getCompound("promise");
+                if (p.hasUUID("by")) {
+                    Report.Promise promise = new Report.Promise(p.getString("text"), p.getLong("due"), p.getUUID("by"),
+                            p.getString("by_name"), p.getLong("set_at"));
+                    promise.mailId = p.getLong("mail_id");
+                    promise.done = p.getBoolean("done");
+                    promise.doneAt = p.getLong("done_at");
+                    report.promise = promise;
+                }
+            }
+            ListTag mails = r.getList("mails", Tag.TAG_COMPOUND);
+            for (int j = 0; j < mails.size(); j++) {
+                CompoundTag m = mails.getCompound(j);
+                Report.LinkedMail mail = new Report.LinkedMail(m.getLong("id"), m.getLong("sent_at"), m.getString("by"));
+                mail.read = m.getBoolean("read");
+                mail.claimed = m.getBoolean("claimed");
+                mail.gone = m.getBoolean("gone");
+                report.mails.add(mail);
+            }
             data.reports.add(report);
             highest = Math.max(highest, report.id);
         }

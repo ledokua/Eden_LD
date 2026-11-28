@@ -13,12 +13,16 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.ArrayDeque;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 
 /**
  * The staff audit ("who did what", moderation plan 2a decision 8): every staff action from the Moderation window and
@@ -31,10 +35,14 @@ import java.util.concurrent.TimeUnit;
  * {@link StaffAuditLog}.
  * <p>
  * <b>Threads:</b> {@link #record} runs on the server thread (any thread is safe) and never touches the disk: the entry
- * goes into the 2000-row ring (what the later Staff log section pages through) and a queue. One daemon thread
+ * goes into the 2000-row ring (what the Staff log section, {@link StaffLogDesk}, pages through) and a queue. One daemon thread
  * ({@code Eden_LD staff audit}) appends the queue every {@value #FLUSH_SECONDS} s and once more when the server stops;
  * a failed append keeps the entries and retries them next time, in order. At start the same thread reads this and last
- * month's newest entries back into the ring.
+ * month's newest entries back into the ring. The Staff log's month search ({@link #searchFiles}) runs there as well, so
+ * it sees every entry exactly once (written, failed or still queued).
+ * <p>
+ * Each entry stores the target's name as it was when recorded ({@code target_name}, 1.3.139), from memory only (the
+ * online player, {@link NameIndex}, the user cache), so the log reads well once that player is offline or renamed.
  */
 public final class StaffAudit {
 
@@ -55,7 +63,8 @@ public final class StaffAudit {
               YYYY-MM.jsonl   one file per month (UTC); one JSON object per line, appended, never rewritten:
                               time (epoch ms), at (the same, readable), staff (uuid; 00000000-... = console),
                               staff_name, action (e.g. tp.report, punish.tempban, guild.kick, mail.send),
-                              target (the player's uuid, when there is one), detail (free text)
+                              target (the player's uuid, when there is one), target_name (their name
+                              then, when known; since 1.3.139), detail (free text)
 
             Kept OUTSIDE the world, so a season wipe keeps it; copy the folder along when moving the server. Eden
             never deletes these files; remove months older than a year by hand if wanted. Edit nothing while the
@@ -99,7 +108,7 @@ public final class StaffAudit {
      */
     public static void record(ServerPlayer staff, String action, @Nullable UUID target, String detail) {
         add(new StaffAuditLog.Entry(System.currentTimeMillis(), staff.getUUID(), staff.getGameProfile().getName(),
-                action, target, detail));
+                action, target, nameOf(staff.server, target), detail));
     }
 
     /** As {@link #record(ServerPlayer, String, UUID, String)} for a command: its player, else the console's nil UUID. */
@@ -109,13 +118,97 @@ public final class StaffAudit {
             record(player, action, target, detail);
         } else {
             add(new StaffAuditLog.Entry(System.currentTimeMillis(), Util.NIL_UUID, source.getTextName(), action, target,
-                    detail));
+                    nameOf(source.getServer(), target), detail));
         }
     }
 
-    /** The newest entries, newest first ({@code staff} null: everyone's). For the later Staff log section. */
+    /** The newest entries, newest first ({@code staff} null: everyone's). */
     public static List<StaffAuditLog.Entry> recent(@Nullable UUID staff, int limit) {
         return RING.recent(staff, limit);
+    }
+
+    /** Every ring entry that passes {@code keep}, newest first (the Staff log's default view). Any thread. */
+    public static List<StaffAuditLog.Entry> matching(Predicate<StaffAuditLog.Entry> keep) {
+        return RING.matching(keep);
+    }
+
+    /** How far back the ring reaches (its oldest entry's time; 0 when empty). */
+    public static long ringOldest() {
+        return RING.oldestTime();
+    }
+
+    /** Whether the ring is full (older entries are only in the files). */
+    public static boolean ringFull() {
+        return RING.full();
+    }
+
+    /** The staff members in the ring with their newest names, newest first. */
+    public static Map<UUID, String> ringStaff() {
+        return RING.staffNames();
+    }
+
+    /**
+     * The Staff log's month search: the newest {@code max} entries passing {@code keep} from this and last month's files
+     * plus those not in a file yet, newest first. Runs on the audit thread after a flush, so nothing is counted twice or
+     * missed; {@code keep} must be safe off the server thread. Completes exceptionally when the files can't be read or
+     * no server runs.
+     */
+    public static CompletableFuture<List<StaffAuditLog.Entry>> searchFiles(Predicate<StaffAuditLog.Entry> keep, int max) {
+        CompletableFuture<List<StaffAuditLog.Entry>> result = new CompletableFuture<>();
+        try {
+            WRITER.execute(() -> {
+                try {
+                    Path root = folder;
+                    if (root == null) {
+                        throw new IOException("no server running");
+                    }
+                    flush();
+                    ArrayDeque<StaffAuditLog.Entry> found = new ArrayDeque<>(
+                            StaffAuditLog.scan(root, System.currentTimeMillis(), keep, max));
+                    // Not in a file yet: a failed append's entries, then what was recorded since the flush (in order).
+                    List<StaffAuditLog.Entry> pending = new ArrayList<>(UNWRITTEN);
+                    pending.addAll(QUEUE);
+                    for (StaffAuditLog.Entry entry : pending) {
+                        if (keep.test(entry)) {
+                            found.addLast(entry);
+                            if (found.size() > max) {
+                                found.removeFirst();
+                            }
+                        }
+                    }
+                    List<StaffAuditLog.Entry> newestFirst = new ArrayList<>(found);
+                    java.util.Collections.reverse(newestFirst);
+                    result.complete(newestFirst);
+                } catch (IOException | RuntimeException e) {
+                    result.completeExceptionally(e);
+                }
+            });
+        } catch (RuntimeException e) {
+            result.completeExceptionally(e);
+        }
+        return result;
+    }
+
+    /** The target's name from memory (online, {@link NameIndex}, the user cache); "" when none or unknown. */
+    private static String nameOf(@Nullable MinecraftServer server, @Nullable UUID target) {
+        if (server == null || target == null) {
+            return "";
+        }
+        try {
+            ServerPlayer online = server.getPlayerList().getPlayer(target);
+            if (online != null) {
+                return online.getGameProfile().getName();
+            }
+            NameIndex.Entry known = NameIndex.get(target);
+            if (known != null) {
+                return known.name();
+            }
+            var cache = server.getProfileCache();
+            return cache == null ? "" : cache.get(target).map(com.mojang.authlib.GameProfile::getName).orElse("");
+        } catch (RuntimeException e) {
+            // A name is a convenience: the entry is recorded without it.
+            return "";
+        }
     }
 
     private static void add(StaffAuditLog.Entry entry) {

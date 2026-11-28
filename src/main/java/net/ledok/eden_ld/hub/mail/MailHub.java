@@ -41,6 +41,19 @@ public final class MailHub {
         }
     }
 
+    /**
+     * What Economy_LD says of some of {@code player}'s mail (1.3.139, a report's linked staff mail): {@code done} gets,
+     * on the server thread, each mail still in their mailbox by id with {@code {read, claimed}}; a mail missing from
+     * the map is gone (recalled, expired or deleted). Read off the server thread (Economy_LD's database); nothing
+     * happens without Economy_LD or when the read fails.
+     */
+    public static void mailStates(MinecraftServer server, java.util.UUID player,
+                                  java.util.function.Consumer<Map<Long, boolean[]>> done) {
+        if (LOADED) {
+            Economy.mailStates(server, player, done);
+        }
+    }
+
     /** Sends the player's mailbox now (nothing without Economy_LD). */
     public static void push(ServerPlayer player) {
         if (LOADED) {
@@ -352,13 +365,35 @@ public final class MailHub {
             return sender.startsWith("economy_ld.") || sender.startsWith("duels_ld.");
         }
 
+        static void mailStates(MinecraftServer server, java.util.UUID player,
+                               java.util.function.Consumer<Map<Long, boolean[]>> done) {
+            if (!net.ledok.economy_ld.manager.EconomyManager.getInstance().isRunning()) {
+                return;
+            }
+            net.ledok.economy_ld.mail.EconomyMail.list(player).whenComplete((mails, error) ->
+                    net.ledok.eden_ld.util.OnServerThread.run(server, () -> {
+                        if (error != null || mails == null) {
+                            EdenLD.LOGGER.warn("[Mail] Can't read the mailbox of {} for linked report mail", player, error);
+                            return;
+                        }
+                        Map<Long, boolean[]> states = new java.util.HashMap<>();
+                        for (net.ledok.economy_ld.mail.Mail mail : mails) {
+                            states.put(mail.id(), new boolean[]{mail.read(), mail.claimed()});
+                        }
+                        done.accept(states);
+                    }));
+        }
+
         private static void handle(ServerPlayer player, HubPayloads.MailAction action) {
             if (!net.ledok.economy_ld.manager.EconomyManager.getInstance().isRunning()) {
                 return;
             }
             java.util.UUID uuid = player.getUUID();
             switch (action.action()) {
-                case OPEN -> net.ledok.economy_ld.mail.EconomyMail.markRead(uuid, action.mailId());
+                // A report's linked staff mail (1.3.139) shows staff it was read.
+                case OPEN -> net.ledok.economy_ld.mail.EconomyMail.markRead(uuid, action.mailId())
+                        .thenRun(() -> net.ledok.eden_ld.util.OnServerThread.run(player.server, () ->
+                                net.ledok.eden_ld.hub.moderation.ReportDesk.mailTouched(player.server, uuid)));
                 case DELETE -> net.ledok.economy_ld.mail.EconomyMail.delete(uuid, action.mailId())
                         .thenAccept(deleted -> net.ledok.eden_ld.util.OnServerThread.run(player.server, () -> {
                             if (!deleted) {
@@ -377,7 +412,15 @@ public final class MailHub {
                     var claim = action.action() == HubPayloads.MailAction.Action.CLAIM
                             ? net.ledok.economy_ld.mail.EconomyMail.claim(player, action.mailId())
                             : net.ledok.economy_ld.mail.EconomyMail.claimAll(player);
-                    claim.whenComplete((result, error) -> net.ledok.eden_ld.util.OnServerThread.run(player.server, () -> report(player, result, error)));
+                    claim.whenComplete((result, error) -> net.ledok.eden_ld.util.OnServerThread.run(player.server, () -> {
+                        report(player, result, error);
+                        // A claimed reward keeps the report's promise (1.3.139): ClaimResult names no mail ids, so
+                        // the report side asks the mailbox which of its linked mails are claimed now.
+                        if (error == null && result != null
+                                && result.status() == net.ledok.economy_ld.mail.EconomyMail.ClaimStatus.CLAIMED) {
+                            net.ledok.eden_ld.hub.moderation.ReportDesk.mailClaimed(player.server, uuid);
+                        }
+                    }));
                 }
                 // The wallet bar: Economy_LD moves the coins and toasts the outcome; COINS_MOVED resends the balance.
                 case WITHDRAW -> net.ledok.economy_ld.network.CoinNetworking.withdraw(player, action.mailId());

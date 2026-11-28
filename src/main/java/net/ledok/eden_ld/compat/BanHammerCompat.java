@@ -75,6 +75,48 @@ public final class BanHammerCompat {
         }
     }
 
+    /**
+     * The active punishment of {@code type} (BanHammer's name: ban, ipban, mute, warn) given at {@code timeSeconds}, as
+     * an opaque handle for {@link #remove} / {@link #restore} / {@link #view} (1.3.139's «Change»); null when it is gone
+     * or expired. Reads BanHammer's database: call it off the server thread.
+     */
+    @Nullable
+    public static Object findActive(UUID player, @Nullable String ip, String type, long timeSeconds) {
+        return LOADED ? Hook.findActive(player, ip, type, timeSeconds) : null;
+    }
+
+    /** Removes exactly that one punishment (not every one of its type); false when nothing was removed. Off-thread. */
+    public static boolean remove(Object handle) {
+        return LOADED && Hook.remove(handle);
+    }
+
+    /**
+     * Puts a {@link #remove removed} punishment back as it was (its own time and length): into BanHammer's active table
+     * and cache only, not through its punish path (that would add a second history row, post webhooks and run warn
+     * actions again); false when the database refused. Off-thread; then {@link #enforce} on the server thread.
+     */
+    public static boolean restore(Object handle) {
+        return LOADED && Hook.restore(handle);
+    }
+
+    /** After a {@link #restore}: a put-back ban or IP ban disconnects whoever it covers that got in meanwhile. */
+    public static void enforce(Object handle, net.minecraft.server.MinecraftServer server) {
+        if (LOADED) {
+            Hook.enforce(handle, server);
+        }
+    }
+
+    /** The handle's punishment as the window shows it. */
+    @Nullable
+    public static PunishView view(Object handle) {
+        return LOADED ? Hook.viewOf(handle) : null;
+    }
+
+    /** Whether the player has an active punishment of {@code type} given at or after {@code sinceSeconds}. Off-thread. */
+    public static boolean issuedSince(UUID player, @Nullable String ip, String type, long sinceSeconds) {
+        return LOADED && Hook.issuedSince(player, ip, type, sinceSeconds);
+    }
+
     /** The only class touching BanHammer types. */
     private static final class Hook {
         private static final eu.pb4.banhammer.api.PunishmentType[] BY_PLAYER = {
@@ -173,6 +215,134 @@ public final class BanHammerCompat {
         static void onPunishment(Consumer<UUID> listener) {
             eu.pb4.banhammer.api.BanHammer.registerPunishmentEvent((punishment, silent, invisible) ->
                     listener.accept(punishment.playerUUID));
+        }
+
+        @Nullable
+        private static eu.pb4.banhammer.api.PunishmentType type(String name) {
+            for (var type : eu.pb4.banhammer.api.PunishmentType.values()) {
+                if (type.name.equals(name)) {
+                    return type;
+                }
+            }
+            return null;
+        }
+
+        private static java.util.Collection<eu.pb4.banhammer.api.PunishmentData.Synced> of(UUID player,
+                                                                                         @Nullable String ip,
+                                                                                         eu.pb4.banhammer.api.PunishmentType type) {
+            if (type == eu.pb4.banhammer.api.PunishmentType.IP_BAN) {
+                return ip == null ? List.of() : eu.pb4.banhammer.api.BanHammer.getPunishments(ip, type);
+            }
+            return eu.pb4.banhammer.api.BanHammer.getPunishments(player, type);
+        }
+
+        @Nullable
+        static Object findActive(UUID player, @Nullable String ip, String typeName, long timeSeconds) {
+            try {
+                var type = type(typeName);
+                if (type == null) {
+                    return null;
+                }
+                for (var p : of(player, ip, type)) {
+                    if (p.time == timeSeconds && !p.isExpired()) {
+                        return p;
+                    }
+                }
+            } catch (Throwable e) {
+                EdenLD.LOGGER.warn("Couldn't read BanHammer punishments", e);
+            }
+            return null;
+        }
+
+        static boolean remove(Object handle) {
+            boolean removed;
+            try {
+                removed = handle instanceof eu.pb4.banhammer.api.PunishmentData.Synced synced
+                        && eu.pb4.banhammer.api.BanHammer.removePunishment(synced) > 0;
+            } catch (Throwable e) {
+                EdenLD.LOGGER.warn("Couldn't remove a BanHammer punishment", e);
+                return false;
+            }
+            if (removed) {
+                uncache((eu.pb4.banhammer.api.PunishmentData.Synced) handle);
+            }
+            return removed;
+        }
+
+        /**
+         * BanHammer 0.11.1's removePunishment(Synced) only touches its database; with cachePunishmentsLocally on, its
+         * chat-mute and login-ban checks read CACHED_PUNISHMENTS, which would keep enforcing the removed punishment
+         * until a restart. Only its (String, type) overload clears the cache, and that one lifts every punishment of
+         * the type: so the one matching entry is dropped here.
+         */
+        private static void uncache(eu.pb4.banhammer.api.PunishmentData.Synced synced) {
+            try {
+                eu.pb4.banhammer.impl.BanHammerImpl.CACHED_PUNISHMENTS.removeIf(p -> p.type == synced.type
+                        && p.time == synced.time && java.util.Objects.equals(p.playerUUID, synced.playerUUID)
+                        && (p.type != eu.pb4.banhammer.api.PunishmentType.IP_BAN
+                        || java.util.Objects.equals(p.playerIP, synced.playerIP)));
+            } catch (Throwable e) {
+                EdenLD.LOGGER.warn("Couldn't drop a removed punishment from BanHammer's cache", e);
+            }
+        }
+
+        /**
+         * BanHammer 0.11.1's punish path also writes a history row (storeAllPunishmentsInHistory), posts the webhooks
+         * and, for warnings, runs the warn actions; the original row is still in the history, so only the active
+         * table and the cache get the punishment back.
+         */
+        static boolean restore(Object handle) {
+            try {
+                if (handle instanceof eu.pb4.banhammer.api.PunishmentData data
+                        && eu.pb4.banhammer.impl.BanHammerImpl.DATABASE.insertPunishment(data)) {
+                    if (eu.pb4.banhammer.impl.config.ConfigManager.getConfig().configData.cachePunishmentsLocally) {
+                        eu.pb4.banhammer.impl.BanHammerImpl.CACHED_PUNISHMENTS.add(data);
+                    }
+                    return true;
+                }
+            } catch (Throwable e) {
+                EdenLD.LOGGER.warn("Couldn't restore a BanHammer punishment", e);
+            }
+            return false;
+        }
+
+        static void enforce(Object handle, net.minecraft.server.MinecraftServer server) {
+            try {
+                if (!(handle instanceof eu.pb4.banhammer.api.PunishmentData data) || !data.type.kick || data.isExpired()) {
+                    return;
+                }
+                for (var player : List.copyOf(server.getPlayerList().getPlayers())) {
+                    boolean covered = data.type.ipBased ? java.util.Objects.equals(player.getIpAddress(), data.playerIP)
+                            : player.getUUID().equals(data.playerUUID);
+                    if (covered) {
+                        player.connection.disconnect(data.getDisconnectMessage());
+                    }
+                }
+            } catch (Throwable e) {
+                EdenLD.LOGGER.warn("Couldn't enforce a put-back BanHammer punishment", e);
+            }
+        }
+
+        @Nullable
+        static PunishView viewOf(Object handle) {
+            return handle instanceof eu.pb4.banhammer.api.PunishmentData data ? view(data) : null;
+        }
+
+        static boolean issuedSince(UUID player, @Nullable String ip, String typeName, long sinceSeconds) {
+            try {
+                var type = type(typeName);
+                if (type == null) {
+                    return false;
+                }
+                for (var p : of(player, ip, type)) {
+                    if (p.time >= sinceSeconds && !p.isExpired()) {
+                        return true;
+                    }
+                }
+            } catch (Throwable e) {
+                EdenLD.LOGGER.warn("Couldn't read BanHammer punishments", e);
+            }
+            return false;
         }
 
         private static PunishView view(eu.pb4.banhammer.api.PunishmentData p) {

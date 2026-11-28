@@ -12,10 +12,12 @@ import net.ledok.vectorlib.client.canvas.TextNode;
 import net.ledok.vectorlib.client.canvas.layout.Align;
 import net.ledok.vectorlib.client.canvas.layout.Flex;
 import net.ledok.vectorlib.client.canvas.layout.Insets;
+import net.ledok.vectorlib.client.canvas.layout.Justify;
 import net.ledok.vectorlib.client.canvas.layout.Sizing;
 import net.ledok.vectorlib.client.canvas.widget.Button;
 import net.ledok.vectorlib.client.canvas.widget.Collapsible;
 import net.ledok.vectorlib.client.canvas.widget.Dropdown;
+import net.ledok.vectorlib.client.canvas.widget.Modal;
 import net.ledok.vectorlib.client.canvas.widget.ScrollPanel;
 import net.ledok.vectorlib.client.canvas.widget.TextArea;
 import net.ledok.vectorlib.client.canvas.widget.TextField;
@@ -94,6 +96,10 @@ final class ReportsSection {
     /** The search is sent this long after the last key (or at once on Enter). */
     private static final long SEARCH_DELAY_MILLIS = 400;
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm").withZone(ZoneId.systemDefault());
+    /** A promise's line (1.3.139): open, kept, overdue. */
+    private static final int PROMISE_OPEN = 0xFFE0C850, PROMISE_KEPT = 0xFF5CC46A, PROMISE_LATE = 0xFFE06050;
+    /** The promise form's quick due dates, in days from today. */
+    private static final List<Integer> PROMISE_DAYS = List.of(1, 3, 7);
     /** At most this many reports keep a draft (the least recently used goes first). */
     private static final int MAX_DRAFTS = 100;
 
@@ -148,6 +154,16 @@ final class ReportsSection {
     private boolean searchPending;
     /** Reports other staff (or reporters) changed since the list was loaded: the "updates" banner. */
     private final Set<Long> updates = new LinkedHashSet<>();
+    /**
+     * The promise form (1.3.139): the report it's open on (-1: closed), its words, and the due date as picked: a quick
+     * {@link #PROMISE_DAYS} count, or 0 with {@link #promiseDate} typed (dd.MM, dd.MM.yyyy or yyyy-MM-dd).
+     */
+    private long promiseFor = -1;
+    private String promiseText = "";
+    private int promiseDays = 3;
+    private String promiseDate = "";
+    /** The typed date changed: the form is rebuilt on the next frame (its quick-day pick and "Until …" follow it). */
+    private boolean promiseDateChanged;
 
     ReportsSection(ModerationScreen screen, float width) {
         this.screen = screen;
@@ -162,6 +178,7 @@ final class ReportsSection {
     static void resetSession() {
         DRAFTS.clear();
         caseOpen = false;
+        ModerationPresets.reset();
     }
 
     /** An entry point that names a case (an editor's Esc, an [Open] on one report): a small window shows the case. */
@@ -201,6 +218,11 @@ final class ReportsSection {
 
     /** Sends the search once typing paused (called every frame while the section shows). */
     void tick() {
+        if (promiseDateChanged) {
+            // Out of the key event: the rebuild keeps the date field focused (it has an id, see TypingKeeper).
+            promiseDateChanged = false;
+            screen.rebuild();
+        }
         if (searchPending && System.currentTimeMillis() - searchChangedAt >= SEARCH_DELAY_MILLIS) {
             sendSearch();
         }
@@ -530,6 +552,7 @@ final class ReportsSection {
         box.item(state);
         long time = report.getLong("time");
         box.item(text(tr("filed", PunishSection.ago(time), DATE.format(Instant.ofEpochMilli(time))), DIM, (int) w));
+        buildPromise(box, report, id, w);
 
         // The people: distinct, labeled links to the reporter's and a complaint's target's player pages.
         String reporterName = report.getString("reporter");
@@ -554,6 +577,9 @@ final class ReportsSection {
         // The conversation scrolls: the player's words, the evidence (folded) and the thread.
         float inner = w - 20;
         Flex body = Flex.column().gap(3).padding(Insets.of(3, 4, 3, 4));
+        // Who set the promise and the reward mails scroll with the thread: up to 20 mails would squeeze it out.
+        buildPromiseBy(body, report, inner);
+        buildMails(body, report, inner);
         body.item(text(Component.literal(report.getString("text")), TEXT, (int) inner));
         ListTag log = report.getList("log", Tag.TAG_STRING);
         if (log.isEmpty()) {
@@ -615,8 +641,7 @@ final class ReportsSection {
             return group;
         });
         if (role == 3) {
-            box.item(text(Component.translatable("gui.eden_ld.hub.reports.system." + message.getString("text")), DIM,
-                    (int) w - 8));
+            box.item(text(systemLine(message.getString("text"), author, when), DIM, (int) w - 8));
             return box;
         }
         box.item(TextNode.of(who).color(color).shadow(false).scale(0.8f).maxWidth((int) w - 8).ellipsis(true));
@@ -644,14 +669,7 @@ final class ReportsSection {
         modes.item(PlayerTabs.spacer());
         box.item(modes);
         if (!note) {
-            List<Integer> templates = List.of(0, 1, 2, 3, 4);
-            Dropdown<Integer> template = new Dropdown<>(76, templates, 0,
-                    value -> value == 0 ? tr("templates") : tr("template." + value), value -> {
-                        if (value > 0) {
-                            draft(id).text = tr("template." + value + ".text").getString();
-                            screen.rebuild();
-                        }
-                    });
+            Dropdown<Integer> template = templates(report, id, current);
             if (replyMode.width() + noteMode.width() + 76 + 8 <= w) {
                 modes.item(template);
             } else {
@@ -711,12 +729,26 @@ final class ReportsSection {
         String reporterName = report.getString("reporter");
         if (screen.mayMail()) {
             // A reward (items, LC) goes as staff mail: the mail editor, already addressed and written.
-            tools.add(small("gui.eden_ld.moderation.reports.reward", 60, () -> {
+            Button reward = small("gui.eden_ld.moderation.reports.reward", 60, () -> {
                 // The reply as typed now (the draft may have been made after this was built).
                 Draft now = DRAFTS.get(id);
-                screen.rewardMail(reporterName, tr("reward_title", id).getString(),
+                long mailDraft = screen.rewardMail(reporterName, tr("reward_title", id).getString(),
                         now == null || now.note ? "" : now.text);
-            }));
+                if (mailDraft > 0) {
+                    // The server links the draft to this report: once sent, the case lists it and an open promise
+                    // takes it (1.3.139).
+                    CompoundTag args = new CompoundTag();
+                    args.putLong("draft", mailDraft);
+                    send("reward", id, args);
+                }
+            });
+            reward.tooltip(tr("reward.hint"));
+            tools.add(reward);
+        }
+        if (!openPromise(report) && promiseFor != id) {
+            Button promise = small("gui.eden_ld.moderation.reports.promise.button", 60, () -> openPromiseForm(id, null));
+            promise.tooltip(tr("promise.button.hint"));
+            tools.add(promise);
         }
         if (report.getBoolean("editor")) {
             tools.add(small("gui.eden_ld.moderation.reports.editor", 90, () -> {
@@ -728,6 +760,55 @@ final class ReportsSection {
         if (!tools.isEmpty()) {
             box.item(ModerationScreen.wrapped(tools, w, 4));
         }
+    }
+
+    /**
+     * «Шаблон ▾ / Template ▾»: the server's reply templates ({@code moderation.json}, 1.3.139) that fit this report's
+     * kind, else the built-in four. A pick puts the text in the reporter's language (placeholders filled: {player} the
+     * reporter, {target}, {id}, {staff} this staff member) into the case's draft — after what is typed, never over
+     * it — and preselects its status, if it has one. The draft is the per-report one, so nothing typed is lost.
+     */
+    private Dropdown<Integer> templates(CompoundTag report, long id, int current) {
+        ModerationPresets.ensure();
+        List<ModerationPresets.Reply> replies = ModerationPresets.replies(report.getString("category"));
+        List<Integer> options = new java.util.ArrayList<>();
+        options.add(-1);
+        int count = replies.isEmpty() ? 4 : replies.size();
+        for (int i = 0; i < count; i++) {
+            options.add(i);
+        }
+        Dropdown<Integer> template = new Dropdown<>(76, options, -1, value -> value < 0 ? tr("templates")
+                : replies.isEmpty() ? tr("template." + (value + 1)) : Component.literal(replies.get(value).title()),
+                value -> {
+                    if (value < 0) {
+                        return;
+                    }
+                    String text;
+                    int status = -1;
+                    if (replies.isEmpty()) {
+                        text = tr("template." + (value + 1) + ".text").getString();
+                    } else {
+                        ModerationPresets.Reply reply = replies.get(value);
+                        String me = net.minecraft.client.Minecraft.getInstance().getUser().getName();
+                        text = ModerationPresets.fill(reply.text(report.getString("reporter_lang")),
+                                report.getString("reporter"), report.getString("target"), id, me);
+                        status = reply.status();
+                    }
+                    Draft draft = draft(id);
+                    draft.text = draft.text.isBlank() ? text : draft.text.stripTrailing() + "\n\n" + text;
+                    if (draft.text.length() > ReportRules.MAX_REPLY) {
+                        draft.text = draft.text.substring(0, ReportRules.MAX_REPLY);
+                    }
+                    if (status >= 0 && status <= 3) {
+                        draft.status = status == current ? -1 : status;
+                    }
+                    screen.rebuild();
+                });
+        template.searchable(options.size() > 9);
+        template.tooltip(tr(replies.isEmpty() ? "templates.builtin_hint" : "templates.hint",
+                Component.translatable("en".equals(report.getString("reporter_lang"))
+                        ? "gui.eden_ld.moderation.reports.language.en" : "gui.eden_ld.moderation.reports.language.uk")));
+        return template;
     }
 
     private void setMode(long id, boolean note) {
@@ -752,7 +833,8 @@ final class ReportsSection {
             buttons.add(profile);
             if (screen.mayPunish()) {
                 Button punish = small("gui.eden_ld.moderation.reports.punish", 44,
-                        () -> screen.openPlayerToPunish(player, name));
+                        // The form then carries this report: "#128" in the reason, a line in the thread (1.3.139).
+                        () -> screen.openPlayerToPunish(player, name, shownId));
                 punish.tooltip(tr("punish.hint"));
                 buttons.add(punish);
             }
@@ -779,10 +861,20 @@ final class ReportsSection {
      * still takes a new report under review.
      */
     private void sendMessage(long id, int current) {
+        sendMessage(id, current, false);
+    }
+
+    /** {@code confirmed}: closing a report with an open promise was confirmed (1.3.139). */
+    private void sendMessage(long id, int current, boolean confirmed) {
         Draft draft = draft(id);
         boolean withStatus = !draft.note && draft.status >= 0 && draft.status != current;
         if (draft.text.isBlank() && !withStatus) {
             prune(id);
+            return;
+        }
+        // Accepted or rejected closes the report: an open promise asks first.
+        if (!confirmed && withStatus && draft.status >= 2 && current < 2 && openPromise(shownDetail(id))) {
+            confirmClose(id, current);
             return;
         }
         UiSounds.click();
@@ -799,6 +891,328 @@ final class ReportsSection {
         draft.conflictBy = null;
         args.putInt("submit", draft.submit);
         send("message", id, args);
+    }
+
+    // ---------------------------------------------------------------- promises and linked mail (1.3.139)
+
+    /** The detail shown, when it is report {@code id}. */
+    @Nullable
+    private CompoundTag shownDetail(long id) {
+        if (data == null || !data.contains("detail", Tag.TAG_COMPOUND)) {
+            return null;
+        }
+        CompoundTag detail = data.getCompound("detail");
+        return detail.getLong("id") == id ? detail : null;
+    }
+
+    private static boolean openPromise(@Nullable CompoundTag report) {
+        return report != null && report.contains("promise", Tag.TAG_COMPOUND)
+                && !report.getCompound("promise").getBoolean("done");
+    }
+
+    /** «This report has an open promise — close anyway?» before a status that closes it. */
+    private void confirmClose(long id, int current) {
+        Flex dialog = Flex.column().gap(6).padding(Insets.of(8, 10, 8, 10));
+        dialog.sizing(Sizing.fixed(240), Sizing.content());
+        dialog.background(r -> Shapes.rect(0, 0, r.width(), r.height()).fill(PANEL).stroke(Stroke.of(LINE, 1)));
+        dialog.item(text(tr("promise.close_confirm"), TEXT, 220));
+        Modal[] modal = new Modal[1];
+        Flex buttons = Flex.row().gap(6).justify(Justify.END);
+        buttons.sizing(Sizing.fill(), Sizing.content());
+        buttons.item(new Button(80, 16, tr("promise.close_anyway"), () -> {
+            modal[0].close();
+            sendMessage(id, current, true);
+        }));
+        buttons.item(new Button(60, 16, Component.translatable("gui.eden_ld.moderation.cancel"), () -> modal[0].close()));
+        dialog.item(buttons);
+        modal[0] = Modal.open(screen.canvas(), dialog);
+        modal[0].closeOnClickOutside(true);
+    }
+
+    /** "15.11" / "Nov 15": the client's language picks the pattern (a lang key). */
+    private static String date(long millis) {
+        String code = net.minecraft.client.Minecraft.getInstance().getLanguageManager().getSelected();
+        java.util.Locale locale = java.util.Locale.forLanguageTag(code.replace('_', '-'));
+        DateTimeFormatter pattern;
+        try {
+            pattern = DateTimeFormatter.ofPattern(tr("promise.date_pattern").getString(), locale);
+        } catch (IllegalArgumentException e) {
+            pattern = DateTimeFormatter.ofPattern("dd.MM", locale);
+        }
+        return pattern.withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(millis));
+    }
+
+    /**
+     * A system line: a key suffix, with {@code |}-separated arguments since 1.3.139 (the promise's due date as epoch
+     * millis, a mail id), and who caused it when anyone did.
+     */
+    private static Component systemLine(String text, String author, Component when) {
+        String[] parts = text.split("\\|");
+        Object[] args = new Object[parts.length - 1];
+        for (int i = 1; i < parts.length; i++) {
+            args[i - 1] = parts[i];
+            if (parts[0].equals("promise_set") || parts[0].equals("promise_edited")) {
+                try {
+                    args[i - 1] = date(Long.parseLong(parts[i]));
+                } catch (NumberFormatException ignored) {
+                    // As stored.
+                }
+            }
+        }
+        if ((parts[0].equals("punish_issued") || parts[0].equals("punish_changed")) && parts.length >= 3) {
+            // punish_issued|tempmute|Bob|1h (1.3.139): the kind in words, the length or "permanent".
+            args = new Object[]{Component.translatable("gui.eden_ld.moderation.kind." + punishKind(parts[1])),
+                    parts[2], parts.length > 3 && !parts[3].isEmpty() ? parts[3]
+                    : parts[1].equals("kick") ? Component.literal("—")
+                    : Component.translatable("gui.eden_ld.moderation.permanent")};
+        }
+        Component line = Component.translatable("gui.eden_ld.hub.reports.system." + parts[0], args);
+        if (author.isEmpty() || parts[0].equals("closed_by_player")) {
+            return line;
+        }
+        return Component.empty().append(line).append(" · " + author + " ").append(when);
+    }
+
+    /** BanHammer's kind for a punishing command (tempmute → mute, tempban-ip → ipban). */
+    private static String punishKind(String command) {
+        return switch (command) {
+            case "ban", "tempban" -> "ban";
+            case "ban-ip", "tempban-ip" -> "ipban";
+            case "mute", "tempmute" -> "mute";
+            case "warn", "tempwarn" -> "warn";
+            default -> "kick";
+        };
+    }
+
+    /** The promise's line under the header (and the form, when open on this report). */
+    private void buildPromise(Flex box, CompoundTag report, long id, float w) {
+        if (report.contains("promise", Tag.TAG_COMPOUND)) {
+            CompoundTag promise = report.getCompound("promise");
+            boolean done = promise.getBoolean("done");
+            boolean overdue = !done && System.currentTimeMillis() > promise.getLong("due");
+            int color = done ? PROMISE_KEPT : overdue ? PROMISE_LATE : PROMISE_OPEN;
+            Component line = tr(done ? "promise.kept" : overdue ? "promise.overdue" : "promise.line",
+                    date(promise.getLong("due")));
+            if (!promise.getString("text").isEmpty()) {
+                line = Component.empty().append(line).append(": " + promise.getString("text"));
+            }
+            List<Button> buttons = new java.util.ArrayList<>();
+            if (!done) {
+                Button kept = small("gui.eden_ld.moderation.reports.promise.done", 36, () -> {
+                    UiSounds.click();
+                    send("promise_done", id, null);
+                });
+                kept.tooltip(tr("promise.done.hint"));
+                buttons.add(kept);
+                Button edit = small("gui.eden_ld.moderation.reports.promise.edit", 36, () -> openPromiseForm(id, promise));
+                buttons.add(edit);
+            }
+            Button remove = small("gui.eden_ld.moderation.reports.promise.remove", 36, () -> {
+                UiSounds.click();
+                send("promise_remove", id, null);
+            });
+            remove.tooltip(tr("promise.remove.hint"));
+            buttons.add(remove);
+            float used = 0;
+            for (Button button : buttons) {
+                used += button.width() + 4;
+            }
+            float room = w - used - 4;
+            if (net.minecraft.client.Minecraft.getInstance().font.width(line) <= room) {
+                Flex row = Flex.row().gap(4).alignItems(Align.CENTER);
+                row.sizing(Sizing.fixed(w), Sizing.fixed(14));
+                row.item(TextNode.of(line).color(color).shadow(false).maxWidth((int) room).ellipsis(true));
+                row.item(PlayerTabs.spacer());
+                buttons.forEach(row::item);
+                box.item(row);
+            } else {
+                // Too narrow for both (the two-column layout, long Ukrainian labels): the line, with its due date, gets
+                // the whole width, and the buttons go under it.
+                box.item(TextNode.of(line).color(color).shadow(false).maxWidth((int) w));
+                box.item(ModerationScreen.wrapped(buttons, w, 4));
+            }
+        }
+        if (promiseFor == id) {
+            box.item(promiseForm(id, w));
+        }
+    }
+
+    /** The promise's "set by … · mail #57" line, at the top of the scrolling thread. */
+    private void buildPromiseBy(Flex body, CompoundTag report, float w) {
+        if (!report.contains("promise", Tag.TAG_COMPOUND)) {
+            return;
+        }
+        CompoundTag promise = report.getCompound("promise");
+        Component by = tr("promise.by", promise.getString("by"), PunishSection.ago(promise.getLong("set_at")));
+        if (promise.getLong("mail_id") > 0) {
+            by = Component.empty().append(by).append(" · ").append(tr("promise.mail", promise.getLong("mail_id")));
+        }
+        body.item(TextNode.of(by).color(DIM).shadow(false).scale(0.8f).maxWidth((int) w).ellipsis(true));
+    }
+
+    /** Opens the form: empty for a new promise, or with {@code promise}'s words and date to edit it. */
+    private void openPromiseForm(long id, @Nullable CompoundTag promise) {
+        UiSounds.click();
+        promiseFor = id;
+        if (promise == null) {
+            promiseText = "";
+            promiseDays = 3;
+            promiseDate = "";
+        } else {
+            promiseText = promise.getString("text");
+            promiseDays = 0;
+            promiseDate = java.time.LocalDate.ofInstant(Instant.ofEpochMilli(promise.getLong("due")), ZoneId.systemDefault())
+                    .format(DateTimeFormatter.ofPattern("dd.MM.yyyy"));
+        }
+        screen.rebuild();
+    }
+
+    /** The small inline form: what was promised, by when (1 / 3 / 7 days or a typed date), Save and Cancel. */
+    private Flex promiseForm(long id, float w) {
+        Flex form = Flex.column().gap(3).padding(Insets.of(3, 4, 3, 4));
+        form.sizing(Sizing.fixed(w), Sizing.content());
+        form.background(r -> Shapes.rect(0, 0, r.width(), r.height()).fill(PANEL).stroke(Stroke.of(LINE, 1)));
+        float inner = w - 8;
+        TextField words = new TextField(inner, promiseText, value -> promiseText = value);
+        words.id("mod/reports/promise/text");
+        words.size(inner, 14);
+        words.maxLength(120);
+        words.hint(tr("promise.text_hint").getString());
+        form.item(words);
+        Flex when = Flex.row().gap(3).alignItems(Align.CENTER);
+        when.sizing(Sizing.fixed(inner), Sizing.content());
+        when.item(text(tr("promise.due"), DIM));
+        for (int days : PROMISE_DAYS) {
+            Component label = tr("promise.days", days);
+            float quickWidth = Math.max(20, net.minecraft.client.Minecraft.getInstance().font.width(label) + 8);
+            Button quick = new Button(quickWidth, 12, label, () -> {
+                UiSounds.click();
+                promiseDays = days;
+                promiseDate = "";
+                screen.rebuild();
+            });
+            quick.sizing(Sizing.fixed(quickWidth), Sizing.fixed(12));
+            if (promiseDays == days) {
+                quick.style(ModerationScreen.SELECTED);
+            }
+            when.item(quick);
+        }
+        TextField custom = new TextField(62, promiseDate, value -> {
+            if (!value.equals(promiseDate) || promiseDays != 0) {
+                promiseDate = value;
+                promiseDays = 0;
+                promiseDateChanged = true;
+            }
+        });
+        custom.id("mod/reports/promise/date");
+        custom.size(62, 12);
+        custom.maxLength(10);
+        custom.hint(tr("promise.date_hint").getString());
+        when.item(custom);
+        form.item(when);
+        Flex actions = Flex.row().gap(4).alignItems(Align.CENTER);
+        actions.sizing(Sizing.fixed(inner), Sizing.content());
+        long due = promiseDue();
+        if (due <= 0) {
+            // Its own wrapped line: as wide as the form, it would push Save and Cancel out of the case column.
+            form.item(text(tr("promise.bad_date"), PROMISE_LATE, (int) inner));
+        }
+        TextNode until = due > 0 ? text(tr("promise.until", date(due)), DIM) : null;
+        if (until != null) {
+            actions.item(until);
+        }
+        actions.item(PlayerTabs.spacer());
+        Button save = small("gui.eden_ld.moderation.reports.promise.save", 40, () -> {
+            long picked = promiseDue();
+            if (picked <= 0) {
+                screen.rebuild();
+                return;
+            }
+            UiSounds.click();
+            CompoundTag args = new CompoundTag();
+            args.putString("text", promiseText.strip());
+            args.putLong("due", picked);
+            send("promise", id, args);
+            promiseFor = -1;
+            screen.rebuild();
+        });
+        actions.item(save);
+        Button cancel = small("gui.eden_ld.moderation.cancel", 40, () -> {
+            UiSounds.click();
+            promiseFor = -1;
+            screen.rebuild();
+        });
+        actions.item(cancel);
+        if (until != null) {
+            until.maxWidth((int) Math.max(20, inner - save.width() - cancel.width() - 12)).ellipsis(true);
+        }
+        form.item(actions);
+        return form;
+    }
+
+    /**
+     * The picked due date as epoch millis (the end of that day here), or -1 when the typed date doesn't parse or has
+     * passed. A day and month without a year that already passed this year mean next year's.
+     */
+    private long promiseDue() {
+        java.time.LocalDate today = java.time.LocalDate.now();
+        java.time.LocalDate day;
+        if (promiseDays > 0) {
+            day = today.plusDays(promiseDays);
+        } else {
+            day = parseDate(promiseDate.strip(), today);
+            if (day == null || day.isBefore(today) || day.isAfter(today.plusDays(365))) {
+                return -1;
+            }
+        }
+        return day.atTime(23, 59, 59).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+    }
+
+    @Nullable
+    private static java.time.LocalDate parseDate(String typed, java.time.LocalDate today) {
+        try {
+            if (typed.matches("\\d{4}-\\d{1,2}-\\d{1,2}")) {
+                String[] p = typed.split("-");
+                return java.time.LocalDate.of(Integer.parseInt(p[0]), Integer.parseInt(p[1]), Integer.parseInt(p[2]));
+            }
+            String[] p = typed.split("[./]");
+            if (p.length == 2 || p.length == 3) {
+                int dayOfMonth = Integer.parseInt(p[0]);
+                int month = Integer.parseInt(p[1]);
+                if (p.length == 3) {
+                    int year = Integer.parseInt(p[2]);
+                    return java.time.LocalDate.of(year < 100 ? 2000 + year : year, month, dayOfMonth);
+                }
+                java.time.LocalDate date = java.time.LocalDate.of(today.getYear(), month, dayOfMonth);
+                return date.isBefore(today) ? date.plusYears(1) : date;
+            }
+        } catch (RuntimeException ignored) {
+            // Not a date.
+        }
+        return null;
+    }
+
+    /** The staff mail sent from this report: «✉ Mail #57 · sent 2 h ago (LeDok) · read ✓ · claimed ✗». */
+    private void buildMails(Flex box, CompoundTag report, float w) {
+        ListTag mails = report.getList("mails", Tag.TAG_COMPOUND);
+        for (int i = 0; i < mails.size(); i++) {
+            CompoundTag mail = mails.getCompound(i);
+            Component line = tr("mail.line", mail.getLong("id"), PunishSection.ago(mail.getLong("sent_at")),
+                    mail.getString("by"));
+            boolean claimed = mail.getBoolean("claimed");
+            if (claimed) {
+                line = Component.empty().append(line).append(" · ").append(tr("mail.read", "✓")).append(" · ")
+                        .append(tr("mail.claimed", "✓"));
+            } else if (mail.getBoolean("gone")) {
+                line = Component.empty().append(line).append(" · ").append(tr("mail.gone"));
+            } else {
+                line = Component.empty().append(line).append(" · ")
+                        .append(tr("mail.read", mail.getBoolean("read") ? "✓" : "✗")).append(" · ")
+                        .append(tr("mail.claimed", "✗"));
+            }
+            box.item(TextNode.of(line).color(claimed ? PROMISE_KEPT : DIM).shadow(false).scale(0.8f)
+                    .maxWidth((int) w).ellipsis(true));
+        }
     }
 
     private void teleport(long id, boolean target) {
@@ -970,8 +1384,16 @@ final class ReportsSection {
             add(TextNode.of(age).at(pillX - 3, 13).align(TextNode.Align.RIGHT).color(ageColor(row)).shadow(false)
                     .scale(0.8f));
             Component who = Component.literal((row.getBoolean("waiting") ? "● " : "") + row.getString("reporter"));
+            // An open promise (1.3.139): ⏳ before the name, red once overdue.
+            float whoX = 4;
+            if (row.getBoolean("promised")) {
+                Component mark = Component.literal("⏳");
+                add(TextNode.of(mark).at(whoX, 13).color(row.getBoolean("overdue") ? PROMISE_LATE : PROMISE_OPEN)
+                        .shadow(false).scale(0.8f));
+                whoX += font.width(mark) * 0.8f + 2;
+            }
             // As the old status label did: the name is cut before the age chip.
-            add(TextNode.of(who).at(4, 13).maxWidth((int) (pillX - 10 - ageWidth)).ellipsis(true)
+            add(TextNode.of(who).at(whoX, 13).maxWidth((int) (pillX - 6 - whoX - ageWidth)).ellipsis(true)
                     .color(DIM).shadow(false).scale(0.8f));
         }
 

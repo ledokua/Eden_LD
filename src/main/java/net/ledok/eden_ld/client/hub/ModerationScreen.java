@@ -99,7 +99,8 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
                 m.buttonHeight(), m.fieldHeight(), m.padding(), m.textShadow());
     }
 
-    private enum Section { MAIL, LOG, NEWS, CUSTOMIZATION, ACTIVITIES, PLAYERS, PUNISH_LOG, REPORTS, POLLS, GUILDS, PARTIES, WORLD, SERVER }
+    private enum Section { MAIL, LOG, NEWS, CUSTOMIZATION, ACTIVITIES, PLAYERS, PUNISH_LOG, REPORTS, POLLS, GUILDS, PARTIES, WORLD, SERVER,
+        STAFF_LOG }
 
     /**
      * The sidebar (1.3.137): the cases on top — Reports and Players (with the punishment log) — then the other pages
@@ -110,7 +111,7 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
             List.of(Section.REPORTS, Section.PLAYERS, Section.PUNISH_LOG),
             List.of(Section.MAIL, Section.LOG, Section.NEWS, Section.POLLS),
             List.of(Section.ACTIVITIES, Section.WORLD, Section.GUILDS, Section.PARTIES),
-            List.of(Section.CUSTOMIZATION, Section.SERVER));
+            List.of(Section.CUSTOMIZATION, Section.SERVER, Section.STAFF_LOG));
     private static final List<String> NAVIGATION_GROUPS = List.of("cases", "communication", "world", "server");
 
     /** The window open now (payload handlers update it). */
@@ -181,6 +182,7 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
     private final ReportsSection reports = new ReportsSection(this, WIDTH - SIDEBAR - 16);
     private final PollsSection polls = new PollsSection(this, WIDTH - SIDEBAR - 16);
     private final GuildsSection guilds = new GuildsSection(this, WIDTH - SIDEBAR - 16);
+    private final StaffLogSection staffLog = new StaffLogSection(this, WIDTH - SIDEBAR - 16);
 
     /** The news as edited here (published with Publish); loaded from the server until edited. */
     private final Map<String, String> newsTexts = new LinkedHashMap<>();
@@ -386,6 +388,9 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
         if (section == Section.WORLD) {
             world.tick();
         }
+        if (section == Section.STAFF_LOG) {
+            staffLog.tick();
+        }
     }
 
     /** A draft is saved a moment after the last change. */
@@ -491,6 +496,17 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
             onReportsDirty(data.data());
             return;
         }
+        if (data.area().equals(net.ledok.eden_ld.hub.moderation.ModerationConfig.AREA)) {
+            // Rules, punish presets and reply templates (1.3.139): only a change rebuilds what shows them.
+            if (ModerationPresets.onData(data.data()) && open != null) {
+                if (open.section == Section.PLAYERS) {
+                    open.punish.presetsChanged();
+                } else if (open.section == Section.REPORTS) {
+                    open.rebuild();
+                }
+            }
+            return;
+        }
         if (open == null) {
             return;
         }
@@ -510,6 +526,10 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
             // The list feeds the old view too (servers before 1.3.21).
             open.serverSections.onData(data.area(), data.data());
             if (open.section == Section.GUILDS) {
+                open.rebuild();
+            }
+        } else if (open.staffLog.onData(data.area(), data.data())) {
+            if (open.section == Section.STAFF_LOG) {
                 open.rebuild();
             }
         } else if (open.world.onData(data.area(), data.data())) {
@@ -633,6 +653,7 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
                 case REPORTS -> reports.build(main);
                 case POLLS -> polls.build(main);
                 case SERVER -> serverSections.buildServer(main);
+                case STAFF_LOG -> staffLog.build(main);
             }
         }
         root.item(main);
@@ -670,14 +691,24 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
     void openPlayer(java.util.UUID player, String name) {
         remember();
         section = Section.PLAYERS;
+        punish.clearReport();
         punish.showPlayer(player, name);
         rebuild();
     }
 
     /** As {@link #openPlayer}, on the player page's Punish tab (a report's «Покарати»). */
     void openPlayerToPunish(java.util.UUID player, String name) {
+        openPlayerToPunish(player, name, -1);
+    }
+
+    /**
+     * As {@link #openPlayerToPunish(java.util.UUID, String)} from report {@code reportId} (1.3.139): the punish form
+     * carries it (the reason gets "#128", the report's thread a line), until another player is picked.
+     */
+    void openPlayerToPunish(java.util.UUID player, String name, long reportId) {
         punish.preferTab(PunishSection.PUNISH);
         openPlayer(player, name);
+        punish.fromReport(reportId);
     }
 
     /** Whether the Players section is the one shown (the player page's summary retries only then). */
@@ -715,6 +746,19 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
         while (back.size() > 8) {
             back.removeLast();
         }
+        reports.showCase(id);
+        show(Section.REPORTS);
+    }
+
+    /**
+     * A case from a Staff log row (1.3.139): the log goes on the back stack (its filters and page stay), so «← Журнал
+     * дій» returns to it.
+     */
+    void openReportFromLog(long id) {
+        if (!allowed(Section.REPORTS)) {
+            return;
+        }
+        remember();
         reports.showCase(id);
         show(Section.REPORTS);
     }
@@ -782,11 +826,12 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
     /**
      * From Reports' «Нагородити»: a fresh mail draft to the reporter, titled and written for them (the reply), opened in
      * the Mail section to add items and LC and send as any staff mail (log, recall). The draft being edited is saved
-     * first and stays in the draft list.
+     * first and stays in the draft list. Returns the new draft's id (the Reports section links it to the report, 1.3.139),
+     * or -1 when this staff member can't write mail.
      */
-    void rewardMail(String player, String title, String body) {
+    long rewardMail(String player, String title, String body) {
         if (info == null || !allowed(Section.MAIL)) {
-            return;
+            return -1;
         }
         saveNow();
         Draft reward = Draft.fresh(info);
@@ -797,6 +842,7 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
         changed();
         remember();
         show(Section.MAIL);
+        return reward.id;
     }
 
     private boolean allowed(Section target) {
@@ -815,6 +861,8 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
             case REPORTS -> (staff & HomeData.STAFF_REPORTS) != 0;
             case POLLS -> (staff & HomeData.STAFF_POLL) != 0;
             case SERVER -> (staff & (HomeData.STAFF_EMOJIS | HomeData.STAFF_COMMANDS)) != 0;
+            // Everyone in the window sees their own entries; the server decides whose (eden_ld.admin.audit: everyone's).
+            case STAFF_LOG -> (staff & HomeData.STAFF_MODERATION) != 0;
         };
     }
 
@@ -839,6 +887,7 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
             case SERVER -> serverSections.request(net.ledok.eden_ld.hub.moderation.AdminTools.SERVER);
             case REPORTS -> reports.request();
             case POLLS -> polls.request();
+            case STAFF_LOG -> staffLog.request();
             default -> {
             }
         }

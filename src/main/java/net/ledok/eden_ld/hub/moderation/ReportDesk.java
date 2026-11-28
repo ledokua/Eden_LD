@@ -106,6 +106,19 @@ public final class ReportDesk {
     /** Reports filed since the last push (the toast), oldest first. */
     private static final java.util.Queue<Long> FRESH = new java.util.concurrent.ConcurrentLinkedQueue<>();
     private static long lastPush;
+    /** When each report's linked mail was last asked of Economy_LD for staff opening the case (1.3.139). */
+    private static final Map<Long, Long> MAIL_CHECKED = new ConcurrentHashMap<>();
+    private static final long MAIL_CHECK_MILLIS = 30_000;
+    /**
+     * A reporter's mail opens and claims ask their mailbox at most this often (each ask is a full mailbox read on
+     * Economy_LD's database); one coming sooner is run when the pause is over, so a claim is never missed.
+     */
+    private static final long MAIL_TOUCH_MILLIS = 5_000;
+    private static final Map<UUID, Long> MAIL_TOUCHED = new ConcurrentHashMap<>();
+    private static final java.util.Set<UUID> MAIL_TOUCH_DUE = ConcurrentHashMap.newKeySet();
+    /** A promise's own words, and how far ahead it may be due. */
+    static final int MAX_PROMISE = 120;
+    private static final long MAX_PROMISE_AHEAD_MILLIS = 366L * 24 * 3_600_000L;
 
     /** Opens a suggestion of a category in its mod's review screen, for a staff member. */
     public interface Editor {
@@ -137,6 +150,7 @@ public final class ReportDesk {
                     }
                 }));
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(ReportDesk::push);
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(ReportDesk::mailTouchesDue);
         ServerLifecycleEvents.SERVER_STOPPED.register(stopped -> {
             VIEWS.clear();
             PARTIAL.clear();
@@ -146,6 +160,9 @@ public final class ReportDesk {
             DIRTY.clear();
             FRESH.clear();
             lastPush = 0;
+            MAIL_CHECKED.clear();
+            MAIL_TOUCHED.clear();
+            MAIL_TOUCH_DUE.clear();
             ChatRecall.clear();
         });
     }
@@ -476,6 +493,11 @@ public final class ReportDesk {
 
     /** Messages one report may hold; and the reporter's pause between their own messages. */
     static final int MAX_MESSAGES = 60;
+    /**
+     * Staff-only bookkeeping lines (promise, mail, punishment) one report keeps besides its {@link #MAX_MESSAGES}: they
+     * don't count toward that cap (the reporter never sees them), and past this many the oldest is dropped.
+     */
+    static final int MAX_BOOKKEEPING = 40;
     private static final long PLAYER_PAUSE_MILLIS = 10_000;
     private static final Map<UUID, Long> LAST_PLAYER_MESSAGE = new ConcurrentHashMap<>();
 
@@ -499,7 +521,7 @@ public final class ReportDesk {
         if (body.isEmpty()) {
             return Component.translatable("message.eden_ld.reports.empty");
         }
-        if (report.messages.size() >= MAX_MESSAGES) {
+        if (report.conversationSize() >= MAX_MESSAGES) {
             return Component.translatable("message.eden_ld.reports.thread_full");
         }
         long now = System.currentTimeMillis();
@@ -742,6 +764,11 @@ public final class ReportDesk {
         // "waiting" (the ● mark) is the reporter's word last; "state" the pill (1.3.137).
         row.putBoolean("waiting", state == ReportRules.STATE_WAITING_STAFF);
         row.putInt("state", state);
+        // The queue's ⏳ (1.3.139): an open promise, red once its day has passed.
+        if (report.openPromise()) {
+            row.putBoolean("promised", true);
+            row.putBoolean("overdue", System.currentTimeMillis() > report.promise.due);
+        }
         return row;
     }
 
@@ -776,6 +803,8 @@ public final class ReportDesk {
         }
         tag.putInt("rev", report.rev);
         tag.putString("changed_by", report.changedBy);
+        // The reporter's language for reply templates (1.3.139): "en" or "uk" (uk when unknown).
+        tag.putString("reporter_lang", reporterLanguage(server, report.reporter));
         tag.putInt("payload", report.payload.length());
         tag.putBoolean("editor", EDITORS.containsKey(report.category));
         ListTag messages = new ListTag();
@@ -793,7 +822,86 @@ public final class ReportDesk {
         tag.putBoolean("has_reporter_pos", teleport && hasPosition(report, "Reporter: "));
         tag.putBoolean("has_target_pos", teleport && hasPosition(report, "Target: "));
         tag.putBoolean("may_tp", teleport);
+        if (report.promise != null) {
+            Report.Promise promise = report.promise;
+            CompoundTag p = new CompoundTag();
+            p.putString("text", promise.text);
+            p.putLong("due", promise.due);
+            p.putString("by", promise.byName);
+            p.putLong("set_at", promise.setAt);
+            p.putLong("mail_id", promise.mailId);
+            p.putBoolean("done", promise.done);
+            p.putLong("done_at", promise.doneAt);
+            tag.put("promise", p);
+        }
+        if (!report.mails.isEmpty()) {
+            ListTag mails = new ListTag();
+            for (Report.LinkedMail mail : report.mails) {
+                CompoundTag m = new CompoundTag();
+                m.putLong("id", mail.id);
+                m.putLong("sent_at", mail.sentAt);
+                m.putString("by", mail.by);
+                m.putBoolean("read", mail.read);
+                m.putBoolean("claimed", mail.claimed);
+                m.putBoolean("gone", mail.gone);
+                mails.add(m);
+            }
+            tag.put("mails", mails);
+            // The case shows the mail's state as Economy_LD last told it; ask again (off-thread, at most every 30 s).
+            checkMails(server, report);
+        }
         return tag;
+    }
+
+    /**
+     * "en" when the reporter reads English (their hub language, else, while online, their client's), else "uk": the
+     * language a reply template's text is picked in (1.3.139). From memory only.
+     */
+    private static String reporterLanguage(MinecraftServer server, UUID reporter) {
+        ServerPlayer online = server.getPlayerList().getPlayer(reporter);
+        String code = online != null ? net.ledok.eden_ld.hub.lang.ServerLang.locale(online)
+                : net.ledok.eden_ld.hub.HubSettings.hubLanguage(server, reporter);
+        return code.toLowerCase(java.util.Locale.ROOT).startsWith("en") ? "en" : "uk";
+    }
+
+    /** Whether report {@code id} exists (a punishment's "#128"). */
+    public static boolean exists(MinecraftServer server, long id) {
+        return Reports.get(server).byId(id) != null;
+    }
+
+    /**
+     * The report a punishment of {@code punished} may name ({@code PunishStaff}'s client-sent {@code ref}): {@code id}
+     * when the admin may handle reports and the report is about that player (its target) or by them (its reporter),
+     * else -1 — so a punish form can't write into, or bump the edit lock of, an unrelated case.
+     */
+    public static long refFor(ServerPlayer admin, long id, UUID punished) {
+        if (id <= 0 || !mayHandle(admin)) {
+            return -1;
+        }
+        Report report = Reports.get(admin.server).byId(id);
+        return report != null && (punished.equals(report.target) || punished.equals(report.reporter)) ? id : -1;
+    }
+
+    /**
+     * A punishment issued or changed from report {@code id}'s player page (1.3.139, {@code PunishStaff}): a system line
+     * in its thread, {@code punish_issued|tempmute|Bob|1h} or {@code punish_changed|…} — staff only, like the promise
+     * and mail lines. The punishment itself is audited by PunishStaff. Nothing when the report is gone or its thread
+     * full.
+     */
+    public static void punishLine(ServerPlayer admin, long id, String line) {
+        punishLine(admin.server, admin.getGameProfile().getName(), id, line);
+    }
+
+    /** {@link #punishLine(ServerPlayer, long, String)} by name: the admin may have left (a Change verified later). */
+    public static void punishLine(MinecraftServer server, String name, long id, String line) {
+        Reports store = Reports.get(server);
+        Report report = store.byId(id);
+        if (report == null) {
+            return;
+        }
+        store.addBookkeeping(report, new Report.Message(System.currentTimeMillis(), name, Report.SYSTEM, line),
+                MAX_BOOKKEEPING);
+        touched(store, report, name);
     }
 
     private static CompoundTag message(Report.Message message) {
@@ -817,7 +925,7 @@ public final class ReportDesk {
     /** Actions that change a report, so the edit lock ({@code rev}) applies; a staff-only note never overwrites. */
     private static boolean locked(String action, CompoundTag args) {
         return switch (action) {
-            case "save", "assign", "handle", "reopen", "note" -> true;
+            case "save", "assign", "handle", "reopen", "note", "promise", "promise_done", "promise_remove" -> true;
             case "message" -> !args.getBoolean("note") || args.contains("status");
             default -> false;
         };
@@ -882,6 +990,39 @@ public final class ReportDesk {
                 yield Component.translatable("message.eden_ld.reports.saved", report.id);
             }
             case "message" -> message(admin, store, report, args, name);
+            case "promise" -> promise(admin, store, report, args, name);
+            case "promise_done" -> {
+                if (!report.openPromise()) {
+                    yield Component.translatable("message.eden_ld.reports.no_promise");
+                }
+                long now = System.currentTimeMillis();
+                store.promiseDone(report, now);
+                store.addBookkeeping(report, new Report.Message(now, name, Report.SYSTEM, "promise_done"), MAX_BOOKKEEPING);
+                touched(store, report, name);
+                StaffAudit.record(admin, "report.promise.done", report.reporter, "#" + report.id + ": " + report.promise.text);
+                yield null;
+            }
+            case "promise_remove" -> {
+                if (report.promise == null) {
+                    yield Component.translatable("message.eden_ld.reports.no_promise");
+                }
+                String was = report.promise.text;
+                long now = System.currentTimeMillis();
+                store.setPromise(report, null);
+                store.addBookkeeping(report, new Report.Message(now, name, Report.SYSTEM, "promise_removed"),
+                        MAX_BOOKKEEPING);
+                touched(store, report, name);
+                StaffAudit.record(admin, "report.promise.remove", report.reporter, "#" + report.id + ": " + was);
+                yield null;
+            }
+            // «Нагородити» (1.3.139): the window started a mail draft to the reporter; sent, it is linked here.
+            case "reward" -> {
+                if (!net.ledok.eden_ld.hub.mail.MailStaff.linkDraft(admin, args.getLong("draft"), report.id)) {
+                    yield Component.translatable("message.eden_ld.moderation.not_allowed");
+                }
+                StaffAudit.record(admin, "report.reward", report.reporter, "#" + report.id + " draft " + args.getLong("draft"));
+                yield null;
+            }
             case "assign" -> {
                 store.setAssignee(report, report.assignee.equals(name) ? "" : name);
                 touched(store, report, name);
@@ -948,7 +1089,7 @@ public final class ReportDesk {
             KEPT.add(admin.getUUID());
             return Component.translatable("message.eden_ld.reports.empty");
         }
-        if (report.messages.size() >= MAX_MESSAGES) {
+        if (report.conversationSize() >= MAX_MESSAGES) {
             KEPT.add(admin.getUUID());
             return Component.translatable("message.eden_ld.reports.thread_full");
         }
@@ -977,6 +1118,198 @@ public final class ReportDesk {
         }
         changed.accept(report.reporter);
         return withStatus ? Component.translatable("message.eden_ld.reports.saved", report.id) : null;
+    }
+
+    // ---------------------------------------------------------------- promises and linked mail (1.3.139)
+
+    /**
+     * Sets or edits the promise: {@code text} (may be empty: just the date) and {@code due} (epoch millis, the end of
+     * the promised day as the staff member's client counts it). Editing an open promise keeps who made it and its
+     * mail; a kept one is replaced by a new one.
+     */
+    @Nullable
+    private static Component promise(ServerPlayer admin, Reports store, Report report, CompoundTag args, String name) {
+        String text = ReportRules.clip(args.getString("text"), MAX_PROMISE);
+        long due = args.getLong("due");
+        long now = System.currentTimeMillis();
+        if (due < now - 24 * 3_600_000L || due > now + MAX_PROMISE_AHEAD_MILLIS) {
+            return Component.translatable("message.eden_ld.reports.promise_bad_date");
+        }
+        boolean edit = report.openPromise();
+        if (edit) {
+            Report.Promise promise = report.promise;
+            if (promise.text.equals(text) && promise.due == due) {
+                return null;
+            }
+            promise.text = text;
+            promise.due = due;
+            store.setPromise(report, promise);
+        } else {
+            store.setPromise(report, new Report.Promise(text, due, admin.getUUID(), name, now));
+        }
+        store.addBookkeeping(report, new Report.Message(now, name, Report.SYSTEM,
+                (edit ? "promise_edited|" : "promise_set|") + due), MAX_BOOKKEEPING);
+        touched(store, report, name);
+        StaffAudit.record(admin, edit ? "report.promise.edit" : "report.promise.set", report.reporter, "#" + report.id
+                + " due " + java.time.Instant.ofEpochMilli(due) + (text.isEmpty() ? "" : ": " + text));
+        return null;
+    }
+
+    /**
+     * A staff mail drafted from {@code reportId}'s «Нагородити» was sent ({@code MailStaff}): listed on the case, a
+     * system line in the thread, and an open promise without a mail takes it (its claim then keeps the promise). Only
+     * when the reporter is among the recipients: a draft readdressed to someone else isn't the report's reward.
+     */
+    public static void mailSent(ServerPlayer admin, long reportId, long mailId, boolean all, java.util.Set<UUID> players) {
+        Reports store = Reports.get(admin.server);
+        Report report = store.byId(reportId);
+        if (report == null) {
+            return;
+        }
+        if (!all && !players.contains(report.reporter)) {
+            EdenLD.LOGGER.info("[Reports] Mail #{} from #{}'s reward went to others, not linked", mailId, report.id);
+            return;
+        }
+        long now = System.currentTimeMillis();
+        String name = admin.getGameProfile().getName();
+        boolean promised = report.openPromise() && report.promise.mailId == 0;
+        store.addMail(report, new Report.LinkedMail(mailId, now, name));
+        store.addBookkeeping(report, new Report.Message(now, name, Report.SYSTEM, "mail_sent|" + mailId), MAX_BOOKKEEPING);
+        if (promised) {
+            store.addBookkeeping(report, new Report.Message(now, name, Report.SYSTEM, "promise_linked|" + mailId),
+                    MAX_BOOKKEEPING);
+        }
+        touched(store, report, name);
+        EdenLD.LOGGER.info("[Reports] {} sent mail #{} for #{}", name, mailId, report.id);
+        StaffAudit.record(admin, "report.mail", report.reporter, "#" + report.id + " mail #" + mailId
+                + (promised ? " (keeps the promise)" : ""));
+    }
+
+    /**
+     * The reporter opened or claimed mail (MailHub): when any of their reports has a linked mail not claimed yet, its
+     * state is asked of Economy_LD (off-thread) — a claimed promise mail keeps the promise.
+     */
+    public static void mailTouched(MinecraftServer server, UUID reporter) {
+        mailTouched(server, reporter, false);
+    }
+
+    /**
+     * The reporter claimed mail in the hub: asked at once, past the {@link #MAIL_TOUCH_MILLIS} pause (one per click
+     * already). A held-back look could come after the reporter deleted the claimed mail, which then reads as gone and
+     * the promise would never be kept.
+     */
+    public static void mailClaimed(MinecraftServer server, UUID reporter) {
+        mailTouched(server, reporter, true);
+    }
+
+    private static void mailTouched(MinecraftServer server, UUID reporter, boolean claimed) {
+        long now = System.currentTimeMillis();
+        Long last = MAIL_TOUCHED.get(reporter);
+        if (!claimed && last != null && now - last < MAIL_TOUCH_MILLIS) {
+            MAIL_TOUCH_DUE.add(reporter);
+            return;
+        }
+        MAIL_TOUCHED.put(reporter, now);
+        List<Long> ids = new ArrayList<>();
+        for (Report report : Reports.get(server).byReporter(reporter, MINE)) {
+            if (unsettled(report)) {
+                ids.add(report.id);
+            }
+        }
+        if (!ids.isEmpty()) {
+            refreshMails(server, reporter, ids);
+        }
+    }
+
+    /** Mail touches held back by {@link #MAIL_TOUCH_MILLIS}, run once their pause is over. */
+    private static void mailTouchesDue(MinecraftServer server) {
+        if (MAIL_TOUCH_DUE.isEmpty()) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        for (UUID reporter : List.copyOf(MAIL_TOUCH_DUE)) {
+            Long last = MAIL_TOUCHED.get(reporter);
+            if (last == null || now - last >= MAIL_TOUCH_MILLIS) {
+                MAIL_TOUCH_DUE.remove(reporter);
+                mailTouched(server, reporter);
+            }
+        }
+    }
+
+    /** A case shown to staff: its unsettled mail is asked about, at most every {@link #MAIL_CHECK_MILLIS}. */
+    private static void checkMails(MinecraftServer server, Report report) {
+        if (!unsettled(report)) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        Long last = MAIL_CHECKED.get(report.id);
+        if (last != null && now - last < MAIL_CHECK_MILLIS) {
+            return;
+        }
+        MAIL_CHECKED.put(report.id, now);
+        refreshMails(server, report.reporter, List.of(report.id));
+    }
+
+    /** Has a linked mail whose state can still change (not claimed, still in the mailbox). */
+    private static boolean unsettled(Report report) {
+        for (Report.LinkedMail mail : report.mails) {
+            if (!mail.claimed && !mail.gone) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Asks the reporter's mailbox (MailHub, off-thread) and stores what changed; the answer runs on the server thread. */
+    private static void refreshMails(MinecraftServer server, UUID reporter, List<Long> ids) {
+        net.ledok.eden_ld.hub.mail.MailHub.mailStates(server, reporter, states -> {
+            Reports store = Reports.get(server);
+            long now = System.currentTimeMillis();
+            for (long id : ids) {
+                Report report = store.byId(id);
+                if (report == null) {
+                    continue;
+                }
+                boolean changed = false;
+                List<Long> claimed = new ArrayList<>();
+                for (Report.LinkedMail mail : report.mails) {
+                    if (mail.claimed || mail.gone) {
+                        continue;
+                    }
+                    boolean[] state = states.get(mail.id);
+                    if (state == null) {
+                        mail.gone = true;
+                        changed = true;
+                        continue;
+                    }
+                    if (state[0] && !mail.read) {
+                        mail.read = true;
+                        changed = true;
+                    }
+                    if (state[1]) {
+                        mail.claimed = true;
+                        mail.read = true;
+                        changed = true;
+                        claimed.add(mail.id);
+                    }
+                }
+                if (!changed) {
+                    continue;
+                }
+                store.mailsChanged();
+                if (report.openPromise() && report.promise.mailId != 0 && claimed.contains(report.promise.mailId)) {
+                    // The reporter took the promised reward: the promise is kept.
+                    store.promiseDone(report, now);
+                    store.addBookkeeping(report, new Report.Message(now, "", Report.SYSTEM,
+                            "promise_done_auto|" + report.promise.mailId), MAX_BOOKKEEPING);
+                    touched(store, report, "");
+                    EdenLD.LOGGER.info("[Reports] #{}'s promise kept: mail #{} claimed", report.id, report.promise.mailId);
+                } else {
+                    // Only what Economy_LD said changed: no edit lock step, but staff see it.
+                    dirty(report.id, "");
+                }
+            }
+        });
     }
 
     /** The reporter's mail for a new status ({@code reply}: what staff wrote with it, or ""). */

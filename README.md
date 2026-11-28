@@ -1117,6 +1117,33 @@ the sections you may use:
     commands as you, so its permission nodes (`banhammer.punish.ban`, `banhammer.unpunish.unban`, …),
     protected players, duration limits, messages, warn actions and Discord webhooks all apply — you
     only get the buttons you may use, and its replies show in the window.
+    - **Rule ▾ / Preset ▾** (1.3.139, from [`moderation.json`](#moderation-presets-moderationjson)): **Rule** picks the
+      rule broken, and the reason is written as `[R2.1] text`; **Preset** (only that rule's presets once a rule is
+      picked) fills in the kind, the length, the reason (in your hub language) and its rule — nothing is applied until
+      **Apply**. There is no warn ladder and no step counting: the presets are only suggestions.
+    - **From a report**: a report's **Punish** opens the form *for that report* («For report #128», ✕ drops it): the
+      reason ends in ` #128`, and the punishment adds a staff-only line to the report's thread («Punishment from this
+      report: Mute for Bob (1h)»). A line under the reason shows it as it will be written. Another player clears it,
+      and the picked rule too (as does Apply). The server takes the report only from staff with
+      `eden_ld.admin.reports`, and only when the punished player is that report's target or reporter; otherwise the
+      punishment goes through without the `#128` and the thread line.
+    - **Change** (1.3.139), next to each active ban, IP ban, mute or warning you may both lift and issue: another
+      length (or permanent) and reason in a small dialog; empty reason keeps the old one. The server removes exactly
+      that punishment (not every one of its kind), issues the new one with BanHammer's command (so its nodes, limits
+      and messages apply) with the reason ending in «(змінено, було: мут 1h)» / "(changed, was: mute 1h)" (in your
+      language), and checks 3 s later that BanHammer has it. If not, the old one is put back as it was and you're told;
+      a lifted warning is not put back (BanHammer would run its warn actions again) and the notice says to issue it by
+      hand. Audited as `punish.change` (one entry, old and new) and, on failure, `punish.change.failed`; from a report
+      the thread gets «Punishment changed …». The dialog has its own **Silent** switch (starting as the form's) and its
+      own report — the `#128` already in the old reason (✕ drops it), never the form's — and shows the reason as it
+      will read; the form's rule isn't sent (a `[R2.1]` already in the old reason stays). One change per player at a
+      time, and while a change is being checked other punishments and lifts of that player from the window are
+      refused. The new punishment gets a second look 3 s later before the old one is put back (a slow BanHammer
+      database); `punish.change.failed` is written after the put-back and says whether it worked. The removal also
+      drops the punishment from BanHammer's local cache (`cachePunishmentsLocally`), so it stops being enforced at
+      once, and Eden's chat check rereads the mutes. If the server stops while a change is unchecked, it is checked
+      (and put back) during the stop; one still being removed gets `punish.change.unverified` to check by hand.
+    - **Kick** is off for offline players («Kick: unavailable — player offline»), and the server refuses it too.
   - **Unlocks** (`eden_ld.admin.themes` / `eden_ld.admin.backgrounds`): every hub theme and profile
     background with what the player has — open to them (free, by rule or group), unlocked for them
     (**Lock** takes it back), or locked (**Unlock**).
@@ -1150,14 +1177,31 @@ the sections you may use:
   name with no player link. Below scrolls the **conversation**: the player's text, the **Evidence** fold (where the
   reporter — and for a complaint the reported player — was, the time and Eden's version, for a complaint what the
   reporter's chat showed, and the mod's log), replies to the player and **private notes** (tinted, staff only), up
-  to 60 messages. Under it one composer with two modes: **Reply to player** (they see it in their tab and get Eden
-  mail; a few **Templates**) with **Send and save**, which sends the reply and the status picked next to it in one
+  to 60 messages (staff-only promise, mail and punishment lines don't count: a report keeps the latest 40 of those
+  besides). Under it one composer with two modes: **Reply to player** (they see it in their tab and get Eden
+  mail; **Template ▾**: the server's reply templates from [`moderation.json`](#moderation-presets-moderationjson) that
+  fit the report's kind, in the reporter's language — their hub language, else their game's while online, else
+  Ukrainian — with `{player}` `{target}` `{id}` `{staff}` filled in; the text goes after what you typed, never over
+  it, and a template with a status preselects it; without any, four built-in ones) with **Send and save**, which sends the reply and the status picked next to it in one
   step (one mail to the reporter; with nothing typed it saves the status only; a plain reply still takes a new
   report under review), or **Private note** (**Add note**). What you type is kept **per report** for the session
   (another case, a player page, an editor, closing the window); it clears only when the server confirms that very
   send. **Reward** (with `eden_ld.admin.mail`) opens the mail composer addressed to the reporter; **Open in editor**
   opens a suggestion in its mod's review screen, and Esc there comes back to the report. Every change is logged
   with who made it, and the reporter hears about a new status or reply by mail.
+  - **Promised** (1.3.139): **Promise…** opens a small form under the header: what was promised (optional) and by
+    when (1 / 3 / 7 days, or a typed date such as `30.11`). The header then shows «Обіцяно до 30.11 / Promised by
+    Nov 30» (amber; red once the day has passed; green once kept) with **Done**, **Edit** and **Remove**, and the
+    queue marks the report with ⏳ (red when overdue). Setting, changing, keeping and removing a promise each add a
+    system line to the thread (staff only: the reporter's tab never shows promise or mail lines), raise the
+    revision, and go to the staff audit (`report.promise.set|edit|done|remove`). Choosing **Accepted** or
+    **Rejected** for a report with an open promise asks «close anyway?» first. Old reports simply have none.
+  - **Reward ↔ mail** (1.3.139): a mail sent from **Reward** stays linked to its report (if the reporter is still a
+    recipient): the thread gets «✉ Mail #57 sent», the case lists it with sent / read / claimed (asked of Economy_LD
+    off the server thread when the case is opened, at most every 30 s, and when the reporter opens or claims mail),
+    the mail log's audience says `· report #128`, and the audit has `report.reward` and `report.mail`. An open
+    promise without a mail takes the first one sent; when the player **claims** it, the promise is marked kept on
+    its own (a mail with nothing to claim, text only, needs **Done** by hand).
   - **No overwrites**: every report has a revision number, raised by each change (staff or the reporter). A save
     made on an older one is refused — "#128 was changed by Evora first: reloaded" — with the fresh report shown, a
     line under the composer naming who changed it, and your typed reply and picked status kept, so you check and try
@@ -1232,8 +1276,56 @@ the sections you may use:
   needs, to `eden_ld-commands.md` (`eden_ld.admin.commands`); and the **op-only commands**
   (`eden_ld.admin.commands`) — pick commands to keep for ops whatever their mod allows; saved to
   `commands.json` and applied at once.
+- **Staff log** (1.3.139, «Журнал дій»; last in the Server group): the staff audit, newest first, 50 a page.
+  Everyone who can open the window sees **their own** actions; `eden_ld.admin.audit` (in `eden_ld.admin.*`) sees
+  **everyone's** and gets a **Who** menu. The server decides whose rows go out, whatever the window asks. Filters:
+  section (punish, reports, teleport, views, mail, guilds, parties, polls, activities, dailies, emojis, unlocks,
+  server), player (name part or UUID, sent a moment after the last key), **Views only** (`inv.view`, `echest.view`,
+  `deaths.view`, `playtime.view`). By default it pages through the **newest 2000 actions** kept in memory (this run
+  plus what was read back from this and last month's files at start); **This and last month** searches those two
+  files instead, off the server thread (the newest 5000 matches; kept a minute per staff member for paging). Older
+  months are only on disk in `eden_ld_staff_audit/`. Each row: local time, staff member, section, action, the player
+  (or report) and the detail; long text is cut, the tooltip has all of it. Clicking a row about a report opens that
+  report, any other row with a player opens their page; «← Журнал дій» comes back with the filters and page kept.
+  Since 1.3.139 each audit line also stores the target's name as it was then (`target_name`), so offline and renamed
+  players read well; older lines show the current name. Reading the log isn't itself audited.
 
 The inventory key doesn't close the window (it isn't an inventory); Esc does.
+
+#### Moderation presets (`moderation.json`)
+
+`config/eden_ld/moderation.json` (1.3.139) holds the server's **rules**, **punish presets** and **reply templates**
+for the Moderation window. On first start Eden writes an example (the same as
+[`docs/moderation.example.json`](docs/moderation.example.json)) with a few Fallen Eden-style entries: replace them with
+the server's real rules. No restart or `/reload` is needed: when staff open the punish form or a report, the server
+checks the file's date (at most every 5 s, off the server thread) and reads it again if it changed; open windows ask
+again at most once a minute. A broken entry is skipped and named in the server log; a file that isn't valid JSON keeps
+the last good config (logged). Keys starting with `_` are ignored.
+
+```json
+{
+  "rules":   [{"tag": "R2.1", "name": {"uk": "Флуд і спам", "en": "Flood and spam"}}],
+  "presets": [{"rule": "R2.1", "kind": "tempmute", "duration": "1h",
+               "reason": {"uk": "Флуд у глобальному чаті", "en": "Flooding the global chat"}}],
+  "replies": [{"id": "more_info", "title": {"uk": "Потрібні деталі", "en": "More details"},
+               "text": {"uk": "Привіт, {player}! Розкажіть детальніше… — {staff}",
+                        "en": "Hi {player}! Could you tell us more… — {staff}"},
+               "kinds": ["bug", "complaint"], "status": "reviewing"}]
+}
+```
+
+- **rules** (at most 100): `tag` (letters, digits, `.` `_` `-`, at most 12; unique) and `name` in `uk` / `en` (at most 60 characters).
+- **presets** (at most 200): `rule` (optional, one of the tags), `kind` — `mute`, `tempmute`, `warn`, `tempwarn`,
+  `ban`, `tempban` or `kick` — `duration` for the temp kinds (BanHammer's form: `30m`, `1h`, `7d`, `2d12h`), `reason`
+  in `uk` / `en` (at most 180 characters). No ladder, no step counting.
+- **replies** (at most 200): `id` (unique), `title` and `text` in `uk` / `en` (text at most 500), placeholders
+  `{player}` (the reporter), `{target}` (a complaint's player), `{id}` (the report number), `{staff}` (who sends it);
+  `kinds` (optional) — `bug`, `complaint`, `idea`, `other`, `mod` (reports and suggestions from other mods) or a full
+  category id; `status` (optional) — `new`, `reviewing`, `accepted` or `rejected`, preselected next to **Send and save**.
+- A text given as one plain string is used for both languages; a missing language takes the other's.
+
+Staff get it through the window's usual admin request (area `moderation_config`) — anyone with a BanHammer command or
+`eden_ld.admin.reports`. It only fills the forms: every punishment still runs BanHammer's command as the staff member.
 
 ### Profile
 
@@ -1948,7 +2040,8 @@ encodes level.dat's world generator and dimension settings once per server start
 Everything Eden_LD reads lives in **`config/eden_ld/`**, **one file per section**:
 `minestar.json`, `liquid_mana.json`, `flight.json`, `hub.json`, `combat.json`, `dailies.json`,
 `guilds.json`, `activities.json`, `chat.json`, `chat_system_only.json`, `tab_list.json`, `profile.json`,
-`commands.json`, `saving.json` — plus `emoji.json`, `dimensions.json` (each dimension's own gamerules, PvP mode, difficulty and border, see
+`commands.json`, `saving.json` — plus `moderation.json` (rules, punish presets and reply templates, see
+[Moderation presets](#moderation-presets-moderationjson); read on its own, not part of the defaults below), `emoji.json`, `dimensions.json` (each dimension's own gamerules, PvP mode, difficulty and border, see
 [World rules](#world-rules)) and the `daily_quests/`, `guild_quests/` and `lang/` folders.
 Missing files and settings are created with their defaults on launch (new settings appear by
 themselves after an update). A file that can't be read (a syntax or type error) runs on its defaults, says so in the

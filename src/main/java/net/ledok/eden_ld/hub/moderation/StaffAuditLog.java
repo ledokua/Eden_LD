@@ -21,8 +21,16 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.function.Predicate;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * The plain-Java half of {@link StaffAudit}: one entry, its JSONL line, the monthly file names, appending and reading
@@ -32,8 +40,12 @@ import java.util.UUID;
  * with line breaks never splits a line):
  * <pre>{"time":1795861800000,"at":"2026-11-28T10:30:00Z","staff":"…uuid…","staff_name":"LeDok",
  * "action":"tp.report","target":"…uuid…","detail":"#128 reporter"}</pre>
- * {@code target} is left out when there is none. {@code at} is only for people reading the file; {@code time} is what
- * is parsed back. Unknown keys are ignored, so later phases may add fields.
+ * {@code target} is left out when there is none. {@code target_name} (1.3.139) is the target's name when it was
+ * recorded, so the Staff log reads well for offline players; it is left out when unknown, and lines written before it
+ * read back with an empty one. {@code at} is only for people reading the file; {@code time} is what is parsed back.
+ * Unknown keys are ignored, so later phases may add fields.
+ * <p>
+ * The Staff log section's filters ({@link Filter}, {@link #section}) live here too, so they are tested the same way.
  */
 public final class StaffAuditLog {
 
@@ -47,12 +59,85 @@ public final class StaffAuditLog {
 
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
 
-    /** One audited staff action. {@code staff} is the nil UUID for the console. */
-    public record Entry(long time, UUID staff, String staffName, String action, @Nullable UUID target, String detail) {
+    /** A target name longer than this is cut (player names are 16). */
+    public static final int MAX_TARGET_NAME = 64;
+
+    /**
+     * The view actions (plan 2a decision 8: a look at a player's private data), the Staff log's "views only" filter.
+     * Any later action ending in {@code .view} counts too ({@link #isView}).
+     */
+    public static final Set<String> VIEW_ACTIONS = Set.of("inv.view", "echest.view", "deaths.view", "playtime.view");
+
+    /**
+     * The Staff log's section filter, in menu order: an action's first part ({@code punish.tempban} → punish), with
+     * {@code unlock.*} and {@code lock.*} as one "unlocks" and every view action as "view" ({@link #section}).
+     */
+    public static final List<String> SECTIONS = List.of("punish", "report", "tp", "view", "mail", "guild", "party",
+            "poll", "activity", "dailies", "emojis", "unlocks", "server");
+
+    private static final Pattern REPORT_ID = Pattern.compile("#(\\d{1,18})");
+
+    /**
+     * One audited staff action. {@code staff} is the nil UUID for the console; {@code targetName} is "" when unknown
+     * (or for lines written before 1.3.139).
+     */
+    public record Entry(long time, UUID staff, String staffName, String action, @Nullable UUID target,
+                        String targetName, String detail) {
         public Entry {
             staffName = staffName == null ? "" : staffName;
             action = clip(action == null ? "" : action, MAX_ACTION);
+            targetName = target == null || targetName == null ? "" : clip(targetName, MAX_TARGET_NAME);
             detail = clip(detail == null ? "" : detail, MAX_DETAIL);
+        }
+
+        /** Without a target name (unknown). */
+        public Entry(long time, UUID staff, String staffName, String action, @Nullable UUID target, String detail) {
+            this(time, staff, staffName, action, target, "", detail);
+        }
+    }
+
+    /**
+     * A Staff log filter: {@code staff} only that staff member's entries (null: everyone's — the caller decides who may
+     * ask for that), {@code section} one of {@link #SECTIONS} ("" any), {@code player} a target's name part or uuid
+     * ("" any), {@code viewsOnly} only {@link #isView view} actions.
+     */
+    public record Filter(@Nullable UUID staff, String section, String player, boolean viewsOnly) {
+        public Filter {
+            section = section == null ? "" : section;
+            player = player == null ? "" : player.strip().toLowerCase(Locale.ROOT);
+        }
+
+        /**
+         * Whether the entry passes. {@code names} gives a target's current name for entries recorded without one
+         * (any thread; null when unknown).
+         */
+        public boolean matches(Entry entry, Function<UUID, String> names) {
+            if (staff != null && !staff.equals(entry.staff())) {
+                return false;
+            }
+            if (viewsOnly && !isView(entry.action())) {
+                return false;
+            }
+            // Qualified: the record's own section() accessor would hide the static method.
+            if (!section.isEmpty() && !section.equals(StaffAuditLog.section(entry.action()))) {
+                return false;
+            }
+            if (player.isEmpty()) {
+                return true;
+            }
+            UUID target = entry.target();
+            if (target == null) {
+                return false;
+            }
+            if (target.toString().equals(player)) {
+                return true;
+            }
+            String name = entry.targetName();
+            if (name.isEmpty()) {
+                String current = names.apply(target);
+                name = current == null ? "" : current;
+            }
+            return name.toLowerCase(Locale.ROOT).contains(player);
         }
     }
 
@@ -96,6 +181,40 @@ public final class StaffAuditLog {
         return ring.size();
     }
 
+    /** Every entry that passes {@code keep}, newest first (the whole ring: 2000 rows at most). */
+    public synchronized List<Entry> matching(Predicate<Entry> keep) {
+        List<Entry> out = new ArrayList<>();
+        Iterator<Entry> it = ring.descendingIterator();
+        while (it.hasNext()) {
+            Entry entry = it.next();
+            if (keep.test(entry)) {
+                out.add(entry);
+            }
+        }
+        return out;
+    }
+
+    /** The oldest entry's time, or 0 when the ring is empty: how far back the ring reaches. */
+    public synchronized long oldestTime() {
+        return ring.isEmpty() ? 0 : ring.peekFirst().time();
+    }
+
+    /** Whether the ring is full, so older entries exist only in the files. */
+    public synchronized boolean full() {
+        return ring.size() >= capacity;
+    }
+
+    /** Every staff member in the ring with their newest name, newest first (the Staff log's "who" menu). */
+    public synchronized Map<UUID, String> staffNames() {
+        Map<UUID, String> out = new LinkedHashMap<>();
+        Iterator<Entry> it = ring.descendingIterator();
+        while (it.hasNext()) {
+            Entry entry = it.next();
+            out.putIfAbsent(entry.staff(), entry.staffName());
+        }
+        return out;
+    }
+
     /** Up to {@code limit} entries, newest first; only {@code staff}'s when it isn't null (staff see their own). */
     public synchronized List<Entry> recent(@Nullable UUID staff, int limit) {
         List<Entry> out = new ArrayList<>();
@@ -120,6 +239,9 @@ public final class StaffAuditLog {
         json.addProperty("action", entry.action());
         if (entry.target() != null) {
             json.addProperty("target", entry.target().toString());
+            if (!entry.targetName().isEmpty()) {
+                json.addProperty("target_name", entry.targetName());
+            }
         }
         json.addProperty("detail", entry.detail());
         return GSON.toJson(json);
@@ -145,6 +267,8 @@ public final class StaffAuditLog {
             return new Entry(json.get("time").getAsLong(), UUID.fromString(json.get("staff").getAsString()),
                     json.has("staff_name") ? json.get("staff_name").getAsString() : "",
                     json.get("action").getAsString(), target,
+                    json.has("target_name") && !json.get("target_name").isJsonNull()
+                            ? json.get("target_name").getAsString() : "",
                     json.has("detail") ? json.get("detail").getAsString() : "");
         } catch (RuntimeException e) {
             return null;
@@ -236,11 +360,58 @@ public final class StaffAuditLog {
         }
     }
 
+    // ---------------------------------------------------------------- sections and links
+
+    /** The action's Staff log section: its first part, {@code unlock}/{@code lock} as "unlocks", views as "view". */
+    public static String section(String action) {
+        if (isView(action)) {
+            return "view";
+        }
+        int dot = action.indexOf('.');
+        String head = dot < 0 ? action : action.substring(0, dot);
+        return switch (head) {
+            case "unlock", "lock" -> "unlocks";
+            default -> head;
+        };
+    }
+
+    /** Whether the action is a look at a player's private data (an inventory, deaths, hidden playtime). */
+    public static boolean isView(String action) {
+        return VIEW_ACTIONS.contains(action) || action.endsWith(".view");
+    }
+
+    /**
+     * The report an entry is about ({@code report.*} and {@code tp.report} details start with {@code #id}), or -1.
+     */
+    public static long reportId(Entry entry) {
+        String action = entry.action();
+        if (!action.startsWith("report.") && !action.equals("tp.report")) {
+            return -1;
+        }
+        Matcher matcher = REPORT_ID.matcher(entry.detail());
+        if (!matcher.find()) {
+            return -1;
+        }
+        try {
+            return Long.parseLong(matcher.group(1));
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
     /**
      * The newest {@code max} entries of this month's and last month's files, oldest first (what the ring starts with).
      * Broken lines are skipped; a missing file is empty.
      */
     public static List<Entry> tail(Path folder, long now, int max) throws IOException {
+        return scan(folder, now, entry -> true, max);
+    }
+
+    /**
+     * As {@link #tail}, keeping only the entries that pass {@code keep}: the newest {@code max} of them, oldest first
+     * (the Staff log's month search). Streamed, so only the kept window is ever in memory.
+     */
+    public static List<Entry> scan(Path folder, long now, Predicate<Entry> keep, int max) throws IOException {
         YearMonth month = YearMonth.from(Instant.ofEpochMilli(now).atZone(ZoneOffset.UTC));
         // Streamed with a bounded window: a busy month's file is never held in memory whole.
         ArrayDeque<Entry> out = new ArrayDeque<>();
@@ -253,7 +424,7 @@ public final class StaffAuditLog {
                 String line;
                 while ((line = in.readLine()) != null) {
                     Entry entry = parse(line);
-                    if (entry != null) {
+                    if (entry != null && keep.test(entry)) {
                         out.addLast(entry);
                         if (out.size() > max) {
                             out.removeFirst();

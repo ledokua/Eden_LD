@@ -81,8 +81,16 @@ public final class EdenPermissions {
      */
     public static final String TELEPORT = "eden_ld.admin.teleport";
 
+    /**
+     * The staff audit for everyone (1.3.139, moderation plan 2a decision 8): Moderation → Staff log shows every staff
+     * member's entries and lets the reader pick whose. Without it the section shows only one's own entries (any staff
+     * member who can open the window has it). Checked on the server for every Staff log request. Alone it opens the
+     * Moderation window on that section (an auditor needs nothing else).
+     */
+    public static final String AUDIT = "eden_ld.admin.audit";
+
     private static final List<String> ALL = List.of(THEMES, BACKGROUNDS, EMOJIS, GUILDS, PARTIES, DUNGEONS, DAILIES, COMMANDS, MAIL,
-            MAIL_LOG, PUNISH_LOG, NEWS, WORLD, TUTORIAL, REPORTS, GUILD_CHAT, POLL, TITLES, TELEPORT);
+            MAIL_LOG, PUNISH_LOG, NEWS, WORLD, TUTORIAL, REPORTS, GUILD_CHAT, POLL, TITLES, TELEPORT, AUDIT);
 
     /** Which nodes each online player had when their command list was last sent (bit per {@link #ALL} entry). */
     private static final Map<UUID, Integer> SENT = new ConcurrentHashMap<>();
@@ -96,6 +104,14 @@ public final class EdenPermissions {
      */
     public static boolean mayTeleport(ServerPlayer player) {
         return LuckPermsCompat.hasPermission(player, TELEPORT);
+    }
+
+    /**
+     * Whether the player may read every staff member's Staff log entries ({@link #AUDIT}: the node when set, else op
+     * level 2). Without it the server answers with their own entries only.
+     */
+    public static boolean mayAuditAll(ServerPlayer player) {
+        return LuckPermsCompat.hasPermission(player, AUDIT);
     }
 
     /** A command's {@code requires}: the node, else op level 2. */

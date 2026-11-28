@@ -1,0 +1,62 @@
+{
+  "_help": [
+    "Eden_LD moderation presets (config/eden_ld/moderation.json). Edited while the server runs: Eden reads it again when the file changes (checked when staff open the Moderation window's punish form or a report, at most every 5 s).",
+    "rules: the server's rule tags. A punishment's reason becomes \"[R2.1] text\". tag: letters, digits, . _ - (at most 12); name: {uk, en}.",
+    "presets: punish presets for the Players page's Preset menu. rule: a rule tag (optional); kind: mute, tempmute, warn, tempwarn, ban, tempban or kick; duration: BanHammer's form (30m, 1h, 7d, 2d12h), needed by the temp kinds; reason: {uk, en}. Presets only fill the form: the staff member still picks Apply, and BanHammer's own nodes and limits apply.",
+    "replies: reply templates for a report's composer. id: unique; title and text: {uk, en} (the text is picked by the reporter's language, uk when unknown); placeholders {player} (the reporter), {target} (a complaint's player), {id} (the report number), {staff} (who sends it). kinds (optional): only for these report kinds: bug, complaint, idea, other, mod (reports and suggestions from other mods), or a full category id. status (optional): the status the composer preselects: new, reviewing, accepted or rejected.",
+    "Every key starting with _ is ignored. A broken entry is skipped and named in the server log; a broken file keeps the last good one. These entries are examples: replace them with the server's real rules."
+  ],
+  "rules": [
+    {"tag": "R1.1", "name": {"uk": "Образи та токсичність", "en": "Insults and toxicity"}},
+    {"tag": "R2.1", "name": {"uk": "Флуд і спам", "en": "Flood and spam"}},
+    {"tag": "R2.2", "name": {"uk": "Реклама", "en": "Advertising"}},
+    {"tag": "R3.1", "name": {"uk": "Чити та X-ray", "en": "Cheats and X-ray"}},
+    {"tag": "R3.2", "name": {"uk": "Дюпи та експлойти", "en": "Dupes and exploits"}},
+    {"tag": "R4.1", "name": {"uk": "Гриф і крадіжки", "en": "Griefing and theft"}}
+  ],
+  "presets": [
+    {"rule": "R1.1", "kind": "warn", "reason": {"uk": "Образи в чаті", "en": "Insults in chat"}},
+    {"rule": "R1.1", "kind": "tempmute", "duration": "1d", "reason": {"uk": "Повторні образи в чаті", "en": "Repeated insults in chat"}},
+    {"rule": "R2.1", "kind": "tempmute", "duration": "1h", "reason": {"uk": "Флуд у глобальному чаті", "en": "Flooding the global chat"}},
+    {"rule": "R2.2", "kind": "tempmute", "duration": "7d", "reason": {"uk": "Реклама інших серверів", "en": "Advertising other servers"}},
+    {"rule": "R3.1", "kind": "tempban", "duration": "30d", "reason": {"uk": "Використання читів", "en": "Using cheats"}},
+    {"rule": "R3.2", "kind": "tempban", "duration": "7d", "reason": {"uk": "Дюп предметів", "en": "Duplicating items"}},
+    {"rule": "R4.1", "kind": "tempban", "duration": "3d", "reason": {"uk": "Гриф чужих будівель", "en": "Griefing other players' builds"}}
+  ],
+  "replies": [
+    {
+      "id": "thanks_bug",
+      "title": {"uk": "Дякуємо: виправимо", "en": "Thanks: we'll fix it"},
+      "text": {"uk": "Дякуємо, {player}! Баг #{id} підтверджено, виправлення буде після найближчого рестарту. — {staff}", "en": "Thanks, {player}! Bug #{id} is confirmed; the fix comes with the next restart. — {staff}"},
+      "kinds": ["bug"],
+      "status": "accepted"
+    },
+    {
+      "id": "more_info",
+      "title": {"uk": "Потрібні деталі", "en": "More details"},
+      "text": {"uk": "Привіт, {player}! Розкажіть, будь ласка, детальніше: де саме і що ви робили перед цим? — {staff}", "en": "Hi {player}! Could you tell us more: where exactly, and what did you do right before it? — {staff}"},
+      "status": "reviewing"
+    },
+    {
+      "id": "complaint_punished",
+      "title": {"uk": "Скаргу розглянуто: покарано", "en": "Complaint handled: punished"},
+      "text": {"uk": "Дякуємо за скаргу, {player}. Гравця {target} покарано за правилами сервера. — {staff}", "en": "Thanks for the complaint, {player}. {target} was punished under the server rules. — {staff}"},
+      "kinds": ["complaint"],
+      "status": "accepted"
+    },
+    {
+      "id": "complaint_no_proof",
+      "title": {"uk": "Скарга: недостатньо доказів", "en": "Complaint: not enough proof"},
+      "text": {"uk": "Дякуємо, {player}. За скаргою #{id} ми не знайшли порушення. Якщо маєте скріншоти чи відео, надішліть їх у цій розмові. — {staff}", "en": "Thanks, {player}. We found no rule break in complaint #{id}. If you have screenshots or a video, send them in this conversation. — {staff}"},
+      "kinds": ["complaint"],
+      "status": "rejected"
+    },
+    {
+      "id": "idea_noted",
+      "title": {"uk": "Ідею записано", "en": "Idea noted"},
+      "text": {"uk": "Дякуємо за ідею, {player}! Ми записали її й обговоримо в команді. — {staff}", "en": "Thanks for the idea, {player}! We wrote it down and will talk it over as a team. — {staff}"},
+      "kinds": ["idea"],
+      "status": "accepted"
+    }
+  ]
+}

@@ -158,4 +158,90 @@ class StaffAuditLogTest {
         assertEquals(10, StaffAuditLog.tail(folder, NOV, 100).size());
         assertTrue(StaffAuditLog.tail(folder.resolve("missing"), NOV, 10).isEmpty());
     }
+
+    @Test
+    void targetNameRoundTripsAndOldLinesReadEmpty() {
+        StaffAuditLog.Entry entry = new StaffAuditLog.Entry(NOV, STAFF, "LeDok", "punish.mute", TARGET, "Bob", "spam");
+        String line = StaffAuditLog.toLine(entry);
+        assertTrue(line.contains("\"target_name\":\"Bob\""), line);
+        assertEquals(entry, StaffAuditLog.parse(line));
+        // A 1.3.138 line (no target_name) reads back with an empty one.
+        StaffAuditLog.Entry old = StaffAuditLog.parse("{\"time\":1,\"staff\":\"" + STAFF + "\",\"action\":\"tp.player\","
+                + "\"target\":\"" + TARGET + "\",\"detail\":\"x\"}");
+        assertNotNull(old);
+        assertEquals("", old.targetName());
+        // No target: no name either.
+        assertEquals("", new StaffAuditLog.Entry(NOV, STAFF, "LeDok", "poll.start", null, "Bob", "").targetName());
+    }
+
+    @Test
+    void sectionsAndViews() {
+        assertEquals("punish", StaffAuditLog.section("punish.tempban"));
+        assertEquals("unlocks", StaffAuditLog.section("unlock.theme"));
+        assertEquals("unlocks", StaffAuditLog.section("lock.background"));
+        assertEquals("view", StaffAuditLog.section("inv.view"));
+        assertEquals("view", StaffAuditLog.section("playtime.view"));
+        assertEquals("tp", StaffAuditLog.section("tp.report"));
+        assertEquals("server", StaffAuditLog.section("server"));
+        assertTrue(StaffAuditLog.isView("deaths.view"));
+        assertFalse(StaffAuditLog.isView("report.save"));
+    }
+
+    @Test
+    void reportIds() {
+        assertEquals(128, StaffAuditLog.reportId(new StaffAuditLog.Entry(NOV, STAFF, "", "report.save", TARGET,
+                "#128 status 2")));
+        assertEquals(7, StaffAuditLog.reportId(new StaffAuditLog.Entry(NOV, STAFF, "", "tp.report", TARGET,
+                "#7 reporter")));
+        assertEquals(-1, StaffAuditLog.reportId(new StaffAuditLog.Entry(NOV, STAFF, "", "mail.send", TARGET, "#12 to Bob")));
+        assertEquals(-1, StaffAuditLog.reportId(new StaffAuditLog.Entry(NOV, STAFF, "", "report.note", TARGET, "no id")));
+    }
+
+    @Test
+    void filterByStaffSectionPlayerAndViews() {
+        StaffAuditLog.Entry mute = new StaffAuditLog.Entry(NOV, STAFF, "A", "punish.mute", TARGET, "Bob", "");
+        StaffAuditLog.Entry view = new StaffAuditLog.Entry(NOV, OTHER, "B", "inv.view", TARGET, "", "");
+        StaffAuditLog.Entry poll = new StaffAuditLog.Entry(NOV, STAFF, "A", "poll.start", null, "");
+        java.util.function.Function<UUID, String> names = uuid -> TARGET.equals(uuid) ? "Bobby" : null;
+
+        assertTrue(new StaffAuditLog.Filter(null, "", "", false).matches(poll, names));
+        assertTrue(new StaffAuditLog.Filter(STAFF, "", "", false).matches(mute, names));
+        assertFalse(new StaffAuditLog.Filter(STAFF, "", "", false).matches(view, names));
+        assertTrue(new StaffAuditLog.Filter(null, "punish", "", false).matches(mute, names));
+        assertFalse(new StaffAuditLog.Filter(null, "punish", "", false).matches(view, names));
+        assertTrue(new StaffAuditLog.Filter(null, "", "", true).matches(view, names));
+        assertFalse(new StaffAuditLog.Filter(null, "", "", true).matches(mute, names));
+        // By the stored name, by the current name when none was stored, by uuid; never for entries without a target.
+        assertTrue(new StaffAuditLog.Filter(null, "", " bO ", false).matches(mute, names));
+        assertTrue(new StaffAuditLog.Filter(null, "", "bobby", false).matches(view, names));
+        assertFalse(new StaffAuditLog.Filter(null, "", "bobby", false).matches(mute, names));
+        assertTrue(new StaffAuditLog.Filter(null, "", TARGET.toString().toUpperCase(), false).matches(mute, names));
+        assertFalse(new StaffAuditLog.Filter(null, "", "bob", false).matches(poll, names));
+    }
+
+    @Test
+    void ringMatchingStaffNamesAndReach() {
+        StaffAuditLog ring = new StaffAuditLog(3);
+        assertEquals(0, ring.oldestTime());
+        ring.add(new StaffAuditLog.Entry(1, STAFF, "Old", "a", null, ""));
+        ring.add(new StaffAuditLog.Entry(2, OTHER, "B", "b", null, ""));
+        ring.add(new StaffAuditLog.Entry(3, STAFF, "New", "c", null, ""));
+        assertTrue(ring.full());
+        assertEquals(1, ring.oldestTime());
+        assertEquals(List.of("c", "a"), ring.matching(e -> e.staff().equals(STAFF)).stream()
+                .map(StaffAuditLog.Entry::action).toList());
+        assertEquals(List.of(STAFF, OTHER), List.copyOf(ring.staffNames().keySet()));
+        assertEquals("New", ring.staffNames().get(STAFF));
+    }
+
+    @Test
+    void scanKeepsTheNewestMatches() throws IOException {
+        List<StaffAuditLog.Entry> entries = new ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            entries.add(entry(NOV + i, i % 2 == 0 ? STAFF : OTHER, "x" + i));
+        }
+        StaffAuditLog.append(folder, entries);
+        assertEquals(List.of("x2", "x4"), StaffAuditLog.scan(folder, NOV, e -> e.staff().equals(STAFF), 2).stream()
+                .map(StaffAuditLog.Entry::action).toList());
+    }
 }

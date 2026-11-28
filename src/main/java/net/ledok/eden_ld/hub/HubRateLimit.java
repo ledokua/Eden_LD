@@ -75,6 +75,12 @@ public final class HubRateLimit {
      * keeps what it shows; a refused button says "slow down").
      */
     public static final HubRateLimit STAFF_PLAYER = new HubRateLimit(8, 2.0);
+    /**
+     * Moderation → Staff log requests (1.3.139): each one filters the 2000-row audit ring, and a month search reads the
+     * audit files off-thread. A burst of 8, then 3 a second: paging and changing filters by hand is never refused. Over
+     * it the request is dropped with "slow down" (the section keeps the page it shows).
+     */
+    public static final HubRateLimit STAFF_LOG = new HubRateLimit(8, 3.0);
 
     /** A refused player hears about it at most this often, so the refusal itself isn't a packet amplifier. */
     private static final long WARN_GAP_MS = 1_000;

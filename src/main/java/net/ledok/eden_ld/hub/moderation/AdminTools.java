@@ -62,6 +62,8 @@ public final class AdminTools {
         GuildDesk.initialize();
         PlayerSummary.initialize();
         StaffAudit.initialize();
+        StaffLogDesk.initialize();
+        ModerationConfig.initialize();
     }
 
     private static boolean may(ServerPlayer admin, String node) {
@@ -82,6 +84,12 @@ public final class AdminTools {
             case POLL -> may(admin, EdenPermissions.POLL);
             // The player page's summary and buttons (1.3.138): each button checks its own right too.
             case PlayerSummary.INFO, PlayerSummary.ACTIONS -> PlayerSummary.mayView(admin);
+            // The Staff log (1.3.139): anyone in the window; StaffLogDesk decides whose entries.
+            case StaffLogDesk.AREA -> StaffLogDesk.mayView(admin);
+            // Rules, punish presets and reply templates (1.3.139, config/eden_ld/moderation.json).
+            case ModerationConfig.AREA -> ModerationConfig.mayView(admin);
+            // The punish form with a rule and a report ref, and Change (1.3.139): each checks its BanHammer commands.
+            case PunishStaff.AREA -> PunishStaff.mayAct(admin);
             default -> false;
         };
     }
@@ -95,6 +103,16 @@ public final class AdminTools {
         if (PlayerSummary.INFO.equals(area)) {
             // Gathered off the server thread; PlayerSummary sends the answer itself.
             PlayerSummary.send(admin, target);
+            return;
+        }
+        if (StaffLogDesk.AREA.equals(area)) {
+            // Filtered (or searched off the server thread) and answered there.
+            StaffLogDesk.request(admin);
+            return;
+        }
+        if (ModerationConfig.AREA.equals(area)) {
+            // Checked for changes off the server thread when due; ModerationConfig answers.
+            ModerationConfig.request(admin);
             return;
         }
         MinecraftServer server = admin.server;
@@ -341,6 +359,16 @@ public final class AdminTools {
         if (PlayerSummary.ACTIONS.equals(area)) {
             // The player page's buttons (TP, InvView, DeathsHelper): checked, audited and answered there; nothing to resend.
             PlayerSummary.act(admin, action.action(), action.target());
+            return;
+        }
+        if (StaffLogDesk.AREA.equals(area)) {
+            // A Staff log query (filters, page): read-only, answered there.
+            StaffLogDesk.act(admin, action.action(), action.args());
+            return;
+        }
+        if (PunishStaff.AREA.equals(area)) {
+            // Punish (with a rule and a report) and Change: checked, audited and answered there.
+            PunishStaff.adminAct(admin, action.action(), action.target(), action.args());
             return;
         }
         MinecraftServer server = admin.server;

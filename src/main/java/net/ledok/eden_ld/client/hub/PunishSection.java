@@ -15,6 +15,7 @@ import net.ledok.vectorlib.client.canvas.layout.Insets;
 import net.ledok.vectorlib.client.canvas.layout.Justify;
 import net.ledok.vectorlib.client.canvas.layout.Sizing;
 import net.ledok.vectorlib.client.canvas.widget.Button;
+import net.ledok.vectorlib.client.canvas.widget.Dropdown;
 import net.ledok.vectorlib.client.canvas.widget.Modal;
 import net.ledok.vectorlib.client.canvas.widget.ScrollPanel;
 import net.ledok.vectorlib.client.canvas.widget.TextField;
@@ -93,6 +94,10 @@ final class PunishSection {
     private String duration = "";
     private String reason = "";
     private boolean silent;
+    /** The rule picked for the reason ("[R2.1] text"), or "" (1.3.139, {@code moderation.json}). */
+    private String rule = "";
+    /** The report the form was opened from ("#128" in the reason, a line in its thread), or -1. */
+    private long reportRef = -1;
 
     @Nullable
     private Flex resultsBox;
@@ -197,12 +202,37 @@ final class PunishSection {
         screen.relayout();
     }
 
+    /** The form now punishes for report {@code id} (a report's «Покарати», 1.3.139); -1: for none. */
+    void fromReport(long id) {
+        reportRef = id;
+        refillPageKeepingTyping();
+    }
+
+    /**
+     * A player page opened without «Покарати» (a report's Profile, a log row, the back stack): no report or rule from an
+     * earlier visit of the same player is carried over; {@link #fromReport} sets the report again when it applies.
+     */
+    void clearReport() {
+        reportRef = -1;
+        rule = "";
+    }
+
+    /** The server's rules and presets changed ({@link ModerationPresets}): the form shows the new menus. */
+    void presetsChanged() {
+        refillPageKeepingTyping();
+    }
+
     void onLog(HubPayloads.PunishLog log) {
         this.log = log;
     }
 
     /** Opens a player's page (from the log, or a click in the list). */
     void select(UUID player) {
+        if (!player.equals(selected)) {
+            // Another player: the report the form came from, and the rule picked, were about someone else.
+            reportRef = -1;
+            rule = "";
+        }
         selected = player;
         page = null;
         summary = null;
@@ -503,7 +533,8 @@ final class PunishSection {
         }
         for (PunishView view : p.active()) {
             Flex row = Flex.row().gap(4).alignItems(Align.CENTER);
-            row.item(new PunishRow(view, w - 70, false));
+            boolean changeable = mayChange(p, view);
+            row.item(new PunishRow(view, w - 70 - (changeable ? 50 : 0), false));
             String lift = liftCommand(view.type());
             Button button = small("gui.eden_ld.moderation.lift." + view.type(), 56, () -> confirm(
                     Component.translatable("gui.eden_ld.moderation.confirm_lift." + view.type(), p.name()), lift, "", ""));
@@ -512,6 +543,12 @@ final class PunishSection {
                 button.tooltip(Component.translatable("gui.eden_ld.moderation.lift_warn_hint"));
             }
             row.item(button);
+            if (changeable) {
+                // «Змінити» (1.3.139): lift and reissue as one step, with another length or reason.
+                Button change = small("gui.eden_ld.moderation.change", 46, () -> openChange(p, view));
+                change.tooltip(Component.translatable("gui.eden_ld.moderation.change_hint"));
+                row.item(change);
+            }
             records.item(row);
         }
         records.item(ModerationScreen.gap(4));
@@ -801,6 +838,13 @@ final class PunishSection {
         box.sizing(Sizing.fill(), Sizing.content());
         box.background(r -> Shapes.rect(0, 0, r.width(), r.height()).fill(PANEL).stroke(Stroke.of(LINE, 1)));
 
+        // Rule and preset (1.3.139, moderation.json): a preset fills kind, length, reason and its rule.
+        ModerationPresets.ensure();
+        Flex presetRow = presetRow(p, w - 12);
+        if (presetRow != null) {
+            box.item(presetRow);
+        }
+
         List<Widget> kinds = new java.util.ArrayList<>();
         for (String k : KINDS) {
             Button button = small("gui.eden_ld.moderation.kind." + k, 44, () -> {
@@ -814,6 +858,9 @@ final class PunishSection {
             boolean possible = p.may(permanent(k)) || (temporary(k) != null && p.may(temporary(k)));
             if (k.equals("kick")) {
                 possible &= p.online();
+                if (!p.online()) {
+                    button.tooltip(Component.translatable("gui.eden_ld.moderation.kick_offline"));
+                }
             }
             button.enabled(possible);
             if (k.equals(kind)) {
@@ -822,6 +869,9 @@ final class PunishSection {
             kinds.add(button);
         }
         box.item(ModerationScreen.wrapped(kinds, w - 12, 3));
+        if (!p.online() && p.may("kick")) {
+            box.item(text(Component.translatable("gui.eden_ld.moderation.kick_offline"), DIM, (int) w - 12));
+        }
 
         if (!kind.equals("kick")) {
             List<Widget> times = new java.util.ArrayList<>();
@@ -863,6 +913,24 @@ final class PunishSection {
         why.hint(Component.translatable("gui.eden_ld.moderation.reason_hint").getString());
         why.maxLength(200);
         box.item(why);
+        if (!rule.isEmpty() || reportRef > 0) {
+            // What the reason will read: "[R2.1] … #128" (the text as typed goes where "…" is).
+            box.item(text(Component.translatable("gui.eden_ld.moderation.reason_preview", finalReason("…")), DIM,
+                    (int) w - 12));
+        }
+        if (reportRef > 0) {
+            Flex from = Flex.row().gap(4).alignItems(Align.CENTER);
+            from.sizing(Sizing.fill(), Sizing.content());
+            from.item(text(Component.translatable("gui.eden_ld.moderation.from_report", reportRef), ACCENT,
+                    (int) w - 40));
+            Flex gap = Flex.row();
+            gap.sizing(Sizing.expand(), Sizing.fixed(1));
+            from.item(gap);
+            Button drop = ModerationScreen.icon("✕", () -> fromReport(-1));
+            drop.tooltip(Component.translatable("gui.eden_ld.moderation.from_report_clear"));
+            from.item(drop);
+            box.item(from);
+        }
 
         Flex actions = Flex.row().gap(4).alignItems(Align.CENTER);
         actions.sizing(Sizing.fill(), Sizing.content());
@@ -880,12 +948,343 @@ final class PunishSection {
             Component what = command.startsWith("temp")
                     ? Component.translatable("gui.eden_ld.moderation.confirm_temp." + kind, p.name(), duration)
                     : Component.translatable("gui.eden_ld.moderation.confirm_kind." + kind, p.name());
-            confirm(what, command, duration, reason);
+            confirmForm(what, command, duration, reason);
         });
         apply.enabled(command(p) != null);
         actions.item(apply);
         box.item(actions);
         return box;
+    }
+
+    // ---------------------------------------------------------------- rules, presets, report ref, Change (1.3.139)
+
+    /** «Правило ▾» and «Шаблон ▾»; null when the server's moderation.json has neither rules nor presets. */
+    @Nullable
+    private Flex presetRow(PunishPage p, float w) {
+        List<ModerationPresets.Rule> rules = ModerationPresets.rules();
+        List<ModerationPresets.Preset> all = ModerationPresets.presets();
+        if (rules.isEmpty() && all.isEmpty()) {
+            return null;
+        }
+        List<Widget> widgets = new java.util.ArrayList<>();
+        float half = Math.max(80, (w - 4) / 2);
+        if (!rules.isEmpty()) {
+            List<String> tags = new java.util.ArrayList<>();
+            tags.add("");
+            rules.forEach(r -> tags.add(r.tag()));
+            if (!tags.contains(rule)) {
+                rule = "";
+            }
+            Dropdown<String> picker = new Dropdown<>(half, tags, rule, tag -> {
+                ModerationPresets.Rule r = ModerationPresets.rule(tag);
+                return r == null ? Component.translatable("gui.eden_ld.moderation.rule")
+                        : Component.literal(r.tag() + " " + r.name());
+            }, tag -> {
+                rule = tag;
+                refillPageKeepingTyping();
+            });
+            picker.searchable(tags.size() > 9);
+            picker.tooltip(Component.translatable("gui.eden_ld.moderation.rule_hint"));
+            widgets.add(picker);
+        }
+        List<ModerationPresets.Preset> shown = new java.util.ArrayList<>();
+        for (ModerationPresets.Preset preset : all) {
+            if (rule.isEmpty() || rule.equals(preset.rule())) {
+                shown.add(preset);
+            }
+        }
+        if (!shown.isEmpty()) {
+            List<Integer> options = new java.util.ArrayList<>();
+            options.add(-1);
+            for (int i = 0; i < shown.size(); i++) {
+                options.add(i);
+            }
+            Dropdown<Integer> picker = new Dropdown<>(half, options, -1, i -> i < 0
+                    ? Component.translatable("gui.eden_ld.moderation.preset") : presetLabel(shown.get(i)), i -> {
+                if (i >= 0) {
+                    applyPreset(p, shown.get(i));
+                }
+            });
+            picker.searchable(options.size() > 9);
+            picker.tooltip(Component.translatable("gui.eden_ld.moderation.preset_hint"));
+            widgets.add(picker);
+        }
+        return ModerationScreen.wrapped(widgets, w, 4);
+    }
+
+    /** "R2.1 · Mute 1h · Flood in global chat". */
+    private static Component presetLabel(ModerationPresets.Preset preset) {
+        String kindName = preset.kind().startsWith("temp") ? preset.kind().substring(4) : preset.kind();
+        net.minecraft.network.chat.MutableComponent label = Component.empty();
+        if (!preset.rule().isEmpty()) {
+            label.append(preset.rule() + " · ");
+        }
+        label.append(Component.translatable("gui.eden_ld.moderation.kind." + kindName));
+        if (!preset.duration().isEmpty()) {
+            label.append(" " + preset.duration());
+        }
+        if (!preset.reason().isEmpty()) {
+            label.append(" · " + preset.reason());
+        }
+        return label;
+    }
+
+    /** Fills the form from a preset: kind, length (blank: permanent), reason and its rule. Applies nothing. */
+    private void applyPreset(PunishPage p, ModerationPresets.Preset preset) {
+        UiSounds.click();
+        String command = preset.kind();
+        kind = command.startsWith("temp") ? command.substring(4) : command;
+        duration = command.startsWith("temp") ? preset.duration() : "";
+        reason = preset.reason();
+        if (!preset.rule().isEmpty()) {
+            rule = preset.rule();
+        }
+        refillPageKeepingTyping();
+    }
+
+    /** The reason as the server will write it (PunishStaff.compose): "[R2.1] text #128". */
+    private String finalReason(String text) {
+        String body = text.trim();
+        String prefix = !rule.isEmpty() && !body.startsWith("[" + rule + "]") ? "[" + rule + "] " : "";
+        String suffix = reportRef > 0 && !java.util.regex.Pattern.compile("#" + reportRef + "(?!\\d)").matcher(body).find()
+                ? " #" + reportRef : "";
+        return (prefix + body + suffix).trim();
+    }
+
+    /** Whether the active punishment can be changed: lifted and reissued with this staff member's rights. */
+    private static boolean mayChange(PunishPage p, PunishView view) {
+        if (view.type().equals("warn")) {
+            // Reissuing a warning would run BanHammer's warn actions again (its auto-tempban): the server refuses too.
+            return false;
+        }
+        String lift = liftCommand(view.type());
+        if (lift == null || !p.may(lift)) {
+            return false;
+        }
+        String temp = temporary(view.type());
+        return p.may(permanent(view.type())) || temp != null && p.may(temp);
+    }
+
+    /** The Change dialog's state. */
+    /** The picked length ("" = permanent); a non-blank {@link #changeCustom} wins over it, a blank one keeps it. */
+    private String changeDuration = "";
+    private String changeCustom = "";
+    private String changeReason = "";
+    /**
+     * The Change dialog's own report (the "#128" already in the old reason, which the server checks), never the punish
+     * form's: a Change of an unrelated punishment must not name the report the form was opened from. Its rule is the
+     * "[R2.1]" kept at the front of the old reason, so no rule is sent of its own.
+     */
+    private long changeRef = -1;
+    private boolean changeSilent;
+    private static final java.util.regex.Pattern REF_IN_REASON = java.util.regex.Pattern.compile("#(\\d{1,18})(?!\\d)");
+
+    /**
+     * «Змінити / Change»: another length and reason for an active punishment, sent as one step (the server lifts that
+     * one punishment and issues the new one; the reason gets "(changed, was: …)").
+     */
+    private void openChange(PunishPage p, PunishView view) {
+        UUID target = selected;
+        if (target == null) {
+            return;
+        }
+        changeDuration = view.permanent() ? "" : length(view.duration());
+        changeCustom = isPreset(changeDuration) ? "" : changeDuration;
+        changeReason = view.reason().replaceAll("\\s*\\((?:змінено, було|changed, was): [^)]*\\)\\s*$", "");
+        changeRef = -1;
+        java.util.regex.Matcher ref = REF_IN_REASON.matcher(changeReason);
+        while (ref.find()) {
+            try {
+                changeRef = Long.parseLong(ref.group(1));
+            } catch (NumberFormatException ignored) {
+                changeRef = -1;
+            }
+        }
+        changeSilent = silent;
+        showChange(null, p, view, target);
+    }
+
+    /** (Re)opens the Change dialog with its current state; a length button reopens it with that one picked. */
+    private void showChange(@Nullable Modal previous, PunishPage p, PunishView view, UUID target) {
+        if (previous != null) {
+            previous.close();
+        }
+        Flex dialog = Flex.column().gap(6).padding(Insets.of(8, 10, 8, 10));
+        dialog.sizing(Sizing.fixed(260), Sizing.content());
+        dialog.background(r -> Shapes.rect(0, 0, r.width(), r.height()).fill(PANEL).stroke(Stroke.of(LINE, 1)));
+        Modal[] modal = new Modal[1];
+        String type = view.type();
+        dialog.item(text(Component.translatable("gui.eden_ld.moderation.change_title",
+                Component.translatable("gui.eden_ld.moderation.kind." + type), p.name()), TEXT, 240));
+        dialog.item(text(Component.translatable("gui.eden_ld.moderation.change_was", view.permanent()
+                ? Component.translatable("gui.eden_ld.moderation.permanent") : Component.literal(length(view.duration())),
+                view.reason()), DIM, 240));
+        List<Widget> times = new java.util.ArrayList<>();
+        List<Button> picks = new java.util.ArrayList<>();
+        List<String> pickValues = new java.util.ArrayList<>();
+        Button forever = small("gui.eden_ld.moderation.permanent", 50, () -> {
+            changeDuration = "";
+            changeCustom = "";
+            showChange(modal[0], p, view, target);
+        });
+        forever.enabled(p.may(permanent(type)));
+        picks.add(forever);
+        pickValues.add("");
+        times.add(forever);
+        String temp = temporary(type);
+        boolean mayTemp = temp != null && p.may(temp);
+        for (String[] preset : PRESETS) {
+            Button button = new Button(26, 14, Component.literal(preset[0]), () -> {
+                changeDuration = preset[1];
+                changeCustom = "";
+                showChange(modal[0], p, view, target);
+            });
+            button.sizing(Sizing.fixed(26), Sizing.fixed(14));
+            button.enabled(mayTemp);
+            picks.add(button);
+            pickValues.add(preset[1]);
+            times.add(button);
+        }
+        // What will be issued, kept in step with the custom field (no rebuild while typing: it would drop the focus).
+        TextNode result = text(changeResult(type), ACCENT, 240);
+        Runnable marks = () -> {
+            for (int i = 0; i < picks.size(); i++) {
+                picks.get(i).style(changeCustom.isBlank() && changeDuration.equals(pickValues.get(i))
+                        ? ModerationScreen.SELECTED : null);
+            }
+            result.text(changeResult(type));
+        };
+        marks.run();
+        TextField custom = new TextField(46, changeCustom, value -> {
+            changeCustom = value.trim();
+            marks.run();
+        });
+        custom.size(46, 14);
+        custom.hint("2d12h");
+        custom.maxLength(12);
+        custom.tooltip(Component.translatable("gui.eden_ld.moderation.duration_hint"));
+        times.add(custom);
+        dialog.item(ModerationScreen.wrapped(times, 240, 3));
+        dialog.item(result);
+        // What the reason will read (the text as typed, its report, then the server's "(changed, was: …)").
+        TextNode preview = text(changeReasonPreview(), DIM, 240);
+        TextField why = new TextField(240, changeReason, value -> {
+            changeReason = value;
+            preview.text(changeReasonPreview());
+        });
+        why.size(240, 16);
+        why.hint(Component.translatable("gui.eden_ld.moderation.change_reason_hint").getString());
+        why.maxLength(200);
+        dialog.item(why);
+        dialog.item(preview);
+        if (changeRef > 0) {
+            Flex from = Flex.row().gap(4).alignItems(Align.CENTER);
+            from.sizing(Sizing.fill(), Sizing.content());
+            from.item(text(Component.translatable("gui.eden_ld.moderation.from_report", changeRef), ACCENT, 220));
+            Flex gap = Flex.row();
+            gap.sizing(Sizing.expand(), Sizing.fixed(1));
+            from.item(gap);
+            Button drop = ModerationScreen.icon("✕", () -> {
+                changeRef = -1;
+                showChange(modal[0], p, view, target);
+            });
+            drop.tooltip(Component.translatable("gui.eden_ld.moderation.from_report_clear"));
+            from.item(drop);
+            dialog.item(from);
+        }
+        Toggle quiet = new Toggle(120, Component.translatable("gui.eden_ld.moderation.silent"), changeSilent,
+                value -> changeSilent = value);
+        quiet.tooltip(Component.translatable("gui.eden_ld.moderation.silent_hint"));
+        dialog.item(quiet);
+        dialog.item(text(Component.translatable("gui.eden_ld.moderation.change_note"), DIM, 240));
+        Flex buttons = Flex.row().gap(6).justify(Justify.END);
+        buttons.sizing(Sizing.fill(), Sizing.content());
+        buttons.item(new Button(70, 16, Component.translatable("gui.eden_ld.moderation.change"), () -> {
+            String length = changeLength();
+            String command = length.isBlank() ? permanent(type) : temp;
+            if (command == null || !p.may(command)) {
+                return;
+            }
+            net.minecraft.nbt.CompoundTag args = new net.minecraft.nbt.CompoundTag();
+            args.putString("type", type);
+            args.putLong("time", view.time());
+            args.putString("command", command);
+            args.putString("duration", length);
+            args.putString("reason", changeReason);
+            args.putString("rule", "");
+            args.putLong("ref", changeRef);
+            args.putBoolean("silent", changeSilent);
+            PlayerTabs.action(net.ledok.eden_ld.hub.moderation.PunishStaff.AREA, target, "change", args);
+            modal[0].close();
+        }));
+        buttons.item(new Button(60, 16, Component.translatable("gui.eden_ld.moderation.cancel"), () -> modal[0].close()));
+        dialog.item(buttons);
+        modal[0] = Modal.open(screen.canvas(), dialog);
+        modal[0].closeOnClickOutside(true);
+    }
+
+    /** The Change dialog's length: the custom field when filled, else the picked one ("" = permanent). */
+    private String changeLength() {
+        return changeCustom.isBlank() ? changeDuration : changeCustom;
+    }
+
+    /** "Will be: mute for 2d" / "Will be: permanent mute". */
+    private Component changeResult(String type) {
+        String length = changeLength();
+        Component kind = Component.translatable("gui.eden_ld.moderation.kind." + type);
+        return length.isBlank() ? Component.translatable("gui.eden_ld.moderation.change_result_permanent", kind)
+                : Component.translatable("gui.eden_ld.moderation.change_result_temp", kind, length);
+    }
+
+    private Component changeReasonPreview() {
+        String body = changeReason.trim();
+        String shown = body + (changeRef > 0 && !java.util.regex.Pattern.compile("#" + changeRef + "(?!\\d)").matcher(body).find()
+                ? " #" + changeRef : "");
+        return Component.translatable("gui.eden_ld.moderation.reason_preview",
+                (shown.isBlank() ? "" : shown.trim() + " ") + "(…)");
+    }
+
+    /**
+     * The form's Apply, confirmed: sent with its rule and report (AdminAction {@code punish}, 1.3.139), so the server
+     * writes "[R2.1] text #128" and adds the report's thread line.
+     */
+    private void confirmForm(Component question, String command, String duration, String reason) {
+        UUID target = selected;
+        if (target == null) {
+            return;
+        }
+        Flex dialog = Flex.column().gap(6).padding(Insets.of(8, 10, 8, 10));
+        dialog.sizing(Sizing.fixed(240), Sizing.content());
+        dialog.background(r -> Shapes.rect(0, 0, r.width(), r.height()).fill(PANEL).stroke(Stroke.of(LINE, 1)));
+        dialog.item(text(question, TEXT, 220));
+        String shown = finalReason(reason);
+        if (!shown.isBlank()) {
+            dialog.item(text(Component.translatable("gui.eden_ld.moderation.reason", shown), DIM, 220));
+        }
+        if (silent) {
+            dialog.item(text(Component.translatable("gui.eden_ld.moderation.silent"), DIM, 220));
+        }
+        Modal[] modal = new Modal[1];
+        Flex buttons = Flex.row().gap(6).justify(Justify.END);
+        buttons.sizing(Sizing.fill(), Sizing.content());
+        buttons.item(new Button(70, 16, Component.translatable("gui.eden_ld.moderation.apply"), () -> {
+            net.minecraft.nbt.CompoundTag args = new net.minecraft.nbt.CompoundTag();
+            args.putString("command", command);
+            args.putString("duration", duration);
+            args.putString("reason", reason);
+            args.putBoolean("silent", silent);
+            args.putString("rule", rule);
+            args.putLong("ref", reportRef);
+            PlayerTabs.action(net.ledok.eden_ld.hub.moderation.PunishStaff.AREA, target, "punish", args);
+            this.reason = "";
+            // The rule was this punishment's: the next one picks its own.
+            rule = "";
+            modal[0].close();
+        }));
+        buttons.item(new Button(60, 16, Component.translatable("gui.eden_ld.moderation.cancel"), () -> modal[0].close()));
+        dialog.item(buttons);
+        modal[0] = Modal.open(screen.canvas(), dialog);
+        modal[0].closeOnClickOutside(true);
     }
 
     /** The command the form would run now, or null when the admin may not (or the duration is missing). */

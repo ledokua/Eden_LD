@@ -151,7 +151,8 @@ public final class ReportsHub {
                 lines.add(new HubPayloads.ReportLine(report.handledAt, report.handledBy, Report.STAFF, report.reply));
             }
             for (Report.Message message : report.messages) {
-                if (message.role() != Report.NOTE) {
+                // Notes, and the promise and mail lines (1.3.139), are staff's own.
+                if (!message.staffOnly()) {
                     lines.add(new HubPayloads.ReportLine(message.time(), message.author(), message.role(), message.text()));
                 }
             }

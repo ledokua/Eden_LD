@@ -145,6 +145,14 @@ public final class ChatGuard {
         return muted;
     }
 
+    /**
+     * Reads the player's mutes again now (1.3.139's «Change»: a mute replaced by a shorter one, or by another kind,
+     * would otherwise be held at the longer one by {@link #muted}'s max until the next due read). Online players only.
+     */
+    public static void recheck(UUID id) {
+        read(id);
+    }
+
     /** BanHammer just muted the player until {@code until}: taken as is, no database read. */
     private static void muted(UUID id, long until) {
         MUTES.computeIfPresent(id, (key, old) ->

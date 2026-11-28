@@ -27,6 +27,11 @@ final class HubScroll {
         return panel;
     }
 
+    /** The next panel with {@code key} starts at the top (another page or filter of the same list). */
+    static void forget(String key) {
+        PANELS.remove(key);
+    }
+
     /** Scrolls to the kept position on its first draw, once laid out at its real size. */
     private static final class Kept extends ScrollPanel {
         private float restore;

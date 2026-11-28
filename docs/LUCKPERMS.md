@@ -207,12 +207,13 @@ them without OP, set to `false` an OP loses them. Changes apply live.
 | `eden_ld.admin.punish.log` | the Moderation window's Punishments log (everyone's BanHammer punishments) |
 | `eden_ld.admin.world` | Moderation → World settings, `/eden gamerule`, `/eden pvp`, `/eden difficulty` (a dimension's own gamerules, PvP mode, difficulty and border; the server-wide gamerules), `/eden pvp player` (players' own PvP switch, no cooldown) |
 | `eden_ld.admin.tutorial` | `/eden tutorial start\|finish\|status` (the guide runs `finish` from the console) |
-| `eden_ld.admin.reports` | Moderation → Reports (players' own reports, complaints and ideas from the hub's «Звернення» tab, and other mods' reports and suggestions): status, reply, `/hub reports`, and the chat lines about new and open ones |
+| `eden_ld.admin.reports` | Moderation → Reports (players' own reports, complaints and ideas from the hub's «Звернення» tab, and other mods' reports and suggestions): status, reply, `/hub reports`, and the chat lines about new and open ones; since 1.3.139 also a report's **Promise** (set, edit, done, remove). **Reward** (a mail linked to the report) needs `eden_ld.admin.mail` as well |
 | `eden_ld.admin.poll` | Polls for every online player: `/poll start <seconds> "question" [answers]`, `/poll stop`, and Moderation → Polls (who voted what) |
 | `eden_ld.report.submit` | Not an admin node: filing from the hub's «Звернення» tab and `/report`. **On for everyone unless set to false** (take it away from a player who abuses it) |
 | `eden_ld.admin.titles` | `/eden title give\|take\|list\|set\|grants apply` (wardrobe titles, 1.3.134: give and take titles, offline players and names never seen too, and apply the grant lists in `eden_ld_wardrobe/grants/`). No Moderation section yet, so alone it doesn't open the Moderation window |
 | `eden_ld.admin.guild_chat` | Moderation → Guilds → Chat: reading a guild's stored chat (with `eden_ld.admin.guilds`; without it the sub-tab is hidden) |
 | `eden_ld.admin.teleport` | Staff teleports (1.3.138): Moderation → Reports' **TP** to where a report's reporter or target was when it was filed, and the player page's teleport buttons. Before 1.3.138 report TP came with `eden_ld.admin.reports`; now it needs this node, so **give it to the helper group** (below) or helpers lose TP. Without it the TP buttons are hidden and the server refuses the action. Alone it doesn't open the Moderation window. Every teleport is written to the staff audit |
+| `eden_ld.admin.audit` | Moderation → Staff log for **everyone** (1.3.139): every staff member's audited actions and the Who menu. Without it the Staff log shows only your own actions (anyone who can open the Moderation window has that). Checked on the server for every request. Alone it opens the Moderation window on the Staff log. Give it to admins only (it's in `eden_ld.admin.*`) |
 | `eden_ld.admin.*` | all of the above |
 
 ```
@@ -242,13 +243,23 @@ clears, party disbands, activity admin actions, the op-only command list — is 
 `eden_ld_staff_audit/YYYY-MM.jsonl` in the server root (beside `eden_ld_wardrobe/`, outside `world/`, so a season wipe
 keeps it; UTC months, one JSON object per line: who, what, about whom, detail). Eden never deletes these files. The
 old server-log lines stay as they were. Punishments are audited as they were asked; BanHammer's own history says
-whether they went through.
+whether they went through. Since 1.3.139 each line also has `target_name` (the player's name when recorded). It is
+read in game in Moderation → **Staff log**: your own entries for every staff member, everyone's with
+`eden_ld.admin.audit`; the newest 2000 actions from memory, or this and last month's files on request.
 
 **Punishing** in the Moderation window's Players section uses BanHammer's own nodes — the same ones
 its commands check (`banhammer.punish.ban`, `.tempban`, `.ban-ip`, `.tempban-ip`, `.mute`,
 `.tempmute`, `.warn`, `.tempwarn`, `.kick`; `banhammer.unpunish.unban`, `.unban-ip`, `.unmute`,
 `.unwarn`, `.pardon`). Anyone with at least one of them gets the Moderation tab with only that
 section; a helper who may only mute sees only Mute.
+
+Since 1.3.139: **Change** (lift an active punishment and issue it again, audited as `punish.change`) needs both the
+lift node for its kind (`banhammer.unpunish.unmute` for a mute, …) and the node for the new one (`.mute` or
+`.tempmute`, …); a helper with only `punish.*` nodes doesn't get the button. **Rule / Preset** menus and reply
+**Templates** come from `config/eden_ld/moderation.json` and need no node of their own: presets show to anyone who can
+punish, templates to anyone with `eden_ld.admin.reports`; a preset never lets anyone issue what their nodes don't allow.
+A punishment issued or changed "for report #128" names the report (and writes its thread line) only when the staff
+member also has `eden_ld.admin.reports` and the punished player is that report's target or reporter.
 
 ```
 /lp group helper permission set banhammer.punish.mute true

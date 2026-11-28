@@ -42,6 +42,15 @@ import java.util.concurrent.CompletableFuture;
 public final class MailStaff {
 
     private static final String DRAFTS = "mail_drafts";
+    /** Draft id → report id (1.3.139): drafts started from a report's «Нагородити», per admin in the hub data. */
+    private static final String DRAFT_REPORTS = "mail_draft_reports";
+    /** A link whose draft is gone is dropped after this (a draft's id is the time it was started). */
+    private static final long LINK_MILLIS = 30L * 24 * 3_600_000L;
+    /**
+     * A draft id is the staff client's clock at its creation: one not saved yet is linked only when it is this close to
+     * the server's clock (either way, for clock skew), so a client can't pile up made-up or far-future ids.
+     */
+    private static final long LINK_SKEW_MILLIS = 24L * 3_600_000L;
     private static final int MAX_DRAFTS = 30;
     private static final int LOG_SIZE = 200;
     private static final String DEFAULT_SENDER = "Administration";
@@ -112,6 +121,63 @@ public final class MailStaff {
             }
         }
         root.put(DRAFTS, list);
+        if (payload.delete()) {
+            // A deleted (or sent) draft no longer stands for its report.
+            root.getCompound(DRAFT_REPORTS).remove(Long.toString(id));
+        }
+    }
+
+    // ---------------------------------------------------------------- report links (1.3.139)
+
+    /**
+     * A draft started from a report's «Нагородити»: when the admin sends it, the report gets a system line, the mail is
+     * listed on the case (sent / read / claimed) and an open promise without a mail takes it
+     * ({@code ReportDesk.mailSent}). False when the admin may not write mail.
+     */
+    public static boolean linkDraft(ServerPlayer player, long draftId, long reportId) {
+        if ((staff(player) & HomeData.STAFF_MAIL) == 0 || draftId <= 0 || reportId <= 0) {
+            return false;
+        }
+        CompoundTag root = HubData.get(player.server).player(player.getUUID());
+        CompoundTag links = root.getCompound(DRAFT_REPORTS);
+        // Links of drafts deleted long ago (the client forgot them unsent) go; a draft not saved yet is kept.
+        java.util.Set<Long> kept = new java.util.HashSet<>();
+        ListTag drafts = root.getList(DRAFTS, Tag.TAG_COMPOUND);
+        for (int i = 0; i < drafts.size(); i++) {
+            kept.add(drafts.getCompound(i).getLong("id"));
+        }
+        long now = System.currentTimeMillis();
+        if (!kept.contains(draftId) && Math.abs(now - draftId) > LINK_SKEW_MILLIS) {
+            return false;
+        }
+        List<Long> unsaved = new ArrayList<>();
+        for (String key : List.copyOf(links.getAllKeys())) {
+            long id;
+            try {
+                id = Long.parseLong(key);
+            } catch (NumberFormatException e) {
+                links.remove(key);
+                continue;
+            }
+            if (!kept.contains(id) && (now - id > LINK_MILLIS || id - now > LINK_SKEW_MILLIS)) {
+                links.remove(key);
+            } else if (!kept.contains(id) && id != draftId) {
+                unsaved.add(id);
+            }
+        }
+        // At most MAX_DRAFTS links to drafts not saved (yet): the oldest go first.
+        unsaved.sort(null);
+        for (int i = 0; i < unsaved.size() - (MAX_DRAFTS - 1); i++) {
+            links.remove(Long.toString(unsaved.get(i)));
+        }
+        links.putLong(Long.toString(draftId), reportId);
+        root.put(DRAFT_REPORTS, links);
+        return true;
+    }
+
+    /** The report a draft was started from, or 0. */
+    private static long draftReport(ServerPlayer player, long draftId) {
+        return HubData.get(player.server).peek(player.getUUID()).getCompound(DRAFT_REPORTS).getLong(Long.toString(draftId));
     }
 
     private static boolean isEmpty(MailDraftData d) {
@@ -245,6 +311,7 @@ public final class MailStaff {
         }
         MailDraftData draft = sanitize(payload.draft(), player);
         saveDraft(player, new HubPayloads.DraftSave(draft, false));
+        long reportId = draftReport(player, draft.id());
         List<String> problems = new ArrayList<>();
         if (draft.texts().stream().noneMatch(t -> !t.title().isBlank())) {
             problems.add("gui.eden_ld.moderation.problem.no_title");
@@ -270,7 +337,7 @@ public final class MailStaff {
                         recipients.unknown(), problems));
                 return;
             }
-            Economy.send(player, draft, recipients).whenComplete((id, sendError) -> net.ledok.eden_ld.util.OnServerThread.run(player.server, () -> {
+            Economy.send(player, draft, recipients, reportId).whenComplete((id, sendError) -> net.ledok.eden_ld.util.OnServerThread.run(player.server, () -> {
                 if (sendError != null || id == null || id < 0) {
                     EdenLD.LOGGER.warn("[Mail] Sending failed", sendError);
                     notice(player, Component.translatable("message.eden_ld.mail.failed"), false);
@@ -278,6 +345,11 @@ public final class MailStaff {
                 }
                 EdenLD.LOGGER.info("[Mail] {} sent mail #{} to {}", player.getGameProfile().getName(), id,
                         recipients.all() ? "everyone" : recipients.players().size() + " player(s)");
+                if (reportId > 0) {
+                    // Before the draft (and its link) is deleted below.
+                    net.ledok.eden_ld.hub.moderation.ReportDesk.mailSent(player, reportId, id, recipients.all(),
+                            recipients.players());
+                }
                 saveDraft(player, new HubPayloads.DraftSave(draft, true));
                 java.util.Map<String, String> titles = new java.util.LinkedHashMap<>();
                 for (HubPayloads.MailText text : draft.texts()) {
@@ -293,6 +365,7 @@ public final class MailStaff {
                         + (draft.coins() > 0 ? ", " + draft.coins() + " coins" : "")
                         + (draft.items().isEmpty() ? "" : ", " + draft.items().size() + " item(s)")
                         + (draft.wardrobe().isEmpty() ? "" : ", wardrobe " + String.join(" ", draft.wardrobe()))
+                        + (reportId > 0 ? ", report #" + reportId : "")
                         + ": " + String.join(" / ", titles.values()));
                 MailHub.announceStaffMail(player.server, recipients.all(), recipients.players(), titles,
                         draft.defaultLanguage());
@@ -360,7 +433,7 @@ public final class MailStaff {
             return net.ledok.economy_ld.mail.EconomyMail.maxExpiryDays();
         }
 
-        static CompletableFuture<Long> send(ServerPlayer admin, MailDraftData draft, Recipients recipients) {
+        static CompletableFuture<Long> send(ServerPlayer admin, MailDraftData draft, Recipients recipients, long reportId) {
             Map<String, net.ledok.economy_ld.mail.MailContent.Text> texts = new LinkedHashMap<>();
             for (HubPayloads.MailText text : draft.texts()) {
                 if (!text.title().isBlank() || !text.body().isBlank()) {
@@ -374,7 +447,8 @@ public final class MailStaff {
                     .sender(draft.sender().isBlank() ? DEFAULT_SENDER : draft.sender(), admin.getUUID())
                     .coins(draft.coins())
                     .expiresInDays(draft.expiryDays())
-                    .audienceNote(audienceNote(draft));
+                    // The mail log names the report a reward was sent from (1.3.139).
+                    .audienceNote(audienceNote(draft) + (reportId > 0 ? " · report #" + reportId : ""));
             for (int i = 0; i < draft.items().size(); i++) {
                 builder.item(new net.ledok.economy_ld.mail.MailAttachment(draft.items().get(i), draft.counts().get(i)));
             }

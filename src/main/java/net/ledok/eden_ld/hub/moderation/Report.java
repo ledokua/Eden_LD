@@ -67,11 +67,102 @@ public final class Report {
     final java.util.ArrayDeque<String> recentBy = new java.util.ArrayDeque<>();
     static final int RECENT_CHANGES = 16;
 
+    /**
+     * What staff promised the reporter (1.3.139, «Обіцяно»): a few words, by when, who promised it, the staff mail that
+     * keeps it ({@link #mailId}, 0 for none yet), and whether it was kept. Null for none (reports from before 1.3.139).
+     */
+    @Nullable
+    Promise promise;
+    /** Staff mail sent from this report («Нагородити», 1.3.139), oldest first; empty for none. */
+    final List<LinkedMail> mails = new java.util.ArrayList<>();
+    static final int MAX_MAILS = 20;
+
+    /** A promise; {@code due} epoch millis (the end of the promised day), {@code doneAt} 0 while open. */
+    static final class Promise {
+        String text;
+        long due;
+        UUID by;
+        String byName;
+        long setAt;
+        long mailId;
+        boolean done;
+        long doneAt;
+
+        Promise(String text, long due, UUID by, String byName, long setAt) {
+            this.text = text;
+            this.due = due;
+            this.by = by;
+            this.byName = byName;
+            this.setAt = setAt;
+        }
+
+        boolean open() {
+            return !done;
+        }
+    }
+
+    /**
+     * A staff mail sent from the report: its Economy_LD id, when and by whom, and what Economy_LD last said of it for
+     * the reporter ({@code read}, {@code claimed}; {@code gone} when it's no longer in their mailbox: recalled, expired
+     * or deleted). The states are refreshed when staff open the case and when the reporter opens or claims mail.
+     */
+    static final class LinkedMail {
+        final long id;
+        final long sentAt;
+        final String by;
+        boolean read;
+        boolean claimed;
+        boolean gone;
+
+        LinkedMail(long id, long sentAt, String by) {
+            this.id = id;
+            this.sentAt = sentAt;
+            this.by = by;
+        }
+    }
+
+    /** An open (not kept yet) promise. */
+    boolean openPromise() {
+        return promise != null && promise.open();
+    }
+
     /** Message roles: the reporter, staff (shown to the player), a staff-only note, a system line. */
     public static final int PLAYER = 0, STAFF = 1, NOTE = 2, SYSTEM = 3;
 
+    /**
+     * System lines about promises and linked mail (1.3.139) are staff's own bookkeeping: the reporter's tab never shows
+     * them. Their text is a lang key suffix with {@code |}-separated arguments ({@code mail_sent|57}).
+     */
+    static final String PROMISE_LINE = "promise_", MAIL_LINE = "mail_";
+    /** Punishments issued or changed from the report (1.3.139): staff only as well. */
+    static final String PUNISH_LINE = "punish_";
+
     /** One message of the thread. */
     record Message(long time, String author, int role, String text) {
+        /** Seen by staff only: notes, and the promise, mail and punishment system lines. */
+        boolean staffOnly() {
+            return role == NOTE || role == SYSTEM && (text.startsWith(PROMISE_LINE) || text.startsWith(MAIL_LINE)
+                    || text.startsWith(PUNISH_LINE));
+        }
+
+        /** A staff-only system line (promise, mail, punishment): kept apart from the conversation's message cap. */
+        boolean bookkeeping() {
+            return role == SYSTEM && staffOnly();
+        }
+    }
+
+    /**
+     * Messages that count toward the thread's cap: everything but the {@link Message#bookkeeping} lines, which the
+     * reporter never sees and which have their own cap ({@code Reports.addBookkeeping}).
+     */
+    int conversationSize() {
+        int size = 0;
+        for (Message message : messages) {
+            if (!message.bookkeeping()) {
+                size++;
+            }
+        }
+        return size;
     }
 
     /** The newest staff reply (what the player last heard), or "". */
