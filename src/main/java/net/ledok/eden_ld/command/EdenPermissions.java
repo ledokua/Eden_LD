@@ -72,13 +72,30 @@ public final class EdenPermissions {
      */
     public static final String TITLES = "eden_ld.admin.titles";
 
+    /**
+     * Staff teleports (1.3.138): Moderation → Reports' teleport to where a report was filed, and the player page's
+     * teleport buttons. Its own node (moderation plan 2a decision 4) so it can be taken from one person without taking
+     * the reports; helpers get it in their group so nobody silently loses it. Every teleport is audited
+     * ({@link net.ledok.eden_ld.hub.moderation.StaffAudit}). An add-on like {@link #GUILD_CHAT}: alone it doesn't open
+     * the Moderation window.
+     */
+    public static final String TELEPORT = "eden_ld.admin.teleport";
+
     private static final List<String> ALL = List.of(THEMES, BACKGROUNDS, EMOJIS, GUILDS, PARTIES, DUNGEONS, DAILIES, COMMANDS, MAIL,
-            MAIL_LOG, PUNISH_LOG, NEWS, WORLD, TUTORIAL, REPORTS, GUILD_CHAT, POLL, TITLES);
+            MAIL_LOG, PUNISH_LOG, NEWS, WORLD, TUTORIAL, REPORTS, GUILD_CHAT, POLL, TITLES, TELEPORT);
 
     /** Which nodes each online player had when their command list was last sent (bit per {@link #ALL} entry). */
     private static final Map<UUID, Integer> SENT = new ConcurrentHashMap<>();
 
     private EdenPermissions() {
+    }
+
+    /**
+     * Whether the player may use staff teleports ({@link #TELEPORT}: the node when set, else op level 2). Checked on the
+     * server for every teleport; the window only uses it to hide buttons.
+     */
+    public static boolean mayTeleport(ServerPlayer player) {
+        return LuckPermsCompat.hasPermission(player, TELEPORT);
     }
 
     /** A command's {@code requires}: the node, else op level 2. */
@@ -115,7 +132,8 @@ public final class EdenPermissions {
         int granted = granted(player);
         int punish = net.ledok.eden_ld.hub.moderation.PunishStaff.staff(player);
         // Reading guild chat is an add-on to the Guilds section: alone it opens nothing. Titles have only commands.
-        if ((granted & ~(1 << ALL.indexOf(GUILD_CHAT)) & ~(1 << ALL.indexOf(TITLES))) == 0) {
+        // Teleport is an add-on to Reports and the player page (1.3.138), so it opens nothing alone either.
+        if ((granted & ~(1 << ALL.indexOf(GUILD_CHAT)) & ~(1 << ALL.indexOf(TITLES)) & ~(1 << ALL.indexOf(TELEPORT))) == 0) {
             return punish;
         }
         int staff = net.ledok.eden_ld.hub.HubPayloads.HomeData.STAFF_MODERATION | punish;

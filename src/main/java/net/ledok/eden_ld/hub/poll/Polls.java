@@ -114,6 +114,7 @@ public final class Polls {
                                                         StringArgumentType.getString(context, "answers")))))))
                 .then(Commands.literal("stop").requires(EdenPermissions.require(EdenPermissions.POLL))
                         .executes(context -> {
+                            auditStop(context.getSource());
                             Component result = stop(context.getSource().getServer(), context.getSource().getTextName());
                             context.getSource().sendSuccess(() -> result, false);
                             return 1;
@@ -137,6 +138,7 @@ public final class Polls {
             source.sendFailure(refused);
             return 0;
         }
+        net.ledok.eden_ld.hub.moderation.StaffAudit.record(source, "poll.start", null, auditStarted());
         source.sendSuccess(() -> Component.translatable("message.eden_ld.poll.started"), false);
         return 1;
     }
@@ -380,6 +382,21 @@ public final class Polls {
         return tag;
     }
 
+    /** The staff audit's detail of the poll just started (1.3.138): id, length, question and answers. */
+    private static String auditStarted() {
+        Poll poll = current;
+        return poll == null ? "" : "#" + poll.id + " (" + poll.totalSeconds + " s): " + poll.question + " "
+                + poll.answers.stream().map(Component::getString).toList();
+    }
+
+    /** Audits a stop before it happens (the poll is gone after); nothing when no poll runs (the stop does nothing). */
+    private static void auditStop(CommandSourceStack source) {
+        Poll poll = current;
+        if (poll != null) {
+            net.ledok.eden_ld.hub.moderation.StaffAudit.record(source, "poll.stop", null, "#" + poll.id + ": " + poll.question);
+        }
+    }
+
     /** {@code start} ({@code question}, {@code answers} as "a | b", {@code seconds}) and {@code stop}. */
     @Nullable
     public static Component act(ServerPlayer admin, String action, CompoundTag args) {
@@ -388,9 +405,15 @@ public final class Polls {
             case "start" -> {
                 Component refused = start(admin.server, name, args.getString("question"),
                         splitAnswers(args.getString("answers")), args.getInt("seconds"));
+                if (refused == null) {
+                    net.ledok.eden_ld.hub.moderation.StaffAudit.record(admin, "poll.start", null, auditStarted());
+                }
                 yield refused != null ? refused : Component.translatable("message.eden_ld.poll.started");
             }
-            case "stop" -> stop(admin.server, name);
+            case "stop" -> {
+                auditStop(admin.createCommandSourceStack());
+                yield stop(admin.server, name);
+            }
             default -> null;
         };
     }

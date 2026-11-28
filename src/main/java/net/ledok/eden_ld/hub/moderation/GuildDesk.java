@@ -593,7 +593,7 @@ public final class GuildDesk {
             case "kick" -> {
                 error = manager.staffKick(server, guild, target);
                 if (error == null) {
-                    logStaff(admin, guild, "kick", reason, name);
+                    logStaff(admin, guild, target, "kick", reason, name);
                     EdenLD.LOGGER.info("[Guilds] {} removed {} from {}: {}", staff, name, label, reason);
                 }
                 done = Component.translatable("message.eden_ld.moderation.guild.kicked", name);
@@ -610,7 +610,7 @@ public final class GuildDesk {
                 }
                 error = manager.staffSetRank(guild, target, rank);
                 if (error == null) {
-                    logStaff(admin, guild, "rank", reason, name, before.name().toLowerCase(Locale.ROOT),
+                    logStaff(admin, guild, target, "rank", reason, name, before.name().toLowerCase(Locale.ROOT),
                             rank.name().toLowerCase(Locale.ROOT));
                     EdenLD.LOGGER.info("[Guilds] {} set {} in {} to {}: {}", staff, name, label, rank, reason);
                 }
@@ -623,7 +623,7 @@ public final class GuildDesk {
                 // Over the new leader's claim limit: staff may still transfer, and are told the excess (finding 11).
                 Component landNote = error == null ? GuildManager.staffTransferNote(server, guild, target) : null;
                 if (error == null) {
-                    logStaff(admin, guild, "transfer", reason, name, old);
+                    logStaff(admin, guild, target, "transfer", reason, name, old);
                     EdenLD.LOGGER.info("[Guilds] {} made {} the leader of {} (was {}): {}", staff, name, label, old, reason);
                 }
                 done = Component.translatable("message.eden_ld.moderation.guild.transferred", name);
@@ -674,6 +674,9 @@ public final class GuildDesk {
         HubServer.refreshWaystones(server);
         EdenLD.LOGGER.info("[Guilds] {} disbanded the guild [{}] {} ({} members, {} LC in the bank): {}",
                 admin.getGameProfile().getName(), guild.tag, guild.name, members, guild.bank.balance, reason);
+        // The guild's own staff log goes with it: the audit keeps the disband (1.3.138).
+        StaffAudit.record(admin, "guild.disband", null, "[" + guild.tag + "] " + guild.name + " " + guild.id + " ("
+                + members + " members, " + guild.bank.balance + " LC in the bank): " + reason);
         VIEWS.values().removeIf(view -> view.guild().equals(guild.id));
         return freed == null ? Component.translatable("message.eden_ld.admin.disbanded", guild.name)
                 : Component.translatableWithFallback("message.eden_ld.admin.disbanded_freed",
@@ -686,8 +689,19 @@ public final class GuildDesk {
 
     /** Into the guild's staff log; {@code details} are tab-joined values the window words per action. */
     private static void logStaff(ServerPlayer admin, Guild guild, String action, String reason, String... details) {
+        logStaff(admin, guild, (UUID) null, action, reason, details);
+    }
+
+    /**
+     * As above, about one member ({@code member}: the audit's target). The guild's own staff log stays the guild's
+     * history; the staff audit (1.3.138) is the staff member's, across every guild.
+     */
+    private static void logStaff(ServerPlayer admin, Guild guild, @Nullable UUID member, String action, String reason,
+                                 String... details) {
         GuildManager.get(admin.server).addStaffLog(guild, new Guild.StaffEntry(System.currentTimeMillis(),
                 admin.getUUID(), admin.getGameProfile().getName(), action, reason, String.join("\t", details)));
+        StaffAudit.record(admin, "guild." + action, member, "[" + guild.tag + "] " + guild.name + " " + guild.id
+                + (details.length == 0 ? "" : " (" + String.join(", ", details) + ")") + ": " + reason);
     }
 
     /** Members are told: a chat line to those online, and a system line in the guild's chat (the hub shows it). */

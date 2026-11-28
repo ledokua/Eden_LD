@@ -128,8 +128,15 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
     @Nullable
     private static Section lastSection;
 
-    /** One step back inside the window (1.3.137): the section, and the report it showed («← до #128»). */
-    private record Back(Section section, long report) {
+    /**
+     * One step back inside the window (1.3.137): the section, and the report it showed («← до #128»), or for the
+     * Players section the player its page showed (1.3.138), so «← Гравці» returns to that player even when another
+     * player's page was opened from the case in between.
+     */
+    private record Back(Section section, long report, @Nullable java.util.UUID player, String playerName) {
+        Back(Section section, long report) {
+            this(section, report, null, "");
+        }
     }
 
     private final Screen parent;
@@ -673,6 +680,11 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
         openPlayer(player, name);
     }
 
+    /** Whether the Players section is the one shown (the player page's summary retries only then). */
+    boolean showingPlayers() {
+        return section == Section.PLAYERS;
+    }
+
     /** Whether this staff member has the Players section (a report's Profile button). */
     boolean mayOpenPlayers() {
         return allowed(Section.PLAYERS);
@@ -681,6 +693,30 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
     /** Whether the player page has the Punish tab for this staff member (BanHammer rights). */
     boolean mayPunish() {
         return allowed(Section.PLAYERS) && (staff() & HomeData.STAFF_PUNISH) != 0;
+    }
+
+    /** Whether this staff member has the Reports section (the player page's report index opens cases there). */
+    boolean mayOpenReports() {
+        return allowed(Section.REPORTS);
+    }
+
+    /**
+     * A case from the player page's report index (1.3.138): the player page goes on the back stack, so «← Гравці»
+     * returns to it (the page keeps its player and tab), and from there the stack goes on to the report it came from.
+     */
+    void openReportFromPlayer(long id) {
+        if (!allowed(Section.REPORTS)) {
+            return;
+        }
+        Back here = new Back(Section.PLAYERS, -1, punish.selectedId(), punish.selectedName());
+        if (!here.equals(back.peek())) {
+            back.push(here);
+        }
+        while (back.size() > 8) {
+            back.removeLast();
+        }
+        reports.showCase(id);
+        show(Section.REPORTS);
     }
 
     /** The open section (and its report) onto the back stack, before going elsewhere inside the window. */
@@ -711,6 +747,11 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
             // The server's view still has the report picked (filters and search too); asked again in case a search
             // moved it. The case shows, with its draft.
             reports.showCase(previous.report());
+        }
+        if (previous.section() == Section.PLAYERS && previous.player() != null
+                && !previous.player().equals(punish.selectedId())) {
+            // Another player's page was opened since (a case's Profile button): back to the one the index came from.
+            punish.showPlayer(previous.player(), previous.playerName());
         }
         show(previous.section());
     }
@@ -789,7 +830,7 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
     private void requestSection() {
         switch (section) {
             case LOG -> ClientPlayNetworking.send(new HubPayloads.MailLogRequest(logEveryone, 0));
-            case PLAYERS -> punish.requestResults();
+            case PLAYERS -> punish.onShown();
             case PUNISH_LOG -> ClientPlayNetworking.send(HubPayloads.PunishLogRequest.INSTANCE);
             case ACTIVITIES -> activities.request();
             case GUILDS -> guilds.request();

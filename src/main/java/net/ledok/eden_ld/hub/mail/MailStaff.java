@@ -285,6 +285,15 @@ public final class MailStaff {
                         titles.put(text.language(), text.title());
                     }
                 }
+                // The audit's target is the one recipient of a personal mail; a group mail names only the count.
+                UUID single = !recipients.all() && recipients.players().size() == 1
+                        ? recipients.players().iterator().next() : null;
+                net.ledok.eden_ld.hub.moderation.StaffAudit.record(player, "mail.send", single, "#" + id + " to "
+                        + (recipients.all() ? "everyone" : recipients.players().size() + " player(s)")
+                        + (draft.coins() > 0 ? ", " + draft.coins() + " coins" : "")
+                        + (draft.items().isEmpty() ? "" : ", " + draft.items().size() + " item(s)")
+                        + (draft.wardrobe().isEmpty() ? "" : ", wardrobe " + String.join(" ", draft.wardrobe()))
+                        + ": " + String.join(" / ", titles.values()));
                 MailHub.announceStaffMail(player.server, recipients.all(), recipients.players(), titles,
                         draft.defaultLanguage());
                 notice(player, count < 0 ? Component.translatable("message.eden_ld.moderation.sent_all")
@@ -434,6 +443,8 @@ public final class MailStaff {
                         boolean ok = error == null && Boolean.TRUE.equals(recalled);
                         if (ok) {
                             EdenLD.LOGGER.info("[Mail] {} recalled mail #{}", player.getGameProfile().getName(), mailId);
+                            net.ledok.eden_ld.hub.moderation.StaffAudit.record(player, "mail.recall", null,
+                                    "#" + mailId + (anyones ? " (anyone's)" : ""));
                         }
                         notice(player, Component.translatable(ok ? "message.eden_ld.moderation.recalled"
                                 : "message.eden_ld.mail.failed"), ok);

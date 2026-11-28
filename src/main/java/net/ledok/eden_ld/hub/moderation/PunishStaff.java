@@ -302,6 +302,9 @@ public final class PunishStaff {
             line.append(' ').append(reason);
         }
         EdenLD.LOGGER.info("{} ran /{} from the Moderation window", admin.getGameProfile().getName(), line);
+        // Audited as asked (BanHammer may still refuse it: its reply comes back as a notice, and its own history keeps
+        // what really happened). Lifts are punish.unban, punish.unmute, ….
+        StaffAudit.record(admin, "punish." + command, action.target(), line.toString());
         MinecraftServer server = admin.server;
         UUID adminId = admin.getUUID();
         CommandSource replies = new CommandSource() {

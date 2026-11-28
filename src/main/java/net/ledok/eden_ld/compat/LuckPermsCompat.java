@@ -62,6 +62,16 @@ public final class LuckPermsCompat {
     }
 
     /**
+     * The groups a player is directly in (their inheritance nodes, expired temporary ones left out), primary group
+     * first, online or not: LuckPerms loads an offline user's data first. For the Moderation player page's header
+     * (1.3.138), where staff want to see what was given (default, prime), not every group inherited through them.
+     * Completes off the server thread; empty without LuckPerms or when the user can't be loaded.
+     */
+    public static java.util.concurrent.CompletableFuture<java.util.List<String>> loadGroups(java.util.UUID player) {
+        return LOADED ? Hook.loadGroups(player) : java.util.concurrent.CompletableFuture.completedFuture(java.util.List.of());
+    }
+
+    /**
      * A string meta value (group inheritance resolved), e.g.
      * {@code /lp group prime meta set eden_ld.name_color #69118f}; null when unset.
      */
@@ -453,6 +463,29 @@ public final class LuckPermsCompat {
                 return best;
             } catch (IllegalStateException e) {
                 return 0;
+            }
+        }
+
+        static java.util.concurrent.CompletableFuture<java.util.List<String>> loadGroups(java.util.UUID player) {
+            try {
+                return net.luckperms.api.LuckPermsProvider.get().getUserManager().loadUser(player)
+                        .thenApply(user -> {
+                            java.util.List<String> groups = new java.util.ArrayList<>();
+                            String primary = user.getPrimaryGroup();
+                            for (net.luckperms.api.node.types.InheritanceNode node
+                                    : user.getNodes(net.luckperms.api.node.NodeType.INHERITANCE)) {
+                                if (!node.hasExpired() && node.getValue() && !groups.contains(node.getGroupName())) {
+                                    groups.add(node.getGroupName());
+                                }
+                            }
+                            if (primary != null && groups.remove(primary)) {
+                                groups.add(0, primary);
+                            }
+                            return java.util.List.copyOf(groups);
+                        })
+                        .exceptionally(error -> java.util.List.of());
+            } catch (IllegalStateException e) {
+                return java.util.concurrent.CompletableFuture.completedFuture(java.util.List.of());
             }
         }
 

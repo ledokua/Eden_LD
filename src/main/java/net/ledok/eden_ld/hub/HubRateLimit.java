@@ -68,6 +68,13 @@ public final class HubRateLimit {
      * at most; a burst of 8, then 4 a second. Over it the search is dropped silently (the list stays as it was).
      */
     public static final HubRateLimit MODERATION_SEARCH = new HubRateLimit(8, 4.0);
+    /**
+     * The Moderation player page's summary and its buttons (1.3.138): a summary asks LuckPerms, Economy_LD and
+     * BanHammer's database and may read a statistics file, and a button runs a command or teleports. A burst of 8, then
+     * 2 a second: opening players one after another is never refused. Over it the request is dropped (the summary
+     * keeps what it shows; a refused button says "slow down").
+     */
+    public static final HubRateLimit STAFF_PLAYER = new HubRateLimit(8, 2.0);
 
     /** A refused player hears about it at most this often, so the refusal itself isn't a packet amplifier. */
     private static final long WARN_GAP_MS = 1_000;

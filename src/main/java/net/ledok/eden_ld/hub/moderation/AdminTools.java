@@ -60,6 +60,8 @@ public final class AdminTools {
         ServerPlayNetworking.registerGlobalReceiver(HubPayloads.ActivityLiveRequest.TYPE,
                 (payload, context) -> context.server().execute(() -> sendLive(context.player(), payload.selected())));
         GuildDesk.initialize();
+        PlayerSummary.initialize();
+        StaffAudit.initialize();
     }
 
     private static boolean may(ServerPlayer admin, String node) {
@@ -78,6 +80,8 @@ public final class AdminTools {
             case WORLD -> may(admin, EdenPermissions.WORLD);
             case REPORTS -> may(admin, EdenPermissions.REPORTS);
             case POLL -> may(admin, EdenPermissions.POLL);
+            // The player page's summary and buttons (1.3.138): each button checks its own right too.
+            case PlayerSummary.INFO, PlayerSummary.ACTIONS -> PlayerSummary.mayView(admin);
             default -> false;
         };
     }
@@ -86,6 +90,11 @@ public final class AdminTools {
 
     private static void send(ServerPlayer admin, String area, UUID target) {
         if (!allowed(admin, area)) {
+            return;
+        }
+        if (PlayerSummary.INFO.equals(area)) {
+            // Gathered off the server thread; PlayerSummary sends the answer itself.
+            PlayerSummary.send(admin, target);
             return;
         }
         MinecraftServer server = admin.server;
@@ -301,6 +310,7 @@ public final class AdminTools {
             } else {
                 EdenLD.LOGGER.info("{} {} {} {} for {}", admin.getGameProfile().getName(), on ? "unlocked" : "locked",
                         theme ? "theme" : "background", id, target);
+                StaffAudit.record(admin, (on ? "unlock." : "lock.") + (theme ? "theme" : "background"), target, id);
                 if (theme) {
                     HubServer.pushSettings(server, target);
                 } else {
@@ -328,6 +338,11 @@ public final class AdminTools {
             notice(admin, Component.translatable("message.eden_ld.moderation.not_allowed"), false);
             return;
         }
+        if (PlayerSummary.ACTIONS.equals(area)) {
+            // The player page's buttons (TP, InvView, DeathsHelper): checked, audited and answered there; nothing to resend.
+            PlayerSummary.act(admin, action.action(), action.target());
+            return;
+        }
         MinecraftServer server = admin.server;
         UUID target = action.target();
         CompoundTag args = action.args();
@@ -351,6 +366,7 @@ public final class AdminTools {
                 int amount = Math.max(1, Math.min(100, args.getInt("amount")));
                 EdenDailyApi.grantExtraRerolls(server, target, amount);
                 EdenLD.LOGGER.info("{} gave {} extra rerolls to {}", name, amount, target);
+                StaffAudit.record(admin, "dailies.rerolls", target, "+" + amount);
                 yield Component.translatable("message.eden_ld.admin.rerolls", amount);
             }
             case "dailies/reset" -> {
@@ -360,6 +376,7 @@ public final class AdminTools {
                     HubServer.pushDailies(player);
                 }
                 EdenLD.LOGGER.info("{} reset today's dailies of {}", name, target);
+                StaffAudit.record(admin, "dailies.reset", target, "");
                 yield Component.translatable("message.eden_ld.admin.dailies_reset");
             }
             case "dungeons/complete" -> {
@@ -371,6 +388,7 @@ public final class AdminTools {
                 net.ledok.eden_ld.hub.activity.ActivityServer.credit(server, id, difficulty.isBlank() ? null : difficulty,
                         true, Math.max(0, args.getLong("seconds")) * 1000L, 0, List.of(target));
                 EdenLD.LOGGER.info("{} recorded a clear of {} {} for {}", name, id, difficulty, target);
+                StaffAudit.record(admin, "activity.complete", target, id + " " + difficulty);
                 yield Component.translatable("message.eden_ld.admin.dungeon_complete");
             }
             case "activities/save" -> {
@@ -395,6 +413,8 @@ public final class AdminTools {
                 server.getPlayerList().getPlayers().forEach(net.ledok.eden_ld.hub.activity.ActivityServer::send);
                 EdenLD.LOGGER.info("{} set up activity {} (shown: {}, closed: {})", name, id, args.getBoolean("visible"),
                         args.getBoolean("closed"));
+                StaffAudit.record(admin, "activity.save", null, id + " shown " + args.getBoolean("visible") + ", closed "
+                        + args.getBoolean("closed"));
                 yield Component.translatable("message.eden_ld.admin.activity_saved");
             }
             case "activities/teleport", "activities/rename", "activities/admin", "activities/force_end",
@@ -406,6 +426,7 @@ public final class AdminTools {
                 ResourceLocation id = args.getString("id").isBlank() ? null : ResourceLocation.tryParse(args.getString("id"));
                 net.ledok.eden_ld.hub.activity.ActivityProgress.reset(server, target, id);
                 EdenLD.LOGGER.info("{} reset activity stats ({}) of {}", name, id == null ? "all" : id, target);
+                StaffAudit.record(admin, "activity.reset", target, id == null ? "all" : id.toString());
                 yield Component.translatable("message.eden_ld.admin.dungeon_reset");
             }
             case "emojis/add" -> {
@@ -420,6 +441,7 @@ public final class AdminTools {
                 FavoriteBonus.grant(server, target, kind, amount, ms);
                 EmojiRegistry.limitsChanged(server, target);
                 EdenLD.LOGGER.info("{} gave {} {} bonus slots ({}) to {}", name, amount, kind.id(), duration, target);
+                StaffAudit.record(admin, "emojis.bonus", target, amount + " " + kind.id() + (duration.isEmpty() ? "" : " for " + duration));
                 yield Component.translatable("message.eden_ld.admin.bonus_added");
             }
             case "emojis/clear" -> {
@@ -429,6 +451,7 @@ public final class AdminTools {
                 // Logged like "emojis/add" (it wasn't: a cleared grant left no trace).
                 EdenLD.LOGGER.info("{} cleared {} bonus slot grants ({}) of {}", name, removed,
                         kind == null ? "all" : kind.id(), target);
+                StaffAudit.record(admin, "emojis.clear", target, removed + " grant(s) of " + (kind == null ? "all" : kind.id()));
                 yield Component.translatable("message.eden_ld.admin.bonus_cleared");
             }
             // With a reason since 1.3.21 (refused without one).
@@ -442,6 +465,7 @@ public final class AdminTools {
                 manager.forceDisband(server, party);
                 HubServer.syncParties(server);
                 EdenLD.LOGGER.info("{} disbanded the party {}", name, party.tag);
+                StaffAudit.record(admin, "party.disband", null, party.tag);
                 yield Component.translatable("message.eden_ld.admin.disbanded", party.tag);
             }
             case "server/emoji_reload" -> {
@@ -449,6 +473,7 @@ public final class AdminTools {
                     yield null;
                 }
                 EmojiRegistry.reload(server);
+                StaffAudit.record(admin, "server.emoji_reload", null, "");
                 yield Component.translatable("message.eden_ld.admin.emojis_reloading");
             }
             case "server/dump" -> {
@@ -481,6 +506,7 @@ public final class AdminTools {
                 }
                 OpOnlyCommands.set(server, names);
                 EdenLD.LOGGER.info("{} set the op-only commands: {}", name, names);
+                StaffAudit.record(admin, "server.op_only", null, String.join(" ", names));
                 yield Component.translatable("message.eden_ld.admin.op_only_saved", names.size());
             }
             default -> switch (area) {
@@ -574,6 +600,7 @@ public final class AdminTools {
                     admin.sendSystemMessage(refused.copy().withStyle(net.minecraft.ChatFormatting.RED));
                 } else {
                     EdenLD.LOGGER.info("{} teleported to activity {}", name, id);
+                    StaffAudit.record(admin, "tp.activity", null, id.toString());
                 }
                 done = null;
             }
@@ -588,6 +615,7 @@ public final class AdminTools {
                     Activities.changed();
                     server.getPlayerList().getPlayers().forEach(net.ledok.eden_ld.hub.activity.ActivityServer::send);
                     EdenLD.LOGGER.info("{} renamed activity {} to \"{}\"", name, id, newName);
+                    StaffAudit.record(admin, "activity.rename", null, id + " -> " + newName);
                 }
                 done = Component.translatable("message.eden_ld.admin.activity_renamed", newName);
             }
@@ -595,6 +623,7 @@ public final class AdminTools {
                 refused = source.openAdmin(admin, id);
                 if (refused == null) {
                     EdenLD.LOGGER.info("{} opened the admin screen of activity {}", name, id);
+                    StaffAudit.record(admin, "activity.admin", null, id.toString());
                 }
                 done = null;
             }
@@ -613,6 +642,8 @@ public final class AdminTools {
                     EdenLD.LOGGER.info("{} ended {} of activity {}", name,
                             instance == null ? "every run" : "the run at " + instance.dimension() + " "
                                     + instance.pos().toShortString(), id);
+                    StaffAudit.record(admin, "activity.force_end", null, id + (instance == null ? " every run"
+                            : " " + instance.dimension() + " " + instance.pos().toShortString()));
                 }
                 done = Component.translatable(instance == null ? "message.eden_ld.admin.activity_ended_all"
                         : "message.eden_ld.admin.activity_ended");
@@ -636,6 +667,8 @@ public final class AdminTools {
                     EdenLD.LOGGER.info("{} reset the cooldown of {} of activity {}", name,
                             instance == null ? "every instance" : "the instance at " + instance.dimension() + " "
                                     + instance.pos().toShortString(), id);
+                    StaffAudit.record(admin, "activity.reset_cooldown", null, id + (instance == null ? " every instance"
+                            : " " + instance.dimension() + " " + instance.pos().toShortString()));
                 }
                 done = Component.translatable(instance == null ? "message.eden_ld.admin.activity_cooldowns_reset_all"
                         : "message.eden_ld.admin.activity_cooldown_reset");
@@ -656,6 +689,7 @@ public final class AdminTools {
                     Activities.changed();
                     server.getPlayerList().getPlayers().forEach(net.ledok.eden_ld.hub.activity.ActivityServer::send);
                     EdenLD.LOGGER.info("{} forgot activity {}", name, id);
+                    StaffAudit.record(admin, "activity.forget", null, id.toString());
                 }
                 done = Component.translatable("message.eden_ld.admin.activity_forgotten", id.toString());
             }

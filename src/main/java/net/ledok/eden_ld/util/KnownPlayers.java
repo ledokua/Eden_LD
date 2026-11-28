@@ -40,6 +40,37 @@ public final class KnownPlayers {
     }
 
     /**
+     * Whether a command argument {@code name} that another mod resolves with {@code GameProfileArgument} (that is,
+     * {@code GameProfileCache.get(String)}) lands on {@code target}, answered from memory only: an online player with
+     * that name must be the target, and the user cache's entry for the name must be the target's and not about to
+     * expire. An expired or missing entry would make {@code get(String)} ask Mojang on the server thread and rewrite
+     * usercache.json, and a name taken over by someone else would open that newcomer's data instead.
+     */
+    public static boolean nameResolvesTo(MinecraftServer server, String name, java.util.UUID target) {
+        if (name == null || name.isBlank() || target == null) {
+            return false;
+        }
+        ServerPlayer online = server.getPlayerList().getPlayerByName(name);
+        if (online != null && !online.getUUID().equals(target)) {
+            return false;
+        }
+        GameProfileCache cache = server.getProfileCache();
+        if (cache == null) {
+            return false;
+        }
+        Object entry = ((GameProfileCacheAccessor) cache).eden_ld$profilesByName().get(name.toLowerCase(Locale.ROOT));
+        if (entry == null) {
+            return false;
+        }
+        GameProfileInfoAccessor info = (GameProfileInfoAccessor) entry;
+        GameProfile profile = info.eden_ld$profile();
+        java.util.Date expires = info.eden_ld$expirationDate();
+        // A minute's margin: the command runs right after this check, but never on an entry at its edge.
+        return profile != null && target.equals(profile.getId()) && expires != null
+                && expires.getTime() > System.currentTimeMillis() + 60_000L;
+    }
+
+    /**
      * A player typed in a command as a name ({@link #byName}) or a uuid (with or without dashes): any uuid counts, even
      * one this server has never seen — for staff commands that work on offline wardrobes. The profile's name is the
      * known one, else "" (only the user cache is asked, never Mojang: review finding 22).

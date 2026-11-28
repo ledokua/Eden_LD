@@ -39,7 +39,16 @@ public final class EconomyCompat {
     }
 
     public static void fetchBalance(ServerPlayer player, BalanceConsumer onResult) {
-        MinecraftServer server = player.getServer();
+        fetchBalance(player.getServer(), player.getUUID(), player.getGameProfile().getName(), onResult);
+    }
+
+    /**
+     * As {@link #fetchBalance(ServerPlayer, BalanceConsumer)} for any player, online or not (1.3.138: the Moderation
+     * player page shows an offline player's LC). {@code name} must be the player's real name: Economy_LD stores it with
+     * the wallet (and creates an empty wallet for a uuid it has never seen, as a balance lookup always did).
+     */
+    public static void fetchBalance(@org.jetbrains.annotations.Nullable MinecraftServer server, UUID uuid, String name,
+                                    BalanceConsumer onResult) {
         if (!LOADED || server == null || !resolve()) {
             onResult.onResult(false, 0L);
             return;
@@ -47,8 +56,7 @@ public final class EconomyCompat {
         try {
             Object manager = getInstance.invoke(null);
             @SuppressWarnings("unchecked")
-            CompletableFuture<Long> future = (CompletableFuture<Long>) getBalance
-                    .invoke(manager, player.getUUID(), player.getGameProfile().getName());
+            CompletableFuture<Long> future = (CompletableFuture<Long>) getBalance.invoke(manager, uuid, name);
             // Answered once: by the lookup, or (1.3.102) after ANSWER_TIMEOUT_SECONDS without one, so a hanging
             // database never keeps the hub's Home and Mail from coming (both wait on the balance).
             java.util.concurrent.atomic.AtomicBoolean answered = new java.util.concurrent.atomic.AtomicBoolean();
@@ -59,8 +67,7 @@ public final class EconomyCompat {
                 }
                 if (cause != null || balance == null) {
                     if (cause != null) {
-                        EdenLD.LOGGER.warn("[Economy] Balance lookup failed for {}.",
-                                player.getGameProfile().getName(), cause);
+                        EdenLD.LOGGER.warn("[Economy] Balance lookup failed for {}.", name, cause);
                     }
                     onResult.onResult(false, 0L);
                 } else {
@@ -71,7 +78,7 @@ public final class EconomyCompat {
                     .execute(() -> OnServerThread.run(server, () -> {
                         if (answered.compareAndSet(false, true)) {
                             EdenLD.LOGGER.warn("[Economy] Balance lookup for {} gave no answer in {} s; going on without "
-                                    + "the balance.", player.getGameProfile().getName(), ANSWER_TIMEOUT_SECONDS);
+                                    + "the balance.", name, ANSWER_TIMEOUT_SECONDS);
                             onResult.onResult(false, 0L);
                         }
                     }));

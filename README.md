@@ -1095,7 +1095,21 @@ the sections you may use:
 - **Players**: search anyone who has joined — with nothing typed, who's online and then the 30 most
   recently active ("3 h ago"); offline players need at least 2 letters, and the search waits a quarter second
   after the last key (1.3.137: names and dates come from an index built once at start, off the server thread,
-  and kept by joins and quits, so searching costs the server no file reads) — and open their page. Its tabs, each for staff with its node:
+  and kept by joins and quits, so searching costs the server no file reads) — and open their page.
+  Its **summary** (1.3.138, folds away with ▴) heads every tab: the UUID (⧉ copies it), online or last seen and
+  first seen, playtime on this server (shown to staff even when the player made their profile private, marked "(private)", and
+  each such look is recorded in the staff audit as `playtime.view`), guild and rank, LuckPerms groups, LC
+  (Economy_LD's `economy_ld.balance.others`), active punishments with their end and the warning count (with a
+  BanHammer command or the punishment log), and the reports **filed by** and **about** them (with
+  `eden_ld.admin.reports`; **Show** lists the newest of each, and a click opens the case in Reports with «←» back to
+  the page; old complaints that only named their target aren't counted). The slow parts are read off the server
+  thread and come in one answer. Then its buttons, each checked on the server and recorded in the staff audit:
+  **TP** (`eden_ld.admin.teleport`, online players; `tp.player`), **Inventory** / **Ender chest** (with
+  [InvView](https://www.curseforge.com/minecraft/mc-mods/inv-view): runs `/view inv|echest <player>` as you, so InvView's
+  `invview.command.*` nodes and protected players apply; `inv.view` / `echest.view`) and **Deaths** (with
+  DeathsHelper_LD: runs `/deaths view <player>` as you, opening its death log with restore and delete as its
+  `deathshelper_ld.*` nodes allow; `deaths.view`). A button shows only when its mod is installed and you may run
+  its command. Its tabs, each for staff with its node:
   - **Punish** (with [BanHammer](https://modrinth.com/mod/banhammer)): **Ban, IP ban, Mute, Warn** —
     permanent or for a while (1h, 1d, 7d, 30d, or any length like `2d12h`) — or **Kick**, with a
     reason and optionally **Silent** (only staff see the chat message); lift active punishments

@@ -168,9 +168,10 @@ public final class ProfileServer {
     /**
      * Playtime on this server (ticks) from the player's statistics, -1 when unknown, handed to {@code onDone} on the
      * server thread: at once for online players and cached values, else after a read off the server thread
-     * (review finding 36).
+     * (review finding 36). Public for the Moderation player page (1.3.138), which shows it to staff whatever the
+     * player's profile privacy says ({@code PlayerSummary}, audited there).
      */
-    private static void serverPlaytimeTicks(MinecraftServer server, UUID uuid, LongConsumer onDone) {
+    public static void serverPlaytimeTicks(MinecraftServer server, UUID uuid, LongConsumer onDone) {
         ServerPlayer online = server.getPlayerList().getPlayer(uuid);
         if (online != null) {
             onDone.accept(online.getStats().getValue(Stats.CUSTOM.get(Stats.PLAY_TIME)));

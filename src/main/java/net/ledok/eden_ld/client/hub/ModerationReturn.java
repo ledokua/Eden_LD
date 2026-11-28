@@ -14,9 +14,12 @@ import org.lwjgl.glfw.GLFW;
 /**
  * Back to the Moderation window after another mod's screen it opened, like {@link ActivityReturn} does for the hub:
  * an activity source's admin screen or a run's details (Moderation → Activities), or a suggestion's editor
- * (Moderation → Reports → Open in editor, 1.3.137). The button arms this; the next screen the server opens (and any
+ * (Moderation → Reports → Open in editor, 1.3.137), or InvView's chest and DeathsHelper_LD's death log from a player
+ * page (Moderation → Players, 1.3.138). The button arms this; the next screen the server opens (and any
  * screen of the same mod it opens in turn) is followed, and when the admin closes it with Esc the Moderation window
- * reopens where they were: Activities with the same activity picked, or Reports on the same report. Closed any other
+ * reopens where they were: Activities with the same activity picked, Reports on the same report, or the same player's
+ * page. InvView's chest is a vanilla container screen: followed all the same, since only the armed click within
+ * {@link #ARM_MILLIS} lets a screen be followed at all. Closed any other
  * way, nothing happens.
  * <p>
  * It also forgets the window's per-server state (report counts, the last section) when the client leaves a server.
@@ -32,6 +35,10 @@ public final class ModerationReturn {
     private static String selected = "";
     /** The report to come back to (an editor opened from Reports), or -1 for {@link #selected}'s activity. */
     private static long report = -1;
+    /** The player whose page to come back to (InvView / DeathsHelper from the Players section), or null. */
+    @Nullable
+    private static java.util.UUID player;
+    private static String playerName = "";
     @Nullable
     private static Screen followed;
     private static String followedPackage = "";
@@ -47,6 +54,8 @@ public final class ModerationReturn {
         parent = moderationParent;
         selected = activity;
         report = -1;
+        player = null;
+        playerName = "";
     }
 
     /** A suggestion's editor asked for (Reports → Open in editor): Esc there comes back to Reports on report {@code id}. */
@@ -55,6 +64,21 @@ public final class ModerationReturn {
         parent = moderationParent;
         selected = "";
         report = id;
+        player = null;
+        playerName = "";
+    }
+
+    /**
+     * Another mod's view of a player asked for from their page (InvView's inventory or ender chest, DeathsHelper_LD's
+     * deaths): Esc there comes back to the Players section on that player.
+     */
+    static void armPlayer(@Nullable Screen moderationParent, java.util.UUID uuid, String name) {
+        armedAt = System.currentTimeMillis();
+        parent = moderationParent;
+        selected = "";
+        report = -1;
+        player = uuid;
+        playerName = name == null ? "" : name;
     }
 
     /**
@@ -67,6 +91,8 @@ public final class ModerationReturn {
             parent = null;
             selected = "";
             report = -1;
+            player = null;
+            playerName = "";
         }
     }
 
@@ -113,8 +139,12 @@ public final class ModerationReturn {
                 Screen back = parent;
                 String activity = selected;
                 boolean toReports = report >= 0;
+                java.util.UUID toPlayer = player;
+                String toPlayerName = playerName;
                 stop();
-                if (toReports) {
+                if (toPlayer != null) {
+                    ModerationScreen.openPlayerFrom(back, toPlayer, toPlayerName);
+                } else if (toReports) {
                     // The server's view still has that report picked (the editor action picked it).
                     ModerationScreen.openReportsFrom(back);
                 } else {
@@ -159,5 +189,7 @@ public final class ModerationReturn {
         parent = null;
         selected = "";
         report = -1;
+        player = null;
+        playerName = "";
     }
 }

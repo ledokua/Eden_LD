@@ -664,7 +664,7 @@ public final class ReportDesk {
             tag.putBoolean("partial", true);
             tag.putBoolean("in_view", ReportRules.matches(view.filter(), view.kind(), view.query(), me, partial));
             tag.put("row", row(partial));
-            tag.put("detail", detail(server, store, partial));
+            tag.put("detail", detail(server, store, partial, EdenPermissions.mayTeleport(admin)));
             return tag;
         }
         Report selected = view.selected() >= 0 ? store.byId(view.selected()) : null;
@@ -673,7 +673,7 @@ public final class ReportDesk {
         }
         tag.put("rows", rows);
         if (selected != null) {
-            tag.put("detail", detail(server, store, selected));
+            tag.put("detail", detail(server, store, selected, EdenPermissions.mayTeleport(admin)));
         }
         return tag;
     }
@@ -716,6 +716,9 @@ public final class ReportDesk {
                             Integer.parseInt(parts[3]) + 0.5, admin.getYRot(), admin.getXRot());
                     EdenLD.LOGGER.info("[Reports] {} teleported to #{}'s {}", admin.getGameProfile().getName(), report.id,
                             target ? "target" : "reporter");
+                    StaffAudit.record(admin, "tp.report", target ? report.target : report.reporter,
+                            "#" + report.id + " " + (target ? "target" : "reporter") + " @ " + parts[0] + " "
+                                    + parts[1] + " " + parts[2] + " " + parts[3]);
                     return null;
                 }
             } catch (NumberFormatException ignored) {
@@ -742,7 +745,8 @@ public final class ReportDesk {
         return row;
     }
 
-    private static CompoundTag detail(MinecraftServer server, Reports store, Report report) {
+    /** {@code teleport}: whether the viewer has {@link EdenPermissions#TELEPORT}; without it the TP buttons are hidden. */
+    private static CompoundTag detail(MinecraftServer server, Reports store, Report report, boolean teleport) {
         CompoundTag tag = row(report);
         tag.putUUID("reporter_uuid", report.reporter);
         tag.putString("text", report.text);
@@ -784,8 +788,11 @@ public final class ReportDesk {
         }
         report.messages.forEach(message -> messages.add(message(message)));
         tag.put("messages", messages);
-        tag.putBoolean("has_reporter_pos", hasPosition(report, "Reporter: "));
-        tag.putBoolean("has_target_pos", hasPosition(report, "Target: "));
+        // Staff without the teleport node (1.3.138) see no TP buttons: the window offers a button only for a position
+        // it has. The server refuses the action anyway ("tp" in act).
+        tag.putBoolean("has_reporter_pos", teleport && hasPosition(report, "Reporter: "));
+        tag.putBoolean("has_target_pos", teleport && hasPosition(report, "Target: "));
+        tag.putBoolean("may_tp", teleport);
         return tag;
     }
 
@@ -870,21 +877,29 @@ public final class ReportDesk {
                 String reply = args.contains("reply") ? ReportRules.clip(args.getString("reply"), ReportRules.MAX_REPLY) : null;
                 int status = args.contains("status") ? args.getInt("status") : report.status;
                 update(admin.server, store, report, status, reply, note, name);
+                StaffAudit.record(admin, "report.save", report.reporter, "#" + report.id + " status " + report.status
+                        + (reply == null || reply.isEmpty() ? "" : " reply: " + reply));
                 yield Component.translatable("message.eden_ld.reports.saved", report.id);
             }
             case "message" -> message(admin, store, report, args, name);
             case "assign" -> {
                 store.setAssignee(report, report.assignee.equals(name) ? "" : name);
                 touched(store, report, name);
+                StaffAudit.record(admin, report.assignee.isEmpty() ? "report.unassign" : "report.assign", report.reporter,
+                        "#" + report.id);
                 yield null;
             }
-            case "tp" -> teleport(admin, report, args.getBoolean("target"));
+            // Its own node since 1.3.138 (plan 2a decision 4), checked here: the Reports node alone no longer teleports.
+            case "tp" -> EdenPermissions.mayTeleport(admin) ? teleport(admin, report, args.getBoolean("target"))
+                    : Component.translatable("message.eden_ld.moderation.not_allowed");
             case "handle" -> {
                 update(admin.server, store, report, Report.ACCEPTED, null, note, name);
+                StaffAudit.record(admin, "report.handle", report.reporter, "#" + report.id);
                 yield Component.translatable("message.eden_ld.reports.handled", report.id);
             }
             case "reopen" -> {
                 update(admin.server, store, report, Report.REVIEWING, null, note, name);
+                StaffAudit.record(admin, "report.reopen", report.reporter, "#" + report.id);
                 yield Component.translatable("message.eden_ld.reports.reopened", report.id);
             }
             case "editor" -> {
@@ -895,6 +910,7 @@ public final class ReportDesk {
                 try {
                     editor.open(admin, report.id, report.reporter, report.reporterName, report.reference, report.text,
                             report.payload);
+                    StaffAudit.record(admin, "report.editor", report.reporter, "#" + report.id + " " + report.category);
                 } catch (RuntimeException e) {
                     EdenLD.LOGGER.error("[Reports] The editor for {} failed on #{}", report.category, report.id, e);
                     yield Component.translatable("message.eden_ld.reports.editor_failed", report.category);
@@ -905,6 +921,7 @@ public final class ReportDesk {
                 if (note != null && !note.equals(report.note)) {
                     store.setNote(report, note);
                     touched(store, report, name);
+                    StaffAudit.record(admin, "report.note", report.reporter, "#" + report.id + ": " + note);
                 }
                 yield Component.translatable("message.eden_ld.reports.note_saved", report.id);
             }
@@ -925,6 +942,7 @@ public final class ReportDesk {
             if (withStatus) {
                 // Send and save with nothing typed: just the status, as Save.
                 update(admin.server, store, report, args.getInt("status"), null, null, name);
+                StaffAudit.record(admin, "report.save", report.reporter, "#" + report.id + " status " + report.status);
                 return Component.translatable("message.eden_ld.reports.saved", report.id);
             }
             KEPT.add(admin.getUUID());
@@ -940,6 +958,8 @@ public final class ReportDesk {
             if (withStatus && store.setStatus(report, args.getInt("status"), name, now)) {
                 mailStatus(report, "");
             }
+            StaffAudit.record(admin, "report.note", report.reporter, "#" + report.id
+                    + (withStatus ? " status " + report.status : "") + ": " + text);
             touched(store, report, name);
             return withStatus ? Component.translatable("message.eden_ld.reports.saved", report.id) : null;
         }
@@ -948,6 +968,8 @@ public final class ReportDesk {
         touched(store, report, name);
         EdenLD.LOGGER.info("[Reports] {} replied to #{}{}: {}", name, report.id,
                 statusChanged ? " (status " + report.status + ")" : "", text);
+        StaffAudit.record(admin, "report.reply", report.reporter, "#" + report.id
+                + (statusChanged ? " status " + report.status : "") + ": " + text);
         if (statusChanged && withStatus) {
             mailStatus(report, text);
         } else {
