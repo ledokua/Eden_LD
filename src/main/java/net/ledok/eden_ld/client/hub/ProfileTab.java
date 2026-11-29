@@ -19,6 +19,7 @@ import net.ledok.vectorlib.client.canvas.layout.Grid;
 import net.ledok.vectorlib.client.canvas.layout.Insets;
 import net.ledok.vectorlib.client.canvas.layout.Justify;
 import net.ledok.vectorlib.client.canvas.layout.Sizing;
+import net.ledok.vectorlib.client.canvas.widget.Button;
 import net.ledok.vectorlib.client.canvas.widget.Label;
 import net.ledok.vectorlib.client.canvas.widget.Modal;
 import net.ledok.vectorlib.client.canvas.widget.ScrollPanel;
@@ -73,11 +74,12 @@ final class ProfileTab {
         boolean ready = data != null && subject != null && data.uuid().equals(subject);
         String background = ready && data.access() == HubPayloads.ProfileData.SHOWN
                 ? data.background() : HubSettings.DEFAULT_BACKGROUND;
+        boolean compact = HubWindow.compact();
         usePalette(background);
 
         Flex page = Flex.column().gap(6).padding(Insets.of(8, 8, 8, 8));
         page.sizing(Sizing.fill(), Sizing.expand());
-        if (pictured) {
+        if (compact && pictured) {
             page.background(picture(background, Surface.PAGE));
         }
         content.item(page);
@@ -95,7 +97,11 @@ final class ProfileTab {
             return;
         }
 
-        page.item(header(screen, data));
+        page.item(header(screen, data, background, compact));
+        if (!compact) {
+            // Use the equipped background in the header and the theme's colors for statistics and rewards.
+            usePalette(HubSettings.DEFAULT_BACKGROUND);
+        }
         Flex body = Flex.column().gap(6);
         body.sizing(Sizing.fixed(inner), Sizing.content());
         body.item(statsRow(data));
@@ -158,10 +164,26 @@ final class ProfileTab {
 
     // ---------------------------------------------------------------- header
 
-    private static Flex header(HubScreen screen, HubPayloads.ProfileData data) {
+    private static Flex header(HubScreen screen, HubPayloads.ProfileData data, String background, boolean compact) {
         Flex header = Flex.row().gap(8).alignItems(Align.CENTER);
-        header.sizing(Sizing.fill(), Sizing.content());
-        header.item(avatar(data));
+        header.sizing(Sizing.fill(), compact ? Sizing.content() : Sizing.fixed(72));
+        float avatarSize = compact ? 36 : 46;
+        header.item(avatar(data, avatarSize));
+        Button wardrobe = null;
+        int nameWidth = 0;
+        if (!compact) {
+            header.padding(Insets.of(6, 10, 6, 10));
+            header.background(pictured ? picture(background, Surface.PAGE)
+                    : EdenParchment.framed(EdenParchment.ROW_BG_ALT, EdenParchment.HAIRLINE));
+            if (data.self()) {
+                wardrobe = EdenParchment.fitButton(HubTab.WARDROBE.displayName(), 64, 16,
+                        () -> screen.selectTab(HubTab.WARDROBE));
+            }
+            nameWidth = (int) (inner + 6 - header.padding().horizontal() - avatarSize - header.gap() - (pictured ? 10 : 0));
+            if (wardrobe != null) {
+                nameWidth -= (int) (wardrobe.width() + 2 * header.gap());
+            }
+        }
 
         Flex names = Flex.column().gap(3);
         if (pictured) {
@@ -174,9 +196,16 @@ final class ProfileTab {
         Flex nameLine = Flex.row().gap(5).alignItems(Align.CENTER);
         // The plain name: Prime, the group and the guild are badges right here, so the chat prefix
         // ("[Prime] name") would only repeat them.
-        nameLine.item(TextNode.of(Component.literal(data.name())).color(TEXT).shadow(SHADOW).scale(1.5f));
+        Component playerName = Component.literal(data.name());
+        TextNode name = TextNode.of(playerName).color(TEXT).shadow(SHADOW).scale(1.5f);
+        if (!compact) {
+            int primeWidth = data.prime() ? (int) EdenParchment.fitWidth(tr("prime"), 0) + 5 : 0;
+            name.maxWidth(nameWidth - primeWidth).ellipsis(true);
+            name.tooltip(playerName);
+        }
+        nameLine.item(name);
         if (data.prime()) {
-            nameLine.item(pill(tr("prime"), PRIME));
+            nameLine.item(pill(tr("prime"), PRIME, 0));
         }
         names.item(nameLine);
         // Their title under the name (1.3.134), on a dark plate like above their head: title colors are made for that.
@@ -185,36 +214,47 @@ final class ProfileTab {
             Flex plate = Flex.row().padding(Insets.of(2, 4, 1, 4)).alignItems(Align.CENTER);
             plate.sizing(Sizing.content(), Sizing.content());
             plate.background(rect -> Shapes.roundRect(0, 0, rect.width(), rect.height(), 3).fill(0x90000000));
-            plate.item(TextNode.of(title).color(0xFFFFFFFF).shadow(true));
+            TextNode titleText = TextNode.of(title).color(0xFFFFFFFF).shadow(true);
+            if (!compact) {
+                titleText.maxWidth(nameWidth - 8).ellipsis(true);
+                plate.tooltip(title);
+            }
+            plate.item(titleText);
             names.item(plate);
         }
         Flex tags = Flex.row().gap(4).alignItems(Align.CENTER);
-        boolean anyTag = false;
-        if (!data.group().isEmpty()) {
-            tags.item(pill(Component.literal(data.group()), data.groupColor() >= 0 ? 0xFF000000 | data.groupColor() : TEXT_DIM));
-            anyTag = true;
+        boolean group = !data.group().isEmpty();
+        boolean guild = !data.guildTag().isEmpty();
+        int tagWidth = compact ? 0 : group && guild ? (nameWidth - 4) / 2 - 8 : nameWidth - 8;
+        if (group) {
+            tags.item(pill(Component.literal(data.group()),
+                    data.groupColor() >= 0 ? 0xFF000000 | data.groupColor() : TEXT_DIM, tagWidth));
         }
-        if (!data.guildTag().isEmpty()) {
+        if (guild) {
             tags.item(pill(Component.literal("[" + data.guildTag() + "] " + data.guildName()),
-                    0xFF000000 | data.guildColor()));
-            anyTag = true;
+                    0xFF000000 | data.guildColor(), tagWidth));
         }
-        if (anyTag) {
+        if (group || guild) {
             names.item(tags);
         }
         if (data.registeredAt() > 0) {
             String date = HubDates.full(data.registeredAt());
-            names.item(TextNode.of(tr("member_since", date)).color(TEXT_DIM).shadow(SHADOW));
+            TextNode memberSince = TextNode.of(tr("member_since", date)).color(TEXT_DIM).shadow(SHADOW);
+            if (!compact) {
+                memberSince.maxWidth(nameWidth).ellipsis(true);
+            }
+            names.item(memberSince);
         }
-        // No buttons here: backgrounds are picked in the Wardrobe, and the Profile bookmark always
-        // leads back to your own page.
         header.item(names);
+        if (wardrobe != null) {
+            header.spacer();
+            header.item(wardrobe);
+        }
         return header;
     }
 
     /** The head in a frame, with the level on a badge under it (like the site's "LVL 12"). */
-    private static CanvasNode avatar(HubPayloads.ProfileData data) {
-        float box = 36;
+    private static CanvasNode avatar(HubPayloads.ProfileData data, float box) {
         float badge = data.platform() ? 6 : 0;
         CanvasGroup avatar = new CanvasGroup() {
             @Override
@@ -224,7 +264,7 @@ final class ProfileTab {
         };
         int frame = data.prime() ? PRIME : LevelRing.COLOR;
         avatar.add(Shapes.roundRect(0, 0, box, box, 3).fill(0x90000000).stroke(frame, 1.5f));
-        CanvasNode face = PlayerFace.of(data.uuid(), data.name(), 32);
+        CanvasNode face = PlayerFace.of(data.uuid(), data.name(), box - 4);
         face.at(2, 2);
         avatar.add(face);
         if (data.platform()) {
@@ -238,12 +278,17 @@ final class ProfileTab {
         return avatar;
     }
 
-    private static Flex pill(Component text, int color) {
+    private static Flex pill(Component text, int color, int maxWidth) {
         Flex pill = Flex.row().padding(Insets.of(2, 4, 1, 4)).alignItems(Align.CENTER);
         pill.sizing(Sizing.content(), Sizing.content());
         int fill = !pictured || lightText ? 0x70000000 : 0x90FFFFFF;
         pill.background(rect -> Shapes.roundRect(0, 0, rect.width(), rect.height(), 4).fill(fill).stroke(color, 1));
-        pill.item(TextNode.of(text).color(color));
+        TextNode label = TextNode.of(text).color(color);
+        if (maxWidth > 0) {
+            label.maxWidth(maxWidth).ellipsis(true);
+            pill.tooltip(text);
+        }
+        pill.item(label);
         return pill;
     }
 

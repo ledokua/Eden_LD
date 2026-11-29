@@ -14,6 +14,7 @@ import net.ledok.eden_ld.hub.HubPayloads.NameRef;
 import net.ledok.eden_ld.hub.HubPayloads.PartyMember;
 import net.ledok.eden_ld.hub.guild.Guild;
 import net.ledok.eden_ld.hub.guild.GuildRank;
+import net.ledok.vectorlib.client.canvas.CanvasNode;
 import net.ledok.vectorlib.client.canvas.layout.Align;
 import net.ledok.vectorlib.client.canvas.layout.Flex;
 import net.ledok.vectorlib.client.canvas.layout.Insets;
@@ -40,36 +41,18 @@ import java.util.Locale;
 import java.util.UUID;
 
 /**
- * The Guild tab. Without a guild: create form (left), searchable guild directory
- * (center), invites (right). In a guild: a header (name, level, sub-tabs, settings gear) over
- * the sub-tab — Members (roster + member card, MOTD and chat), Recruiting (officers: invite
- * players, applications, pending invites), Quests, Level, Bank — and a settings dialog
- * (leader: everything, officers: MOTD only). Every action is a payload
- * the server re-validates against ranks; it answers with fresh {@link GuildData}.
+ * Guild discovery, membership and management. The server validates actions and responds with fresh {@link GuildData}.
  */
 final class GuildTab {
 
-    private static final float CREATE_WIDTH = 130;
-    private static final float INVITES_WIDTH = 118;
     /** The roster's width until the player drags the divider beside it. */
-    private static final float ROSTER_WIDTH = 118;
-    private static final float ROSTER_MIN = 96;
+    private static final float ROSTER_WIDTH = 152;
+    private static final float ROSTER_MIN = 126;
     private static final float CHAT_MIN = 200;
     private static final float GAP = 8;
-    /** The slim bar that hides/shows the right panel (like the Friends requests bar). */
-    private static final float BAR_WIDTH = 14;
-    /** No-guild side panels: the create form (open until toggled) and invites (null = open while any wait). */
-    private static boolean createOpen = true;
-    private static Boolean invitesOpen;
-    /** The no-guild side panels slide in and out (kept across rebuilds). */
-    private static final HubDrawer CREATE = new HubDrawer("eden_ld/guild/create", true);
-    private static final HubDrawer INVITES = new HubDrawer("eden_ld/guild/invites", false);
-    private static int seenInvites;
     /** Narrowest directory card before the list drops back to one column. */
-    private static final float DIRECTORY_CARD_MIN = 118;
+    private static final float DIRECTORY_CARD_MIN = 178;
     private static final float DIRECTORY_COLUMN_GAP = 4;
-    /** Gap between a side panel and its toggle bar. */
-    private static final float PAIR_GAP = 2;
     /** A ScrollPanel's scrollbar lane (default bar 5 + 1). */
     private static final float LANE = 6;
 
@@ -91,6 +74,7 @@ final class GuildTab {
             color("white", ChatFormatting.WHITE));
 
     private static UUID selectedMember;
+    private static String rosterQuery = "";
     /** The chat field and its unsent text survive rebuilds (pushes land while typing). */
     private static TextField chatInput;
     private static boolean refocusChat;
@@ -106,6 +90,11 @@ final class GuildTab {
     private static TextField tagField;
     private static String directoryQuery = "";
     private static TextField directoryField;
+    private static DirectoryView directoryView = DirectoryView.BROWSE;
+    private static DirectoryFilter directoryFilter = DirectoryFilter.ALL;
+
+    private enum DirectoryView { BROWSE, INVITATIONS, CREATE }
+    private enum DirectoryFilter { ALL, JOINABLE, APPLIED }
 
     record ColorOption(String key, int rgb) {
     }
@@ -127,6 +116,7 @@ final class GuildTab {
     }
 
     static void build(HubScreen screen, Flex content) {
+        screen.titleActions();
         GuildData data = HubState.guildData;
         if (data == null) {
             Flex center = Flex.column().justify(Justify.CENTER).alignItems(Align.CENTER);
@@ -136,190 +126,198 @@ final class GuildTab {
             content.item(center);
             return;
         }
-        Flex columns = Flex.row().gap(GAP);
-        columns.sizing(Sizing.fill(), Sizing.expand());
-        if (!data.inGuild() && HubState.guildView != GuildView.MEMBERS) {
-            // Left (or kicked from) the guild while on another sub-tab.
+        if (!data.inGuild()) {
             if (HubState.guildView == GuildView.BANK) {
                 GuildBankView.closed();
             }
-            HubState.guildView = GuildView.MEMBERS;
-        }
-        if (data.inGuild()) {
-            if (!HubState.guildView.visibleTo(data.myRank())) {
-                // Demoted below officer while on Recruiting.
-                HubState.guildView = GuildView.MEMBERS;
-            }
-            content.item(header(screen, data));
-            switch (HubState.guildView) {
-                case BANK -> {
-                    GuildBankView.build(screen, columns, data, HubScreen.innerWidth());
-                    content.item(columns);
-                    return;
-                }
-                case RECRUITING -> {
-                    recruiting(screen, data, columns);
-                    content.item(columns);
-                    return;
-                }
-                case QUESTS -> {
-                    GuildQuestsView.build(content);
-                    return;
-                }
-                case LEVEL -> {
-                    GuildLevelView.build(content);
-                    return;
-                }
-                case MEMBERS -> {
-                }
-            }
-            // Roster | chat, the divider between them dragged to give the chat more room (or the roster).
-            var split = screen.splitLeft("guild/members", ROSTER_WIDTH, ROSTER_MIN, CHAT_MIN, GAP);
-            float[] widths = split.sizesFor(HubScreen.innerWidth());
-            split.first().item(rosterColumn(screen, data, widths[0]));
-            split.second().item(chatColumn(screen, data, widths[1], true));
-            content.item(split);
+            HubState.guildView = GuildView.OVERVIEW;
+            buildDirectory(screen, content, data);
             return;
-        } else {
-            // A new invite re-arms the automatic open state (open while invites wait).
-            if (data.myInvites().size() > seenInvites) {
-                invitesOpen = null;
-            }
-            seenInvites = data.myInvites().size();
-            boolean invitesWanted = invitesOpen != null ? invitesOpen : !data.myInvites().isEmpty();
-            // A panel sliding shut still takes its room until it's in (the tab is built again then).
-            Runnable rebuild = () -> {
-                if (HubState.lastTab == HubTab.GUILD) {
-                    screen.onGuildData();
-                }
-            };
-            boolean create = CREATE.present(screen, createOpen, rebuild);
-            boolean invites = INVITES.present(screen, invitesWanted, rebuild);
-            // [create] bar directory bar [invites], like the Friends tab: hidden side panels
-            // widen the directory.
-            float directoryWidth = HubScreen.innerWidth() - BAR_WIDTH * 2 - PAIR_GAP * 2 - GAP
-                    - (create ? CREATE_WIDTH + PAIR_GAP : 0)
-                    - (invites ? INVITES_WIDTH + GAP : 0);
-            // The gaps beside the side panels are inside their sliding boxes, so a shut panel leaves none.
-            Flex left = Flex.row();
-            left.sizing(Sizing.content(), Sizing.fill());
-            if (create) {
-                left.item(CREATE.wrap(createColumn(screen, data), CREATE_WIDTH, PAIR_GAP));
-            }
-            left.item(createBar());
-            columns.item(left);
-            // The directory takes what the side panels leave, so it moves with a sliding panel.
-            Flex center = Flex.row();
-            center.sizing(Sizing.expand(), Sizing.fill());
-            Flex directory = directoryColumn(screen, data, directoryWidth);
-            directory.margins(Insets.of(0, PAIR_GAP, 0, 0));
-            center.item(directory);
-            center.item(invitesBar(data, invitesWanted));
-            if (invites) {
-                center.item(INVITES.wrap(invitesColumn(data), INVITES_WIDTH, GAP));
-            }
-            columns.item(center);
         }
-        content.item(columns);
+        directoryView = DirectoryView.BROWSE;
+        if (!HubState.guildView.visibleTo(data.myRank())) {
+            HubState.guildView = GuildView.OVERVIEW;
+        }
+        content.item(header(screen, data));
+        switch (HubState.guildView) {
+            case OVERVIEW -> overview(content, data);
+            case MEMBERS -> {
+                var split = screen.splitLeft("guild/members", ROSTER_WIDTH, ROSTER_MIN, CHAT_MIN, GAP);
+                float[] widths = split.sizesFor(HubScreen.innerWidth());
+                split.first().item(rosterColumn(screen, data, widths[0]));
+                split.second().item(chatColumn(screen, data, widths[1]));
+                content.item(split);
+            }
+            case RECRUITING -> recruiting(screen, data, content);
+            case QUESTS -> GuildQuestsView.build(content);
+            case LEVEL -> GuildLevelView.build(content);
+            case BANK -> {
+                Flex body = Flex.row();
+                body.sizing(Sizing.fill(), Sizing.expand());
+                GuildBankView.build(screen, body, data, HubScreen.innerWidth());
+                content.item(body);
+            }
+        }
+    }
+
+    private static void buildDirectory(HubScreen screen, Flex content, GuildData data) {
+        Flex sections = Flex.row().gap(4).alignItems(Align.CENTER);
+        sections.sizing(Sizing.fill(), Sizing.content());
+        sections.item(directoryButton(DirectoryView.BROWSE, tr("browse")));
+        int invites = data.myInvites().size();
+        Component inviteLabel = tr("invites", invites);
+        if (invites > 0 && directoryView != DirectoryView.INVITATIONS) {
+            inviteLabel = inviteLabel.copy().withColor(EdenParchment.NOTIFY & 0xFFFFFF);
+        }
+        Button invitations = directoryButton(DirectoryView.INVITATIONS, inviteLabel);
+        invitations.id(HubSpotlights.GUILD_INVITES_TOGGLE);
+        sections.item(invitations);
+        sections.spacer();
+        Button create = directoryButton(DirectoryView.CREATE, tr("create"));
+        create.id(HubSpotlights.GUILD_CREATE_TOGGLE);
+        sections.item(create);
+        content.item(sections);
+
+        float width = HubScreen.innerWidth();
+        switch (directoryView) {
+            case BROWSE -> content.item(directoryColumn(screen, data, width));
+            case INVITATIONS -> content.item(invitations(data, width));
+            case CREATE -> content.item(createPage(screen, data, width));
+        }
+    }
+
+    private static Button directoryButton(DirectoryView view, Component label) {
+        Button button = EdenParchment.fitButton(label, 60, actionHeight(), () -> {
+            directoryView = view;
+            refresh();
+        });
+        if (view == directoryView) {
+            button.style(EdenParchment.TAB_ACTIVE);
+        }
+        return button;
     }
 
     // ---------------------------------------------------------------- no guild: create
 
-    private static Flex createColumn(HubScreen screen, GuildData data) {
-        Flex box = Flex.column().gap(4).padding(Insets.of(4, 4, 4, 4));
+    private static ScrollPanel createPage(HubScreen screen, GuildData data, float width) {
+        float formWidth = Math.min(380, width - LANE);
+        float inner = formWidth - 16;
+        float tagWidth = Math.max(76, inner * 0.3f);
+        float nameWidth = inner - tagWidth - GAP;
+        Flex box = panel(6, 8);
         box.id(HubSpotlights.GUILD_CREATE);
-        box.sizing(Sizing.fixed(CREATE_WIDTH), Sizing.fill());
-        box.background(EdenParchment.framed(EdenParchment.ROW_BG, EdenParchment.HAIRLINE));
-        float inner = CREATE_WIDTH - 8;
-
+        box.sizing(Sizing.fixed(formWidth), Sizing.content());
         box.item(EdenParchment.text(tr("create_title"), EdenParchment.INK));
-        box.item(EdenParchment.hairline());
 
         boolean nameFocus = nameField != null && nameField.isFocused();
         boolean tagFocus = tagField != null && tagField.isFocused();
 
-        // Preview of how the guild shows up in lists; the fields keep it current.
-        Label preview = Label.of(inner, createPreview());
+        float colorWidth = Math.min(132, nameWidth);
+        Label preview = Label.of(inner - colorWidth - GAP, createPreview());
         preview.color(EdenParchment.INK);
         preview.tooltipWhenCut(true);
 
-        box.item(EdenParchment.text(tr("name"), EdenParchment.INK_DIM));
-        TextField name = new TextField(inner, createName, text -> {
+        TextField name = new TextField(nameWidth, createName, text -> {
             createName = text;
             preview.text(createPreview());
         });
-        name.sizing(Sizing.fixed(inner), Sizing.fixed(16));
+        name.sizing(Sizing.fixed(nameWidth), Sizing.fixed(16));
         name.maxLength(24);
         name.hint(tr("name_hint").getString());
         nameField = name;
-        box.item(name);
 
-        box.item(EdenParchment.text(tr("tag"), EdenParchment.INK_DIM));
-        TextField tag = new TextField(inner, createTag, text -> {
+        TextField tag = new TextField(tagWidth, createTag, text -> {
             createTag = text;
             preview.text(createPreview());
         });
-        tag.sizing(Sizing.fixed(inner), Sizing.fixed(16));
+        tag.sizing(Sizing.fixed(tagWidth), Sizing.fixed(16));
         tag.maxLength(5);
         tag.hint(tr("tag_hint").getString());
         tagField = tag;
-        box.item(tag);
+        Flex identity = Flex.row().gap(GAP);
+        identity.item(labeled(tr("name"), name));
+        identity.item(labeled(tr("tag"), tag));
+        box.item(identity);
 
-        box.item(EdenParchment.text(tr("color"), EdenParchment.INK_DIM));
         ColorOption current = COLORS.stream().filter(c -> c.rgb() == createColor).findFirst().orElse(COLORS.get(0));
-        box.item(new Dropdown<>(inner, COLORS, current, GuildTab::colorLabel, selected -> {
+        var color = new Dropdown<>(colorWidth, COLORS, current, GuildTab::colorLabel, selected -> {
             createColor = selected.rgb();
             preview.text(createPreview());
-        }));
-        box.item(preview);
+        });
+        Flex appearance = Flex.row().gap(GAP);
+        appearance.item(labeled(tr("color"), color));
+        appearance.item(labeled(tr("appearance_preview"), preview));
+        box.item(appearance);
 
-        box.spacer();
         boolean affordable = data.createCost() <= 0 || data.economy();
-        box.item(EdenParchment.text(data.createCost() > 0 ? tr("cost", data.createCost()) : tr("free"),
-                affordable ? EdenParchment.INK_MID : EdenParchment.DANGER, (int) inner));
-        Button create = new Button(inner, 16, tr("create"),
+        Button create = EdenParchment.fitButton(tr("create"), 90, actionHeight(),
                 () -> send(GuildAction.create(createName.trim(), createTag.trim(), createColor)));
-        // Name/tag rules are checked server side; the reply explains what to fix.
         create.enabled(affordable);
         if (!affordable) {
             create.tooltip(tr("no_economy"));
         }
         create.id(HubSpotlights.GUILD_CREATE_BUTTON);
-        box.item(create);
+        create.style(EdenParchment.TAB_ACTIVE);
+        Flex footer = Flex.row().gap(GAP).alignItems(Align.CENTER);
+        footer.sizing(Sizing.fill(), Sizing.content());
+        footer.item(EdenParchment.text(data.createCost() > 0 ? tr("cost", data.createCost()) : tr("free"),
+                affordable ? EdenParchment.INK_MID : EdenParchment.DANGER, (int) (inner - create.width() - GAP * 2)));
+        footer.spacer();
+        footer.item(create);
+        box.item(EdenParchment.hairline());
+        box.item(footer);
 
         if (nameFocus) {
             screen.canvas().focus(name);
         } else if (tagFocus) {
             screen.canvas().focus(tag);
         }
-        return box;
+        Flex area = Flex.column().alignItems(Align.CENTER);
+        area.sizing(Sizing.fill(), Sizing.content());
+        area.item(box);
+        return scrolling("guild/create-page", width, area);
+    }
+
+    private static Flex labeled(Component label, CanvasNode input) {
+        Flex field = Flex.column().gap(3);
+        field.item(EdenParchment.text(label, EdenParchment.INK_MID));
+        field.item(input);
+        return field;
     }
 
     // ---------------------------------------------------------------- no guild: directory
 
     private static Flex directoryColumn(HubScreen screen, GuildData data, float width) {
-        Flex column = Flex.column().gap(3);
+        Flex column = Flex.column().gap(5);
         column.id(HubSpotlights.GUILD_DIRECTORY);
-        column.sizing(Sizing.expand(), Sizing.fill());
+        column.sizing(Sizing.fill(), Sizing.expand());
         float rowWidth = width - LANE;
 
         column.item(EdenParchment.text(tr("directory", data.directory().size()), EdenParchment.INK_MID));
 
         boolean hadFocus = directoryField != null && directoryField.isFocused();
         Flex list = Flex.column().gap(2);
-        TextField search = new TextField(width, directoryQuery, query -> {
+        float filterWidth = 120;
+        TextField search = new TextField(width - filterWidth - GAP, directoryQuery, query -> {
             directoryQuery = query;
             fillDirectory(list, data, rowWidth);
         });
-        search.sizing(Sizing.fixed(width), Sizing.fixed(16));
+        search.sizing(Sizing.expand(), Sizing.fixed(16));
         search.hint(tr("search").getString());
         directoryField = search;
         search.id(HubSpotlights.GUILD_SEARCH);
-        column.item(search);
+        Flex filters = Flex.row().gap(GAP).alignItems(Align.CENTER);
+        filters.sizing(Sizing.fill(), Sizing.content());
+        filters.item(search);
+        filters.item(new Dropdown<>(filterWidth, List.of(DirectoryFilter.values()), directoryFilter,
+                filter -> tr("directory_filter." + filter.name().toLowerCase(Locale.ROOT)), filter -> {
+                    directoryFilter = filter;
+                    HubScroll.forget("guild/directory");
+                    refresh();
+                }));
+        column.item(filters);
 
-        ScrollPanel panel = HubScroll.panel("guild/directory", width, 100, list);
-        panel.sizing(Sizing.fixed(width), Sizing.expand());
-        column.item(panel);
+        column.item(scrolling("guild/directory", width, list));
         fillDirectory(list, data, rowWidth);
 
         if (hadFocus) {
@@ -331,7 +329,7 @@ final class GuildTab {
     private static void fillDirectory(Flex list, GuildData data, float rowWidth) {
         list.clear();
         String needle = directoryQuery.trim().toLowerCase(Locale.ROOT);
-        // As many cards per line as fit: two once a hidden side panel leaves room, three in a wide hub.
+        // Give each card enough room for the membership state and its action.
         int gridColumns = Math.max(1, Math.min(3,
                 (int) ((rowWidth + DIRECTORY_COLUMN_GAP) / (DIRECTORY_CARD_MIN + DIRECTORY_COLUMN_GAP))));
         float cardWidth = (rowWidth - DIRECTORY_COLUMN_GAP * (gridColumns - 1)) / gridColumns;
@@ -343,8 +341,14 @@ final class GuildTab {
                     && !guild.tag().toLowerCase(Locale.ROOT).contains(needle)) {
                 continue;
             }
+            boolean applied = data.myApplications().contains(guild.id());
+            if (directoryFilter == DirectoryFilter.APPLIED && !applied
+                    || directoryFilter == DirectoryFilter.JOINABLE
+                        && (guild.members() >= guild.limit() || joinMode(guild.joinMode()) == Guild.JoinMode.INVITE_ONLY)) {
+                continue;
+            }
             // Shading alternates per line, so neighbors in a line match.
-            Flex card = directoryRow(guild, data, cardWidth, shown / gridColumns % 2 == 1);
+            Flex card = directoryRow(guild, cardWidth, applied, shown / gridColumns % 2 == 1);
             if (gridColumns == 1) {
                 list.item(card);
             } else {
@@ -362,14 +366,12 @@ final class GuildTab {
         }
     }
 
-    /** Two-line card: "[TAG] Name" on top, size + join mode and the action below. */
-    private static Flex directoryRow(GuildRef guild, GuildData data, float width, boolean alt) {
-        // Roomier bottom/right than top/left so the action button sits clear of the frame.
-        Flex card = Flex.column().gap(2).padding(Insets.of(3, 5, 4, 4));
+    private static Flex directoryRow(GuildRef guild, float width, boolean applied, boolean alt) {
+        Flex card = Flex.column().gap(4).padding(6);
         card.sizing(Sizing.fixed(width), Sizing.content());
         card.background(EdenParchment.framed(alt ? EdenParchment.ROW_BG_ALT : EdenParchment.ROW_BG,
-                EdenParchment.HAIRLINE));
-        float inner = width - 9;
+                applied ? EdenParchment.ACCENT : EdenParchment.HAIRLINE));
+        float inner = width - 12;
 
         Label title = Label.of(inner, guildTitle(guild.tag(), guild.name(), guild.color()));
         title.color(EdenParchment.INK);
@@ -382,38 +384,35 @@ final class GuildTab {
         Guild.JoinMode mode = joinMode(guild.joinMode());
         Button action = switch (mode) {
             case OPEN -> {
-                Button join = EdenParchment.fitButton(tr("join"), 34, 12,
+                Button join = EdenParchment.fitButton(tr("join"), 34, actionHeight(),
                         () -> send(GuildAction.of(Action.JOIN, guild.id())));
                 join.enabled(!full);
                 yield join;
             }
             case APPLICATIONS -> {
-                if (data.myApplications().contains(guild.id())) {
-                    yield EdenParchment.fitButton(tr("cancel_application"), 34, 12,
+                if (applied) {
+                    yield EdenParchment.fitButton(tr("cancel_application"), 34, actionHeight(),
                             () -> send(GuildAction.of(Action.CANCEL_APPLICATION, guild.id())));
                 }
-                Button apply = EdenParchment.fitButton(tr("apply"), 34, 12,
+                Button apply = EdenParchment.fitButton(tr("apply"), 34, actionHeight(),
                         () -> send(GuildAction.of(Action.APPLY, guild.id())));
                 apply.enabled(!full);
                 yield apply;
             }
             case INVITE_ONLY -> null;
         };
-        if (action != null && full) {
+        if (action != null && full && !applied) {
             action.tooltip(tr("full"));
         }
         float actionWidth = action == null ? 0 : action.bounds().width() + 3;
 
         Component info = tr("level_short", Math.max(1, guild.level())).copy().append(" · ")
                 .append(tr("size", guild.members(), guild.limit()));
-        if (mode == Guild.JoinMode.INVITE_ONLY) {
-            info = info.copy().append(" · ").append(tr("join_mode." + mode.ordinal()));
-        }
-        Label infoLabel = Label.of(inner - actionWidth, info);
-        infoLabel.color(full ? EdenParchment.WARN : EdenParchment.INK_DIM);
-        infoLabel.pickable(true);
-        infoLabel.tooltip(tr("join_mode." + mode.ordinal()), tr("size", guild.members(), guild.limit()));
-        bottom.item(infoLabel);
+        card.item(Label.of(inner, info).color(EdenParchment.INK_MID).tooltipWhenCut(true));
+        Component status = tr(applied ? "application_pending" : full ? "full" : "join_mode." + mode.ordinal());
+        bottom.item(Label.of(inner - actionWidth, status)
+                .color(applied ? EdenParchment.ACCENT : full ? EdenParchment.WARN : EdenParchment.INK_MID)
+                .tooltipWhenCut(true));
         bottom.spacer();
         if (action != null) {
             bottom.item(action);
@@ -422,150 +421,137 @@ final class GuildTab {
         return card;
     }
 
-    // ---------------------------------------------------------------- no guild: side bars
+    // ---------------------------------------------------------------- no guild: invitations
 
-    /** Left bar: hides/shows the create form. */
-    private static Button createBar() {
-        Button bar = new Button(BAR_WIDTH, 40, Component.literal(createOpen ? "‹" : "›"), () -> {
-            createOpen = !createOpen;
-            if (Minecraft.getInstance().screen instanceof HubScreen hub) {
-                hub.onGuildData();
-            }
-        });
-        bar.sizing(Sizing.fixed(BAR_WIDTH), Sizing.fill());
-        bar.tooltip(tr("create_toggle"));
-        bar.id(HubSpotlights.GUILD_CREATE_TOGGLE);
-        return bar;
-    }
-
-    /** Right bar: hides/shows the invites panel; collapsed with invites waiting, it shows their count. */
-    private static Button invitesBar(GuildData data, boolean open) {
-        int invites = data.myInvites().size();
-        String label = open ? "›" : invites > 0 ? String.valueOf(invites) : "‹";
-        Button bar = new Button(BAR_WIDTH, 40, Component.literal(label), () -> {
-            invitesOpen = !open;
-            if (Minecraft.getInstance().screen instanceof HubScreen hub) {
-                hub.onGuildData();
-            }
-        });
-        bar.sizing(Sizing.fixed(BAR_WIDTH), Sizing.fill());
-        bar.tooltip(tr("invites_toggle", invites));
-        bar.id(HubSpotlights.GUILD_INVITES_TOGGLE);
-        return bar;
-    }
-
-    // ---------------------------------------------------------------- no guild: invites
-
-    private static Flex invitesColumn(GuildData data) {
-        Flex list = Flex.column().gap(2);
-        float panelWidth = INVITES_WIDTH - 6;
-        float rowWidth = panelWidth - LANE;
-
+    private static ScrollPanel invitations(GuildData data, float width) {
+        Flex list = Flex.column().gap(4);
+        list.id(HubSpotlights.GUILD_INVITES);
+        list.sizing(Sizing.fill(), Sizing.content());
         list.item(EdenParchment.text(tr("invites", data.myInvites().size()), EdenParchment.INK));
         if (data.myInvites().isEmpty()) {
-            list.item(EdenParchment.text(tr("no_invites"), EdenParchment.INK_DIM, (int) rowWidth));
+            list.item(EdenParchment.text(tr("no_invites"), EdenParchment.INK_MID, (int) width - (int) LANE));
         }
         for (GuildInvite invite : data.myInvites()) {
             GuildRef guild = invite.guild();
-            Flex row = Flex.row().gap(2).alignItems(Align.CENTER);
-            Label name = Label.of(rowWidth - 14 * 2 - 4, guildTitle(guild.tag(), guild.name(), guild.color()));
-            name.color(EdenParchment.INK);
-            name.pickable(true);
-            name.tooltip(guildTitle(guild.tag(), guild.name(), guild.color()),
-                    tr("invited_by", invite.inviterName()),
-                    tr("size", guild.members(), guild.limit()));
-            row.item(name);
-            Button accept = new Button(14, 12, Component.literal("✔"),
+            Flex card = panel(4, 7);
+            card.sizing(Sizing.fill(), Sizing.content());
+            boolean full = guild.members() >= guild.limit();
+            float inner = width - LANE - 14;
+            card.item(Label.of(inner, guildTitle(guild.tag(), guild.name(), guild.color()))
+                    .color(EdenParchment.INK).tooltipWhenCut(true));
+            Flex actions = Flex.row().gap(4).alignItems(Align.CENTER);
+            actions.sizing(Sizing.fill(), Sizing.content());
+            Button accept = EdenParchment.fitButton(tr("accept"), 52, actionHeight(),
                     () -> send(GuildAction.of(Action.ACCEPT_INVITE, guild.id())));
-            accept.tooltip(tr("accept"));
-            accept.enabled(guild.members() < guild.limit());
-            row.item(accept);
-            Button decline = new Button(14, 12, Component.literal("✖"),
+            accept.enabled(!full);
+            if (full) {
+                accept.tooltip(tr("full"));
+            } else {
+                accept.style(EdenParchment.TAB_ACTIVE);
+            }
+            Button decline = EdenParchment.fitButton(tr("decline"), 52, actionHeight(),
                     () -> send(GuildAction.of(Action.DECLINE_INVITE, guild.id())));
-            decline.tooltip(tr("decline"));
-            row.item(decline);
-            list.item(row);
+            Component summary = tr("invited_by", invite.inviterName()).copy().append(" · ")
+                    .append(tr("size", guild.members(), guild.limit()));
+            actions.item(Label.of(inner - accept.width() - decline.width() - 12, summary)
+                    .color(EdenParchment.INK_MID).tooltipWhenCut(true));
+            actions.spacer();
+            actions.item(decline);
+            actions.item(accept);
+            card.item(actions);
+            list.item(card);
         }
+        return scrolling("guild/invitations-page", width, list);
+    }
 
-        ScrollPanel panel = HubScroll.panel("guild/invites", panelWidth, 100, list);
-        panel.sizing(Sizing.fixed(panelWidth), Sizing.fill());
-        Flex column = Flex.column().padding(Insets.of(3, 3, 3, 3));
-        column.id(HubSpotlights.GUILD_INVITES);
-        column.sizing(Sizing.fixed(INVITES_WIDTH), Sizing.fill());
-        column.background(EdenParchment.framed(EdenParchment.ROW_BG, EdenParchment.HAIRLINE));
-        column.item(panel);
+    // ---------------------------------------------------------------- in guild: members
+
+    private static Flex rosterColumn(HubScreen screen, GuildData data, float width) {
+        Flex column = Flex.column().gap(4);
+        column.sizing(Sizing.fill(), Sizing.fill());
+
+        float inner = width - 12;
+        Flex members = Flex.column().gap(2);
+        ScrollPanel roster = scrolling("guild/roster/" + data.guild().id(), inner, members);
+        TextField search = new TextField(inner, rosterQuery, query -> {
+            rosterQuery = query;
+            fillRoster(members, data, inner - LANE);
+            roster.scrollTo(0);
+        });
+        search.sizing(Sizing.fill(), Sizing.fixed(16));
+        search.hint(tr("member_search").getString());
+
+        Flex box = panel(4, 6);
+        box.id(HubSpotlights.GUILD_ROSTER);
+        box.sizing(Sizing.fill(), Sizing.expand());
+        box.item(Label.of(inner, tr("members", data.members().size(), data.guild().limit()))
+                .color(EdenParchment.INK).tooltipWhenCut(true));
+        box.item(search);
+        box.item(roster);
+        column.item(box);
+        fillRoster(members, data, inner - LANE);
+        column.item(selectedMember(screen, data, inner));
         return column;
     }
 
-    // ---------------------------------------------------------------- in guild: roster
-
-    private static Flex rosterColumn(HubScreen screen, GuildData data, float width) {
-        Flex column = Flex.column().gap(6);
-        column.sizing(Sizing.fill(), Sizing.fill());
-
-        Flex members = Flex.column().gap(1);
-        members.item(EdenParchment.text(
-                tr("members", data.members().size(), data.guild().limit()), EdenParchment.INK_MID));
-        // By rank, then online, ignored members (after the others online), offline; by name within each.
+    private static void fillRoster(Flex list, GuildData data, float width) {
+        list.clear();
+        String needle = rosterQuery.trim().toLowerCase(Locale.ROOT);
         List<GuildMember> ordered = new ArrayList<>(data.members());
-        ordered.sort(Comparator.comparingInt((GuildMember m) -> -m.rank())
-                .thenComparingInt(m -> Ignoring.order(m.uuid(), m.online()))
-                .thenComparing(m -> m.name().toLowerCase(Locale.ROOT)));
+        ordered.sort(Comparator.comparingInt((GuildMember member) -> -member.rank())
+                .thenComparingInt(member -> Ignoring.order(member.uuid(), member.online()))
+                .thenComparing(member -> member.name().toLowerCase(Locale.ROOT)));
         for (GuildMember member : ordered) {
-            boolean selected = member.uuid().equals(selectedMember);
-            Flex row = Flex.row().gap(2).alignItems(Align.CENTER);
+            if (!member.name().toLowerCase(Locale.ROOT).contains(needle)) {
+                continue;
+            }
+            Flex row = Flex.row().gap(3).alignItems(Align.CENTER);
             row.item(PlayerFace.of(member.uuid(), member.name(), 11));
-            // Offline and ignored members go dim.
-            MutableComponent label = Component.literal(rankMark(member.rank()));
             boolean ignored = HubState.ignores(member.uuid());
-            label.append(Component.literal((ignored ? Ignoring.MARK : "") + member.name()));
+            MutableComponent label = Component.literal(rankMark(member.rank()) + (ignored ? Ignoring.MARK : "") + member.name());
             if (!member.online() || ignored) {
                 label.withColor(EdenParchment.INK_DIM & 0xFFFFFF);
             }
-            Button button = new Button(width - 8 - LANE - 11 - 2, 13, label,
-                    () -> {
-                        selectedMember = member.uuid();
-                        refresh();
-                    });
-            // A plain Button draws its label whole; an empty secondary makes it cut long
-            // names with "…" inside the frame (full name on hover).
-            button.secondary(Component.empty()).cutSecondaryFirst(true);
-            button.tooltipWhenCut(true);
-            if (selected) {
-                button.style(EdenParchment.TAB_ACTIVE);
+            Button select = new Button(width - 14, actionHeight(), label, () -> {
+                selectedMember = member.uuid();
+                refresh();
+            });
+            select.secondary(Component.empty()).cutSecondaryFirst(true);
+            select.tooltip(Component.literal(member.name()), rankName(member.rank()), tr(member.online() ? "online" : "offline"));
+            if (member.uuid().equals(selectedMember)) {
+                select.style(EdenParchment.TAB_ACTIVE);
             }
-            row.item(button);
-            members.item(row);
+            row.item(select);
+            list.item(row);
         }
-        ScrollPanel rosterPanel = HubScroll.panel("guild/roster", width - 8, 100, members);
-        rosterPanel.sizing(Sizing.fixed(width - 8), Sizing.expand());
-
-        Flex box = Flex.column().padding(Insets.of(4, 4, 4, 4));
-        box.id(HubSpotlights.GUILD_ROSTER);
-        box.sizing(Sizing.fill(), Sizing.expand());
-        box.background(EdenParchment.framed(EdenParchment.ROW_BG, EdenParchment.HAIRLINE));
-        box.item(rosterPanel);
-        column.item(box);
-        column.item(memberCard(screen, data, width));
-        return column;
+        if (list.children().isEmpty()) {
+            list.item(EdenParchment.text(tr("member_no_matches"), EdenParchment.INK_MID, (int) width));
+        }
     }
 
-    private static Flex memberCard(HubScreen screen, GuildData data, float width) {
-        Flex card = Flex.column().gap(3).padding(Insets.of(4, 5, 4, 5));
+    private static Flex selectedMember(HubScreen screen, GuildData data, float inner) {
+        Flex card = panel(3, 6);
         card.id(HubSpotlights.GUILD_MEMBER_CARD);
         card.sizing(Sizing.fill(), Sizing.content());
-        card.background(EdenParchment.framed(EdenParchment.ROW_BG_ALT, EdenParchment.HAIRLINE));
-        float inner = width - 10;
-
-        GuildMember member = data.members().stream()
-                .filter(m -> m.uuid().equals(selectedMember))
-                .findFirst().orElse(null);
+        GuildMember member = data.members().stream().filter(m -> m.uuid().equals(selectedMember)).findFirst().orElse(null);
         if (member == null) {
-            card.item(EdenParchment.text(tr("summary", data.members().size(), data.guild().limit()),
-                    EdenParchment.INK_DIM, (int) inner));
-            return card;
+            card.item(EdenParchment.text(tr("select_member"), EdenParchment.INK_MID, (int) inner));
+        } else {
+            Component summary = Component.literal(member.name()).append(" · ").append(rankName(member.rank()));
+            card.item(Label.of(inner, summary).color(EdenParchment.INK).tooltipWhenCut(true));
+            card.item(EdenParchment.fitButton(tr("member_details"), 72, actionHeight(), () -> openMember(screen, data, member)));
         }
+        return card;
+    }
 
+    private static void openMember(HubScreen screen, GuildData data, GuildMember member) {
+        float width = 210;
+        Modal[] modal = new Modal[1];
+        Runnable dismiss = () -> modal[0].close();
+        Flex card = Flex.column().gap(4).padding(10);
+        card.sizing(Sizing.fixed(width), Sizing.content());
+        card.background(EdenParchment.panel());
+        float inner = width - 20;
         Label name = Label.of(inner, Component.literal(member.name()));
         name.color(EdenParchment.INK);
         name.tooltipWhenCut(true);
@@ -573,7 +559,15 @@ final class GuildTab {
         card.item(EdenParchment.text(rankName(member.rank()), EdenParchment.INK_MID));
         card.item(EdenParchment.text(member.online() ? tr("online") : tr("offline"),
                 member.online() ? EdenParchment.GOOD : EdenParchment.INK_DIM));
-        card.item(PartyTab.profileButton(screen, member.uuid(), member.profile(), inner));
+        Button profile = new Button(inner, actionHeight(), Component.translatable("gui.eden_ld.hub.profile.open"), () -> {
+            dismiss.run();
+            screen.openProfile(member.uuid());
+        });
+        profile.enabled(member.profile());
+        if (!member.profile()) {
+            profile.tooltip(Component.translatable("gui.eden_ld.hub.profile.private_hint"));
+        }
+        card.item(profile);
 
         int my = data.myRank();
         int rank = member.rank();
@@ -586,24 +580,33 @@ final class GuildTab {
             boolean canDemote = officer && rank < my && rank > GuildRank.RECRUIT.level;
             if (canPromote) {
                 actions.item(new Button(inner, 13, tr("promote"),
-                        () -> send(GuildAction.of(Action.PROMOTE, member.uuid()))));
+                        () -> {
+                            dismiss.run();
+                            send(GuildAction.of(Action.PROMOTE, member.uuid()));
+                        }));
             }
             if (canDemote) {
                 actions.item(new Button(inner, 13, tr("demote"),
-                        () -> send(GuildAction.of(Action.DEMOTE, member.uuid()))));
+                        () -> {
+                            dismiss.run();
+                            send(GuildAction.of(Action.DEMOTE, member.uuid()));
+                        }));
             }
             if (leader) {
                 // Irreversible from the leader's side — confirm first.
                 actions.item(new Button(inner, 13, tr("transfer"), () -> {
-                    if (net.minecraft.client.Minecraft.getInstance().screen instanceof HubScreen hub) {
-                        confirm(hub, tr("confirm_transfer", member.name()), tr("transfer"),
-                                () -> send(GuildAction.of(Action.TRANSFER, member.uuid())));
-                    }
+                    dismiss.run();
+                    confirm(screen, tr("confirm_transfer", member.name()), tr("transfer"),
+                            () -> send(GuildAction.of(Action.TRANSFER, member.uuid())));
                 }));
             }
             if (officer && rank < my) {
                 actions.item(new Button(inner, 13, tr("kick"),
-                        () -> send(GuildAction.of(Action.KICK, member.uuid()))));
+                        () -> {
+                            dismiss.run();
+                            confirm(screen, tr("confirm_kick", member.name()), tr("kick"),
+                                    () -> send(GuildAction.of(Action.KICK, member.uuid())));
+                        }));
             }
             card.item(actions);
         } else {
@@ -612,6 +615,7 @@ final class GuildTab {
             // disbanding a guild that has members again.
             boolean last = leader && data.members().size() == 1;
             Button leave = new Button(inner, 13, tr("leave"), () -> {
+                dismiss.run();
                 if (last) {
                     confirm(screen, Component.translatableWithFallback("gui.eden_ld.hub.guild.confirm_leave_last",
                                     "You're the only member: leaving disbands %s for good, with its level, upgrades "
@@ -627,26 +631,24 @@ final class GuildTab {
             }
             card.item(leave);
         }
-        return card;
+        Button close = EdenParchment.fitButton(Component.translatable("gui.eden_ld.hub.profile.close"), width - 20,
+                actionHeight(), dismiss);
+        card.item(close);
+        modal[0] = Modal.open(screen.canvas(), card);
+        modal[0].closeOnClickOutside(true);
     }
 
     // ---------------------------------------------------------------- in guild: chat
 
-    private static Flex chatColumn(HubScreen screen, GuildData data, float width, boolean pickerRoom) {
-        Flex column = Flex.column().gap(4);
+    private static Flex chatColumn(HubScreen screen, GuildData data, float width) {
+        Flex column = panel(4, 6);
         column.sizing(Sizing.fill(), Sizing.fill());
-        GuildRef guild = data.guild();
-
-        if (data.motd().isBlank()) {
-            column.item(EdenParchment.text(tr("no_motd"), EdenParchment.INK_DIM));
-        } else {
-            column.item(EdenParchment.text(Component.literal(data.motd()), EdenParchment.INK_MID, (int) width));
-        }
+        column.item(EdenParchment.text(tr("chat_title"), EdenParchment.INK));
         column.item(EdenParchment.hairline());
 
-        boolean picker = pickerRoom && EmojiPicker.showing(PICKER);
+        boolean picker = EmojiPicker.showing(PICKER);
         // The open picker sits right of the chat lines, above the chat field.
-        float linesWidth = picker ? width - HubPicker.WIDTH - 4 : width;
+        float linesWidth = width - 12 - (picker ? HubPicker.WIDTH + 4 : 0);
         Flex chat = Flex.column().gap(2).padding(Insets.of(2, 3, 2, 3));
         if (HubState.guildChat.stream().allMatch(entry -> HubState.ignores(entry.sender()))) {
             chat.item(EdenParchment.text(tr("chat_empty"), EdenParchment.INK_DIM, (int) (linesWidth - 20)));
@@ -670,9 +672,8 @@ final class GuildTab {
                     entry.name()).copy().append(": ").append(entry.text()), (int) (linesWidth - 8 - 3 - 6 - LANE), images));
             chat.item(line);
         }
-        ScrollPanel chatPanel = new ScrollPanel(linesWidth, 100, chat);
+        ScrollPanel chatPanel = HubScroll.panel("guild/chat/" + data.guild().id(), linesWidth, 100, chat, true);
         chatPanel.id(HubSpotlights.GUILD_CHAT);
-        chatPanel.scrollTo(Float.MAX_VALUE);
         if (picker) {
             Flex area = Flex.row().gap(4);
             area.sizing(Sizing.fill(), Sizing.expand());
@@ -707,7 +708,7 @@ final class GuildTab {
         };
         input.onSubmit(sendChat);
         compose.item(input);
-        if (pickerRoom && EmojiPicker.available()) {
+        if (EmojiPicker.available()) {
             compose.item(HubPicker.button(PICKER, GuildTab::refresh));
         }
         compose.item(EdenParchment.fitButton(tr("send"), 34, 16, sendChat));
@@ -723,52 +724,98 @@ final class GuildTab {
 
     // ---------------------------------------------------------------- in guild: header + sub-tabs
 
-    /** "[TAG] Name · Lv 3 [xp bar]" left, the sub-tabs and (officers) the settings gear right. */
+    /** Guild identity and level, followed by the views available to the player's rank. */
     private static Flex header(HubScreen screen, GuildData data) {
         GuildRef guild = data.guild();
-        Flex header = Flex.row().gap(3).alignItems(Align.CENTER);
-        header.sizing(Sizing.fill(), Sizing.content());
-        List<GuildView> views = new ArrayList<>();
-        for (GuildView view : GuildView.values()) {
-            if (view.visibleTo(data.myRank())) {
-                views.add(view);
-            }
-        }
-        // Tighter than the other rows (4 a side): five sub-tabs share the row with the guild's name.
-        net.ledok.vectorlib.client.canvas.widget.TabBar<GuildView> tabs = EdenParchment.tabs(views, view -> {
-            Component label = tr("view." + view.name().toLowerCase(Locale.ROOT));
+        List<GuildView> views = java.util.Arrays.stream(GuildView.values())
+                .filter(view -> view.visibleTo(data.myRank())).toList();
+        boolean compact = HubWindow.compact();
+        var tabs = EdenParchment.tabs(views, view -> {
+            Component label = viewLabel(view);
             if (view == GuildView.RECRUITING && !data.applications().isEmpty()) {
-                // Waiting applications show on the tab.
-                label = label.copy().append(Component.literal(" (" + data.applications().size() + ")")
+                return label.copy().append(Component.literal(" (" + data.applications().size() + ")")
                         .withColor(EdenParchment.NOTIFY & 0xFFFFFF));
             }
             return label;
-        }, views.contains(HubState.guildView) ? HubState.guildView : views.get(0), GuildTab::show, 28, "guild/view")
-                .tabPadding(4);
-        tabs.id(HubSpotlights.GUILD_SUBTABS);
-        float tabsWidth = tabs.width() + 3;
-        boolean canSettings = data.myRank() >= GuildRank.OFFICER.level;
-        Component level = tr("level_short", Math.max(1, guild.level()));
-        float barWidth = Math.max(XP_BAR, Minecraft.getInstance().font.width(level) + 8);
-        // One line with ellipsis: a long guild name must not push the sub-tabs out.
-        Label name = Label.of(Math.max(40, HubScreen.innerWidth() - tabsWidth - barWidth - 3 - (canSettings ? 19 : 0) - 3),
-                guildTitle(guild.tag(), guild.name(), guild.color()));
-        name.color(EdenParchment.INK);
-        name.tooltipWhenCut(true);
-        header.item(name);
-        header.item(xpBar(level, barWidth));
-        header.spacer();
-        header.item(tabs);
-        if (canSettings) {
-            Button gear = new Button(16, 14, Component.literal("⚙"), () -> openSettings(screen, data));
-            gear.tooltip(tr("settings"));
-            gear.id(HubSpotlights.GUILD_SETTINGS);
-            header.item(gear);
+        }, HubState.guildView, GuildTab::show, 30, "guild/view").height(actionHeight());
+        if (compact) {
+            tabs.tabPadding(4);
         }
+        tabs.id(HubSpotlights.GUILD_SUBTABS);
+
+        int pad = compact ? 4 : 6;
+        float barWidth = 88;
+        float nameWidth = HubScreen.innerWidth() - barWidth - 2 * pad - GAP * 2;
+        Flex identity = Flex.row().gap(GAP).padding(pad).alignItems(Align.CENTER);
+        identity.sizing(Sizing.fill(), Sizing.content());
+        identity.background(EdenParchment.framed(EdenParchment.ROW_BG, EdenParchment.HAIRLINE));
+        Flex name = Flex.column().gap(2);
+        name.item(Label.of(nameWidth, guildTitle(guild.tag(), guild.name(), guild.color()))
+                .color(EdenParchment.INK).tooltipWhenCut(true));
+        name.item(EdenParchment.text(rankName(data.myRank()), EdenParchment.INK_MID));
+        identity.item(name);
+        identity.spacer();
+        identity.item(xpBar(tr("level_short", Math.max(1, guild.level())), barWidth));
+
+        if (data.myRank() >= GuildRank.OFFICER.level) {
+            Button settings = EdenParchment.fitButton(tr("settings"), 64, actionHeight(), () -> openSettings(screen, data));
+            settings.id(HubSpotlights.GUILD_SETTINGS);
+            screen.titleActions(settings);
+        }
+        Flex header = Flex.column().gap(compact ? 3 : 5);
+        header.sizing(Sizing.fill(), Sizing.content());
+        header.item(identity);
+        header.item(tabs);
         return header;
     }
 
-    private static final float XP_BAR = 40;
+    private static Component viewLabel(GuildView view) {
+        return tr("view." + view.name().toLowerCase(Locale.ROOT));
+    }
+
+    private static void overview(Flex content, GuildData data) {
+        float width = HubScreen.innerWidth() - LANE;
+        boolean canRecruit = GuildView.RECRUITING.visibleTo(data.myRank());
+        float column = canRecruit ? (width - GAP * 2) / 3 : (width - GAP) / 2;
+        Flex board = Flex.column().gap(6);
+        board.sizing(Sizing.fill(), Sizing.content());
+
+        Flex notice = panel(4, 7);
+        notice.sizing(Sizing.fill(), Sizing.content());
+        notice.item(EdenParchment.text(tr("motd"), EdenParchment.INK));
+        notice.item(EdenParchment.text(data.motd().isBlank() ? tr("no_motd") : Component.literal(data.motd()),
+                EdenParchment.INK_MID, (int) width - 14));
+        board.item(notice);
+
+        long online = data.members().stream().filter(GuildMember::online).count();
+        Component rosterSummary = tr("overview.online", online, data.members().size()).copy().append(" · ")
+                .append(tr("size", data.members().size(), data.guild().limit()));
+        HubPayloads.GuildQuestsData quests = HubState.guildQuests;
+        Component questSummary = quests == null ? Component.translatable("gui.eden_ld.hub.home.loading")
+                : quests.quests().isEmpty() ? tr("quests.none")
+                : tr("overview.quests", quests.quests().stream().filter(HubPayloads.GuildQuestEntry::done).count(), quests.quests().size());
+        Flex summaries = Flex.row().gap(GAP).alignItems(Align.STRETCH);
+        summaries.sizing(Sizing.fill(), Sizing.content());
+        summaries.item(overviewCard(GuildView.MEMBERS, rosterSummary, column));
+        summaries.item(overviewCard(GuildView.QUESTS, questSummary, column));
+        if (canRecruit) {
+            Component recruiting = tr("join_mode." + joinMode(data.guild().joinMode()).ordinal()).copy()
+                    .append(" · ").append(tr("applications", data.applications().size()))
+                    .append(" · ").append(tr("pending", data.outgoing().size()));
+            summaries.item(overviewCard(GuildView.RECRUITING, recruiting, column));
+        }
+        board.item(summaries);
+        content.item(scrolling("guild/overview/" + data.guild().id(), width + LANE, board));
+    }
+
+    private static Flex overviewCard(GuildView view, Component summary, float width) {
+        Flex card = panel(4, 7);
+        card.sizing(Sizing.fixed(width), Sizing.content());
+        card.item(EdenParchment.text(viewLabel(view), EdenParchment.INK));
+        card.item(EdenParchment.text(summary, EdenParchment.INK_MID, (int) width - 14));
+        card.item(EdenParchment.fitButton(tr("open_view"), 55, actionHeight(), () -> show(view)));
+        return card;
+    }
 
     /**
      * "Lv 3" as text with a thin unframed bar under it toward the next level (full at the top
@@ -811,7 +858,7 @@ final class GuildTab {
         HubState.guildView = view;
         if (view == GuildView.BANK) {
             GuildBankView.opened(screen);
-        } else if (view == GuildView.QUESTS || view == GuildView.LEVEL) {
+        } else if (view == GuildView.OVERVIEW || view == GuildView.QUESTS || view == GuildView.LEVEL) {
             ClientPlayNetworking.send(HubPayloads.GuildQuestsRequest.INSTANCE);
         }
         screen.onGuildData();
@@ -819,106 +866,97 @@ final class GuildTab {
 
     // ---------------------------------------------------------------- in guild: recruiting (officers)
 
-    private static final float RECRUIT_GAP = 6;
-    private static final float INVITE_COLUMN = 160;
-    /** The invite search survives the rebuilds every guild push causes. */
     private static String inviteQuery = "";
     private static TextField inviteSearch;
 
-    /** Invite players | applications | pending invites, side by side. */
-    private static void recruiting(HubScreen screen, GuildData data, Flex columns) {
-        columns.gap(RECRUIT_GAP);
-        float rest = (HubScreen.innerWidth() - INVITE_COLUMN - RECRUIT_GAP * 2) / 2;
+    private static void recruiting(HubScreen screen, GuildData data, Flex content) {
+        float width = HubScreen.innerWidth();
+        boolean wide = width >= 540;
+        float inviteWidth = width * (wide ? 0.36f : 0.44f);
+        float reviewWidth = width - inviteWidth - GAP;
         boolean full = data.members().size() >= data.guild().limit();
 
-        // Invite: search + online players without a guild (friends first).
-        Flex invite = recruitBox(INVITE_COLUMN);
-        invite.id(HubSpotlights.GUILD_RECRUIT_INVITE);
-        invite.item(EdenParchment.text(tr("invite_menu"), EdenParchment.INK));
-        invite.item(EdenParchment.text(full ? tr("full") : tr("size", data.members().size(), data.guild().limit()),
-                full ? EdenParchment.WARN : EdenParchment.INK_DIM));
+        Flex columns = Flex.row().gap(GAP);
+        columns.sizing(Sizing.fill(), Sizing.expand());
+        columns.item(invitePlayers(screen, data, inviteWidth, full));
+        Flex review = wide ? Flex.row().gap(GAP) : Flex.column().gap(GAP);
+        review.sizing(Sizing.fixed(reviewWidth), Sizing.fill());
+        float panelWidth = wide ? (reviewWidth - GAP) / 2 : reviewWidth;
+        review.item(applications(data, panelWidth, full));
+        review.item(pendingInvites(data, panelWidth));
+        columns.item(review);
+        content.item(columns);
+    }
+
+    private static Flex invitePlayers(HubScreen screen, GuildData data, float width, boolean full) {
+        Flex box = recruitBox(width, HubSpotlights.GUILD_RECRUIT_INVITE, tr("invite_menu"));
+        float inner = width - 12;
+        box.item(Label.of(inner, full ? tr("full") : tr("size", data.members().size(), data.guild().limit()))
+                .color(full ? EdenParchment.WARN : EdenParchment.INK_MID).tooltipWhenCut(true));
         boolean hadFocus = inviteSearch != null && inviteSearch.isFocused();
-        Flex list = Flex.column().gap(2);
-        float listWidth = INVITE_COLUMN - 8;
-        TextField search = new TextField(listWidth, inviteQuery, query -> {
+        Flex list = Flex.column().gap(3);
+        ScrollPanel scroll = scrolling("guild/invite", inner, list);
+        TextField search = new TextField(inner, inviteQuery, query -> {
             inviteQuery = query;
-            fillInviteList(list, data, query, listWidth, full);
+            fillInviteList(list, data, query, inner - LANE, full);
+            scroll.scrollTo(0);
         });
+        search.sizing(Sizing.fill(), Sizing.fixed(16));
         search.hint(tr("invite_search").getString());
-        invite.item(search);
-        fillInviteList(list, data, inviteQuery, listWidth, full);
-        ScrollPanel invitePanel = HubScroll.panel("guild/invite", listWidth, 100, list);
-        invitePanel.sizing(Sizing.fixed(listWidth), Sizing.expand());
-        invite.item(invitePanel);
-        columns.item(invite);
+        box.item(search);
+        box.item(scroll);
+        fillInviteList(list, data, inviteQuery, inner - LANE, full);
         inviteSearch = search;
         if (hadFocus) {
             screen.canvas().focus(search);
         }
-
-        // Applications: accept / decline.
-        Flex applications = recruitBox(rest);
-        applications.id(HubSpotlights.GUILD_APPLICATIONS);
-        applications.item(EdenParchment.text(tr("applications", data.applications().size()), EdenParchment.INK));
-        Flex applicationList = Flex.column().gap(2);
-        float rowWidth = rest - 8 - LANE;
-        if (data.applications().isEmpty()) {
-            applicationList.item(EdenParchment.text(tr("no_applications"), EdenParchment.INK_DIM, (int) rowWidth));
-        }
-        for (NameRef applicant : data.applications()) {
-            Flex row = Flex.row().gap(2).alignItems(Align.CENTER);
-            row.item(PlayerFace.of(applicant.uuid(), applicant.name(), 10));
-            Label name = Label.of(rowWidth - 10 - 14 * 2 - 6, Component.literal(applicant.name()));
-            name.color(EdenParchment.INK);
-            name.tooltipWhenCut(true);
-            row.item(name);
-            Button accept = new Button(14, 12, Component.literal("✔"),
-                    () -> send(GuildAction.of(Action.ACCEPT_APPLICATION, applicant.uuid())));
-            accept.tooltip(full ? tr("full") : tr("accept"));
-            accept.enabled(!full);
-            row.item(accept);
-            Button decline = new Button(14, 12, Component.literal("✖"),
-                    () -> send(GuildAction.of(Action.DECLINE_APPLICATION, applicant.uuid())));
-            decline.tooltip(tr("decline"));
-            row.item(decline);
-            applicationList.item(row);
-        }
-        ScrollPanel applicationPanel = HubScroll.panel("guild/applications", rest - 8, 100, applicationList);
-        applicationPanel.sizing(Sizing.fixed(rest - 8), Sizing.expand());
-        applications.item(applicationPanel);
-        columns.item(applications);
-
-        // Pending invites: cancel.
-        Flex pending = recruitBox(rest);
-        pending.id(HubSpotlights.GUILD_PENDING_INVITES);
-        pending.item(EdenParchment.text(tr("pending", data.outgoing().size()), EdenParchment.INK));
-        Flex pendingList = Flex.column().gap(2);
-        if (data.outgoing().isEmpty()) {
-            pendingList.item(EdenParchment.text(tr("no_pending"), EdenParchment.INK_DIM, (int) rowWidth));
-        }
-        for (NameRef invited : data.outgoing()) {
-            Flex row = Flex.row().gap(2).alignItems(Align.CENTER);
-            row.item(PlayerFace.of(invited.uuid(), invited.name(), 10));
-            Label name = Label.of(rowWidth - 10 - 14 - 4, Component.literal(invited.name()));
-            name.color(EdenParchment.INK_DIM);
-            name.tooltipWhenCut(true);
-            row.item(name);
-            Button cancel = new Button(14, 12, Component.literal("✖"),
-                    () -> send(GuildAction.of(Action.CANCEL_INVITE, invited.uuid())));
-            cancel.tooltip(tr("cancel_invite"));
-            row.item(cancel);
-            pendingList.item(row);
-        }
-        ScrollPanel pendingPanel = HubScroll.panel("guild/pending", rest - 8, 100, pendingList);
-        pendingPanel.sizing(Sizing.fixed(rest - 8), Sizing.expand());
-        pending.item(pendingPanel);
-        columns.item(pending);
+        return box;
     }
 
-    private static Flex recruitBox(float width) {
-        Flex box = Flex.column().gap(4).padding(Insets.of(4, 4, 4, 4));
-        box.sizing(Sizing.fixed(width), Sizing.fill());
-        box.background(EdenParchment.framed(EdenParchment.ROW_BG, EdenParchment.HAIRLINE));
+    private static Flex applications(GuildData data, float width, boolean full) {
+        Flex box = recruitBox(width, HubSpotlights.GUILD_APPLICATIONS, tr("applications", data.applications().size()));
+        Flex list = Flex.column().gap(4);
+        float inner = width - 12 - LANE;
+        for (NameRef applicant : data.applications()) {
+            Button accept = EdenParchment.fitButton(tr("accept"), 38, actionHeight(),
+                    () -> send(GuildAction.of(Action.ACCEPT_APPLICATION, applicant.uuid())));
+            accept.enabled(!full);
+            if (full) {
+                accept.tooltip(tr("full"));
+            }
+            Button decline = EdenParchment.fitButton(tr("decline"), 38, actionHeight(),
+                    () -> send(GuildAction.of(Action.DECLINE_APPLICATION, applicant.uuid())));
+            list.item(playerActionRow(applicant.uuid(), applicant.name(), inner, false, decline, accept));
+        }
+        if (data.applications().isEmpty()) {
+            list.item(EdenParchment.text(tr("no_applications"), EdenParchment.INK_MID, (int) inner));
+        }
+        box.item(scrolling("guild/applications", width - 12, list));
+        return box;
+    }
+
+    private static Flex pendingInvites(GuildData data, float width) {
+        Flex box = recruitBox(width, HubSpotlights.GUILD_PENDING_INVITES, tr("pending", data.outgoing().size()));
+        Flex list = Flex.column().gap(4);
+        float inner = width - 12 - LANE;
+        for (NameRef invited : data.outgoing()) {
+            Button cancel = EdenParchment.fitButton(tr("cancel_invite"), 56, actionHeight(),
+                    () -> send(GuildAction.of(Action.CANCEL_INVITE, invited.uuid())));
+            list.item(playerActionRow(invited.uuid(), invited.name(), inner, false, cancel));
+        }
+        if (data.outgoing().isEmpty()) {
+            list.item(EdenParchment.text(tr("no_pending"), EdenParchment.INK_MID, (int) inner));
+        }
+        box.item(scrolling("guild/pending", width - 12, list));
+        return box;
+    }
+
+    private static Flex recruitBox(float width, String id, Component title) {
+        Flex box = panel(4, 6);
+        box.id(id);
+        box.sizing(Sizing.fixed(width), Sizing.expand());
+        box.item(Label.of(width - 12, title).color(EdenParchment.INK).tooltipWhenCut(true));
+        box.item(EdenParchment.hairline());
         return box;
     }
 
@@ -953,24 +991,44 @@ final class GuildTab {
     }
 
     private static Flex inviteRow(PartyMember candidate, float width, boolean full) {
-        Flex row = Flex.row().gap(3).alignItems(Align.CENTER);
-        row.item(PlayerFace.of(candidate.uuid(), candidate.name(), 10));
-        // Face, gaps, and scrollbar lane come off the name.
-        float inviteWidth = EdenParchment.fitWidth(tr("invite"), 44);
-        boolean ignored = HubState.ignores(candidate.uuid());
-        Label name = Label.of(width - 8 - 10 - 6 - inviteWidth,
-                Component.literal((ignored ? Ignoring.MARK : "") + candidate.name()));
-        name.color(ignored ? EdenParchment.INK_DIM : EdenParchment.INK);
-        name.tooltipWhenCut(true);
-        row.item(name);
-        Button invite = new Button(inviteWidth, 12, tr("invite"),
+        Button invite = EdenParchment.fitButton(tr("invite"), 44, actionHeight(),
                 () -> send(GuildAction.of(Action.INVITE, candidate.uuid())));
         invite.enabled(!full);
         if (full) {
             invite.tooltip(tr("full"));
         }
-        row.item(invite);
+        return playerActionRow(candidate.uuid(), candidate.name(), width, HubState.ignores(candidate.uuid()), invite);
+    }
+
+    private static Flex playerActionRow(UUID uuid, String name, float width, boolean ignored, Button... actions) {
+        Flex row = Flex.row().gap(4).alignItems(Align.CENTER);
+        row.sizing(Sizing.fixed(width), Sizing.content());
+        float remaining = width - 14 - actions.length * 4;
+        for (Button action : actions) {
+            remaining -= action.width();
+        }
+        row.item(PlayerFace.of(uuid, name, 10));
+        row.item(Label.of(Math.max(12, remaining), Component.literal((ignored ? Ignoring.MARK : "") + name))
+                .color(ignored ? EdenParchment.INK_DIM : EdenParchment.INK).tooltipWhenCut(true));
+        for (Button action : actions) {
+            row.item(action);
+        }
         return row;
+    }
+
+    private static Flex panel(float gap, float padding) {
+        return Flex.column().gap(gap).padding(padding)
+                .background(EdenParchment.framed(EdenParchment.ROW_BG, EdenParchment.HAIRLINE));
+    }
+
+    private static ScrollPanel scrolling(String key, float width, Flex list) {
+        ScrollPanel panel = HubScroll.panel(key, width, 100, list);
+        panel.sizing(Sizing.fill(), Sizing.expand());
+        return panel;
+    }
+
+    private static int actionHeight() {
+        return HubWindow.compact() ? 14 : 16;
     }
 
     // ---------------------------------------------------------------- settings dialog
@@ -980,7 +1038,7 @@ final class GuildTab {
         // Leader and vice-leader edit everything; only the leader disbands.
         boolean manager = data.myRank() >= GuildRank.VICE_LEADER.level;
         boolean leader = data.myRank() == GuildRank.LEADER.level;
-        float inner = 200;
+        float inner = 300;
         Flex dialog = Flex.column().gap(5).padding(Insets.of(8, 10, 8, 10));
         dialog.sizing(Sizing.fixed(inner + 20), Sizing.content());
         dialog.background(EdenParchment.panel());
@@ -991,6 +1049,7 @@ final class GuildTab {
         // Each field saves with its button or Enter (not by clicking away: a rename shouldn't happen by accident).
         Settings form = new Settings();
         if (manager) {
+            form.heading(tr("settings_identity"));
             form.add(Option.text(tr("name"), guild.name(), name -> send(GuildAction.of(Action.RENAME, name.trim())))
                     .maxLength(24).button(tr("rename")));
             form.add(Option.text(tr("tag"), guild.tag(), tag -> send(GuildAction.of(Action.SET_TAG, tag.trim())))
@@ -1011,17 +1070,27 @@ final class GuildTab {
             form.add(Option.choice(tr("join_mode"), modes, joinMode(guild.joinMode()).ordinal(),
                     mode -> tr("join_mode." + mode), selected -> send(GuildAction.of(Action.SET_JOIN_MODE, selected.intValue()))));
         }
+        form.heading(tr("settings_messages"));
         form.add(Option.text(tr("motd"), data.motd(), motd -> send(GuildAction.of(Action.SET_MOTD, motd.trim())))
                 .maxLength(120).placeholder(tr("motd_hint").getString()).button(tr("save")));
-        dialog.item(new SettingsView(form, inner).layout(SettingsView.Layout.STACKED).rowGap(5));
+        var options = new SettingsView(form, inner).controlWidth(138).rowGap(4)
+                .rowBackground(EdenParchment.framed(EdenParchment.ROW_BG, EdenParchment.HAIRLINE));
+        options.sizing(Sizing.fixed(inner), Sizing.fixed(170));
+        dialog.item(options);
 
+        Flex actions = Flex.row().gap(6);
+        actions.sizing(Sizing.fill(), Sizing.content());
+        Modal[] modal = new Modal[1];
         if (leader) {
-            dialog.item(EdenParchment.hairline());
-            dialog.item(new Button(inner, 14, tr("disband"), () -> confirmDisband(screen, guild)));
+            actions.item(EdenParchment.fitButton(tr("disband"), 85, actionHeight(),
+                    () -> confirmDisband(screen, guild)));
         }
-
-        Modal modal = Modal.open(screen.canvas(), dialog);
-        modal.closeOnClickOutside(true);
+        actions.spacer();
+        actions.item(EdenParchment.fitButton(Component.translatable("gui.eden_ld.hub.profile.close"), 50, actionHeight(),
+                () -> modal[0].close()));
+        dialog.item(actions);
+        modal[0] = Modal.open(screen.canvas(), dialog);
+        modal[0].closeOnClickOutside(true);
     }
 
     private static void confirmDisband(HubScreen screen, GuildRef guild) {

@@ -2,12 +2,9 @@ package net.ledok.eden_ld.client.hub;
 
 import net.minecraft.network.chat.Component;
 
-/**
- * Hub bookmarks, in bar order. {@link #SETTINGS} is seated at the opposite end of
- * the bar. Tabs flip {@code implemented} as their phases ship; unimplemented ones
- * show a work-in-progress placeholder. Each tab shows an icon (its name only while open, and
- * on hover); until real icon art exists the icon is a colored square or circle.
- */
+import java.util.Locale;
+
+/** Hub destinations with stable notification bits, independent of their navigation order. */
 public enum HubTab {
     HOME(true, 0, 0xFFE8A93A, false),
     MAIL(true, 9, 0xFFE8E0C8, false),
@@ -45,9 +42,9 @@ public enum HubTab {
         this.round = round;
     }
 
-    /** The bookmark's own text (the settings bookmark is just "⚙"). */
+    /** The short tab label, including the settings glyph. */
     public Component label() {
-        return Component.translatable("gui.eden_ld.hub.tab." + name().toLowerCase());
+        return Component.translatable("gui.eden_ld.hub.tab." + name().toLowerCase(Locale.ROOT));
     }
 
     /** The tab's name in words: the open bookmark, tooltips, the help window's title. */

@@ -4,10 +4,8 @@ import net.ledok.eden_ld.client.EdenParchment;
 import net.ledok.eden_ld.hub.HubPayloads.GuildQuestsData;
 import net.ledok.eden_ld.hub.guild.GuildPerks;
 import net.ledok.eden_ld.hub.profile.LevelPerks;
-import net.ledok.vectorlib.client.canvas.Shapes;
 import net.ledok.vectorlib.client.canvas.layout.Align;
 import net.ledok.vectorlib.client.canvas.layout.Flex;
-import net.ledok.vectorlib.client.canvas.layout.Grid;
 import net.ledok.vectorlib.client.canvas.layout.Insets;
 import net.ledok.vectorlib.client.canvas.layout.Justify;
 import net.ledok.vectorlib.client.canvas.layout.Sizing;
@@ -26,10 +24,7 @@ import java.util.Map;
 final class GuildLevelView {
 
     private static final float LANE = 6;
-    /** A perk chip's narrowest width before the track drops a column. */
-    private static final float CHIP_MIN = 200;
-    /** The cards' width: the tab's width less the scroll lane (set as the view builds). */
-    private static float inner = HubScreen.MIN_WIDTH - 24 - LANE;
+    private static final float MILESTONE_MIN = 188;
 
     private GuildLevelView() {
     }
@@ -48,99 +43,144 @@ final class GuildLevelView {
             return;
         }
         float width = HubScreen.innerWidth();
-        inner = width - LANE;
-        Flex body = Flex.column().gap(6);
-        body.item(levelCard(data));
-        body.item(perksCard(data));
+        boolean compact = HubWindow.compact();
+        Flex body = Flex.column().gap(compact ? 5 : 8);
+        body.sizing(Sizing.fixed(width - LANE), Sizing.content());
+        body.item(levelCard(data, width - LANE, compact));
+        body.item(perks(data, width - LANE, compact));
         ScrollPanel panel = HubScroll.panel("guild/level", width, 100, body);
         panel.sizing(Sizing.fill(), Sizing.expand());
         content.item(panel);
     }
 
-    private static Flex card() {
-        Flex card = Flex.column().gap(4).padding(Insets.of(6, 8, 6, 8));
-        card.sizing(Sizing.fixed(inner), Sizing.content());
-        card.background(EdenParchment.framed(EdenParchment.ROW_BG, EdenParchment.HAIRLINE));
+    private static Flex card(float width, int inset, boolean compact, int border) {
+        Flex card = Flex.column().gap(compact ? 3 : 5).padding(Insets.of(inset));
+        card.sizing(Sizing.fixed(width), Sizing.content());
+        card.background(EdenParchment.framed(EdenParchment.ROW_BG, border));
         return card;
     }
 
-    private static Flex levelCard(GuildQuestsData data) {
-        Flex card = card();
+    private static Flex levelCard(GuildQuestsData data, float width, boolean compact) {
+        int inset = compact ? 5 : 8;
+        int ringSize = compact ? 34 : 44;
+        Flex card = card(width, inset, compact, EdenParchment.HAIRLINE);
         card.id(HubSpotlights.GUILD_LEVEL);
-        Flex line = Flex.row().gap(10).alignItems(Align.CENTER);
+        Flex line = Flex.row().gap(8).alignItems(Align.CENTER);
         boolean max = data.xpNeeded() <= 0;
         float progress = max ? 1f : (float) data.xpInto() / data.xpNeeded();
-        line.item(new LevelRing(40, 4, data.level(), progress, EdenParchment.INK, EdenParchment.BAR_TRACK, true));
+        line.item(new LevelRing(ringSize, 4, data.level(), progress, EdenParchment.INK, EdenParchment.BAR_TRACK, true));
         Flex numbers = Flex.column().gap(3);
-        numbers.item(EdenParchment.text(tr("title", data.level(), data.maxLevel()), EdenParchment.INK));
-        float barWidth = inner - 16 - 40 - 10;
-        numbers.item(EdenParchment.progressBar(barWidth, 12, progress,
+        float barWidth = width - 2 * inset - ringSize - 8;
+        numbers.item(EdenParchment.text(tr("title", data.level(), data.maxLevel()), EdenParchment.INK, (int) barWidth)
+                .scale(compact ? 1 : 1.15f));
+        numbers.item(EdenParchment.progressBar(barWidth, compact ? 11 : 14, progress,
                 max ? tr("max") : tr("xp", grouped(data.xpInto()), grouped(data.xpNeeded())), max)
                 .remember("eden_ld/guild/level"));
-        numbers.item(EdenParchment.text(tr("sources"), EdenParchment.INK_DIM, (int) barWidth));
+        if (!max) {
+            Component remaining = tr("xp_remaining", grouped(Math.max(0, data.xpNeeded() - data.xpInto())),
+                    data.level() + 1);
+            numbers.item(EdenParchment.text(remaining, EdenParchment.INK_MID, (int) barWidth));
+        }
         line.item(numbers);
         card.item(line);
+        card.item(EdenParchment.text(tr("sources"), EdenParchment.INK_MID, (int) width - 2 * inset));
         return card;
     }
 
-    private static Flex perksCard(GuildQuestsData data) {
+    private static Flex perks(GuildQuestsData data, float width, boolean compact) {
         List<LevelPerks.Rule> rules = data.perks().stream()
                 .map(rule -> new LevelPerks.Rule(rule.perk(), rule.from(), rule.every(), rule.amount(), rule.until()))
                 .toList();
-        int level = data.level();
-        Flex card = card();
-        card.id(HubSpotlights.GUILD_PERKS);
-        card.item(EdenParchment.text(tr("perks"), EdenParchment.INK_MID));
+        int inset = compact ? 5 : 8;
         if (rules.isEmpty()) {
-            card.item(EdenParchment.text(tr("perks.none_configured"), EdenParchment.INK_DIM, (int) (inner - 16)));
+            Flex card = card(width, inset, compact, EdenParchment.HAIRLINE);
+            card.id(HubSpotlights.GUILD_PERKS);
+            card.item(EdenParchment.text(tr("perks"), EdenParchment.INK));
+            card.item(EdenParchment.text(tr("perks.none_configured"), EdenParchment.INK_MID, (int) width - 2 * inset));
             return card;
         }
-        Map<GuildPerks.Kind, Integer> totals = GuildPerks.totals(rules, level);
-        card.item(EdenParchment.text(totals.isEmpty() ? tr("perks.none") : tr("perks.current", GuildPerks.describe(totals)),
-                EdenParchment.INK, (int) (inner - 16)));
-        int next = nextPerkLevel(rules, level, data.maxLevel());
-        card.item(EdenParchment.text(next > 0 ? tr("perks.next", next, GuildPerks.describe(GuildPerks.at(rules, next)))
-                : tr("perks.max"), EdenParchment.INK_DIM, (int) (inner - 16)));
 
-        // Every level up to the top that gives something: two chips a line, more in a wide hub.
-        int columns = Math.max(2, (int) ((inner - 16 + 4) / (CHIP_MIN + 4)));
-        float chip = (inner - 16 - 4 * (columns - 1)) / columns;
-        Grid grid = Grid.of(columns).gap(4, 3).cell(chip, 13);
-        boolean any = false;
+        int level = data.level();
+        int gap = compact ? 4 : 6;
+        Flex section = Flex.column().gap(gap);
+        section.sizing(Sizing.fixed(width), Sizing.content());
+        section.id(HubSpotlights.GUILD_PERKS);
+        List<Milestone> milestones = new java.util.ArrayList<>();
         for (int at = 2; at <= data.maxLevel(); at++) {
             Map<GuildPerks.Kind, Integer> gains = GuildPerks.at(rules, at);
             if (!gains.isEmpty()) {
-                grid.item(chip(at, gains, at <= level, at == next, chip));
-                any = true;
+                milestones.add(new Milestone(at, gains));
             }
         }
-        if (any) {
-            card.item(grid);
+
+        Milestone next = milestones.stream().filter(milestone -> milestone.level() > level).findFirst().orElse(null);
+        Flex summary = Flex.row().gap(gap).alignItems(Align.STRETCH);
+        summary.sizing(Sizing.fill(), Sizing.content());
+        float half = (width - gap) / 2;
+        int textWidth = (int) half - 2 * inset;
+        Flex current = card(half, inset, compact, EdenParchment.HAIRLINE);
+        current.item(EdenParchment.text(tr("perks.current_title"), EdenParchment.INK, textWidth));
+        Map<GuildPerks.Kind, Integer> totals = GuildPerks.totals(rules, level);
+        if (totals.isEmpty()) {
+            current.item(EdenParchment.text(tr("perks.none"), EdenParchment.INK_MID, textWidth));
+        } else {
+            addBonuses(current, totals, textWidth, compact);
         }
+        summary.item(current);
+
+        Flex upcoming = card(half, inset, compact, next == null ? EdenParchment.HAIRLINE : EdenParchment.ACCENT);
+        upcoming.item(EdenParchment.text(tr("perks.next_title"), EdenParchment.INK, textWidth));
+        if (next == null) {
+            upcoming.item(EdenParchment.text(tr("perks.max"), EdenParchment.INK_MID, textWidth));
+        } else {
+            upcoming.item(EdenParchment.text(tr("perks.level", next.level()), EdenParchment.INK_MID, textWidth));
+            addBonuses(upcoming, next.gains(), textWidth, compact);
+        }
+        summary.item(upcoming);
+        section.item(summary);
+
+        if (!milestones.isEmpty()) {
+            section.item(EdenParchment.text(tr("perks.milestones"), EdenParchment.INK));
+            int columns = Math.max(1, (int) ((width + gap) / (MILESTONE_MIN + gap)));
+            float cardWidth = (width - gap * (columns - 1)) / columns;
+            for (int start = 0; start < milestones.size(); start += columns) {
+                Flex row = Flex.row().gap(gap).alignItems(Align.STRETCH);
+                row.sizing(Sizing.fill(), Sizing.content());
+                for (int index = start; index < Math.min(start + columns, milestones.size()); index++) {
+                    Milestone milestone = milestones.get(index);
+                    row.item(milestoneCard(milestone, milestone.level() <= level, milestone.equals(next),
+                            cardWidth, inset, compact));
+                }
+                section.item(row);
+            }
+        }
+        return section;
+    }
+
+    private record Milestone(int level, Map<GuildPerks.Kind, Integer> gains) {
+    }
+
+    private static Flex milestoneCard(Milestone milestone, boolean reached, boolean next, float width,
+                                      int inset, boolean compact) {
+        int border = reached ? EdenParchment.GOOD : next ? EdenParchment.ACCENT : EdenParchment.HAIRLINE;
+        Flex card = card(width, inset, compact, border);
+        int textWidth = (int) width - 2 * inset;
+        Label title = Label.of(textWidth, tr("perks.level", milestone.level())).color(EdenParchment.INK);
+        title.secondary(tr(reached ? "perks.unlocked" : next ? "perks.up_next" : "perks.locked"));
+        title.secondaryColor(reached ? EdenParchment.GOOD : EdenParchment.INK_MID);
+        title.tooltipWhenCut(true);
+        card.item(title);
+        addBonuses(card, milestone.gains(), textWidth, compact);
         return card;
     }
 
-    private static int nextPerkLevel(List<LevelPerks.Rule> rules, int level, int max) {
-        for (int at = level + 1; at <= max; at++) {
-            if (!GuildPerks.at(rules, at).isEmpty()) {
-                return at;
-            }
+    private static void addBonuses(Flex card, Map<GuildPerks.Kind, Integer> bonuses, int width, boolean compact) {
+        if (compact) {
+            card.item(EdenParchment.text(GuildPerks.describe(bonuses), EdenParchment.INK_MID, width));
+        } else {
+            bonuses.forEach((kind, amount) -> card.item(EdenParchment.text(GuildPerks.describe(kind, amount),
+                    EdenParchment.INK_MID, width)));
         }
-        return -1;
-    }
-
-    private static Flex chip(int level, Map<GuildPerks.Kind, Integer> gains, boolean reached, boolean next, float width) {
-        int border = reached ? EdenParchment.GOOD : next ? LevelRing.COLOR : EdenParchment.HAIRLINE;
-        Flex chip = Flex.row().gap(4).padding(Insets.of(2, 4, 1, 4)).alignItems(Align.CENTER);
-        chip.background(rect -> Shapes.roundRect(0, 0, rect.width(), rect.height(), 3)
-                .fill(reached ? 0x3040C050 : 0x18000000).stroke(border, 1));
-        Component text = (reached ? Component.literal("✔ ") : Component.empty()).copy()
-                .append(tr("perks.level", level)).append(" · ").append(GuildPerks.describe(gains));
-        Label label = Label.of(width - 8, text);
-        label.color(reached ? EdenParchment.GOOD : next ? EdenParchment.INK : EdenParchment.INK_DIM);
-        label.tooltipWhenCut(true);
-        chip.item(label);
-        return chip;
     }
 
     private static String grouped(long value) {

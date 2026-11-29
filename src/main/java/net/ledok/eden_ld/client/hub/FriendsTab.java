@@ -27,9 +27,8 @@ import java.util.Locale;
 import java.util.UUID;
 
 /**
- * The Friends tab: this server's online players with an always-visible search (left),
- * the friends list (center, widest), and a collapsible requests panel toggled by a
- * slim bar on the right edge — open by itself while incoming requests wait. Every
+ * The Friends tab: the friends list between collapsible drawers for online players and requests.
+ * New incoming requests open their drawer. Every
  * action is a payload; the server answers with fresh {@link FriendsData}.
  */
 final class FriendsTab {
@@ -101,13 +100,63 @@ final class FriendsTab {
         boolean players = PLAYERS.present(screen, playersOpen, rebuild);
         boolean requests = REQUESTS.present(screen, open, rebuild);
 
+        if (HubWindow.compact()) {
+            buildCompact(screen, content, data, players, requests, open);
+        } else {
+            buildModern(screen, content, data, players, requests, open);
+        }
+    }
+
+    private static void buildModern(HubScreen screen, Flex content, FriendsData data, boolean players,
+                                    boolean requests, boolean open) {
+        Button playersButton = EdenParchment.fitButton(tr("players_toggle", data.players().size()), 64, 16,
+                FriendsTab::togglePlayers);
+        if (playersOpen) {
+            playersButton.style(EdenParchment.TAB_ACTIVE);
+        } else {
+            playersButton.id(HubSpotlights.FRIENDS_HERE);
+        }
+        int incoming = HubState.friendRequestCount();
+        int outgoing = data.outgoing().size();
+        Button requestsButton = EdenParchment.fitButton(tr("requests_header", incoming + outgoing), 64, 16,
+                () -> toggleRequests(open));
+        requestsButton.tooltip(tr("requests_toggle", incoming, outgoing));
+        if (open) {
+            requestsButton.style(EdenParchment.TAB_ACTIVE);
+        } else {
+            requestsButton.id(HubSpotlights.FRIENDS_REQUESTS);
+        }
+        screen.titleActions(playersButton, requestsButton);
+
+        Flex columns = Flex.row();
+        columns.sizing(Sizing.fill(), Sizing.expand());
+        if (players) {
+            Flex panel = playersColumn(screen, data);
+            if (playersOpen) {
+                panel.id(HubSpotlights.FRIENDS_HERE);
+            }
+            columns.item(PLAYERS.wrap(panel, PLAYERS_WIDTH + LANE, GAP));
+        }
+        float friendsWidth = HubScreen.innerWidth() - LANE
+                - (players ? PLAYERS_WIDTH + LANE + GAP : 0)
+                - (requests ? REQUESTS_WIDTH + GAP : 0);
+        columns.item(friendsColumn(screen, data, friendsWidth, friendColumns(friendsWidth)));
+        if (requests) {
+            Flex panel = requestsColumn(screen, data);
+            if (open) {
+                panel.id(HubSpotlights.FRIENDS_REQUESTS);
+            }
+            columns.item(REQUESTS.wrap(panel, REQUESTS_WIDTH, GAP));
+        }
+        content.item(columns);
+    }
+
+    private static void buildCompact(HubScreen screen, Flex content, FriendsData data, boolean players,
+                                     boolean requests, boolean open) {
         // [players] bar friends bar [requests]: hidden side panels (and a wider hub) buy more friend columns.
         float friendsWidth = HubScreen.innerWidth() - BAR_WIDTH * 2 - GAP - LANE
                 - (players ? PLAYERS_WIDTH + LANE : 0)
                 - (requests ? REQUESTS_WIDTH + GAP : 0);
-        int friendColumns = Math.max(1, Math.min(FRIEND_COLUMNS_MAX,
-                (int) ((friendsWidth + FRIEND_COLUMN_GAP) / (FRIEND_CARD_MIN + FRIEND_COLUMN_GAP))));
-
         Flex columns = Flex.row().gap(GAP);
         columns.sizing(Sizing.fill(), Sizing.expand());
         // Column + bar pairs: fill the height so the lists and bars run top to bottom.
@@ -131,7 +180,7 @@ final class FriendsTab {
         // once it's in).
         Flex center = Flex.row();
         center.sizing(Sizing.expand(), Sizing.fill());
-        center.item(friendsColumn(screen, data, friendsWidth, friendColumns));
+        center.item(friendsColumn(screen, data, friendsWidth, friendColumns(friendsWidth)));
         Button requestsBar = requestsBar(data, open);
         center.item(requestsBar);
         if (requests) {
@@ -146,6 +195,11 @@ final class FriendsTab {
         }
         columns.item(center);
         content.item(columns);
+    }
+
+    private static int friendColumns(float width) {
+        return Math.max(1, Math.min(FRIEND_COLUMNS_MAX,
+                (int) ((width + FRIEND_COLUMN_GAP) / (FRIEND_CARD_MIN + FRIEND_COLUMN_GAP))));
     }
 
     // ---------------------------------------------------------------- players on this server
@@ -484,12 +538,7 @@ final class FriendsTab {
 
     /** Left bar: hides/shows the "On this server" column. */
     private static Button playersBar(FriendsData data) {
-        Button bar = new Button(BAR_WIDTH, 40, Component.literal(playersOpen ? "‹" : "›"), () -> {
-            playersOpen = !playersOpen;
-            if (net.minecraft.client.Minecraft.getInstance().screen instanceof HubScreen hub) {
-                hub.onFriendsData();
-            }
-        });
+        Button bar = new Button(BAR_WIDTH, 40, Component.literal(playersOpen ? "‹" : "›"), FriendsTab::togglePlayers);
         bar.sizing(Sizing.fixed(BAR_WIDTH), Sizing.fill());
         bar.tooltip(tr("players_toggle", data.players().size()));
         return bar;
@@ -500,15 +549,24 @@ final class FriendsTab {
         int incoming = HubState.friendRequestCount();
         // Collapsed with requests waiting, the bar itself shows the count.
         String label = open ? "›" : incoming > 0 ? String.valueOf(incoming) : "‹";
-        Button bar = new Button(BAR_WIDTH, 40, Component.literal(label), () -> {
-            requestsOpen = !open;
-            if (net.minecraft.client.Minecraft.getInstance().screen instanceof HubScreen hub) {
-                hub.onFriendsData();
-            }
-        });
+        Button bar = new Button(BAR_WIDTH, 40, Component.literal(label), () -> toggleRequests(open));
         bar.sizing(Sizing.fixed(BAR_WIDTH), Sizing.fill());
         bar.tooltip(tr("requests_toggle", incoming, data.outgoing().size()));
         return bar;
+    }
+
+    private static void togglePlayers() {
+        playersOpen = !playersOpen;
+        if (net.minecraft.client.Minecraft.getInstance().screen instanceof HubScreen hub) {
+            hub.onFriendsData();
+        }
+    }
+
+    private static void toggleRequests(boolean open) {
+        requestsOpen = !open;
+        if (net.minecraft.client.Minecraft.getInstance().screen instanceof HubScreen hub) {
+            hub.onFriendsData();
+        }
     }
 
     private static Flex requestsColumn(HubScreen screen, FriendsData data) {

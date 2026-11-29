@@ -17,11 +17,9 @@ import net.ledok.vectorlib.client.canvas.layout.Justify;
 import net.ledok.vectorlib.client.canvas.layout.Sizing;
 import net.ledok.vectorlib.client.canvas.widget.Button;
 import net.ledok.vectorlib.client.canvas.widget.Label;
-import net.ledok.vectorlib.client.canvas.widget.TextField;
 import net.ledok.vectorlib.client.canvas.widget.ScrollPanel;
 import net.ledok.vectorlib.client.canvas.widget.UiSounds;
 import net.ledok.vectorlib.client.canvas.widget.Widget;
-import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import org.lwjgl.glfw.GLFW;
 import net.ledok.vectorlib.text.MarkdownText;
@@ -35,7 +33,7 @@ import java.util.Locale;
  * unread dot and an attachment marker — and the open mail on the right: its text, items, coins and
  * wardrobe unlocks (1.3.135, {@link MailExtraCards}), Claim and Delete. Filters (all / unread / with items), Claim all and Delete read on top. Pending
  * website purchases show as one pinned entry whose Claim runs the delivery. A wallet bar along the
- * bottom shows the balance and turns it into Economy_LD coins and back (Withdraw / Deposit all).
+ * bottom shows the wallet balance and lets the player deposit their Economy_LD coins.
  * <p>
  * Written mail shows the reader's language, else its default, as Markdown (VectorLib's
  * {@link MarkdownText}: {@code **bold**}, {@code {#ff8800}color{/}}, headings, sizes…). Opening a
@@ -163,20 +161,15 @@ final class MailTab {
         }
         split.second().item(detail);
         content.item(split);
-        content.item(walletBar(screen, data));
+        content.item(walletBar(data));
     }
 
     // ---------------------------------------------------------------- wallet bar
 
-    /** What the player typed in the wallet bar's amount field; kept across the tab's rebuilds. */
-    private static String withdrawText = "";
-    private static TextField withdrawField;
-
     /**
-     * Under the mail: the wallet balance, an amount and Withdraw (paid out as Economy_LD coins), and
-     * Deposit all (every coin and money bag carried goes into the wallet). Economy_LD toasts the outcome.
+     * Under the mail: the wallet balance and Deposit all. Economy_LD reports the deposit outcome.
      */
-    private static Flex walletBar(HubScreen screen, MailData data) {
+    private static Flex walletBar(MailData data) {
         Flex bar = Flex.row().gap(4).padding(Insets.of(3, 6, 3, 6)).alignItems(Align.CENTER);
         bar.id(HubSpotlights.MAIL_WALLET);
         bar.sizing(Sizing.fill(), Sizing.content());
@@ -189,44 +182,13 @@ final class MailTab {
         label.sizing(Sizing.expand(), Sizing.content());
         bar.item(label);
 
-        boolean hadFocus = withdrawField != null && withdrawField.isFocused();
-        TextField amount = new TextField(70, withdrawText, text -> withdrawText = text);
-        amount.sizing(Sizing.fixed(70), Sizing.fixed(14));
-        amount.maxLength(16);
-        amount.filter(text -> text.chars().allMatch(Character::isDigit));
-        amount.hint(tr("wallet.amount_hint").getString());
-        bar.item(amount);
-        Button withdraw = EdenParchment.fitButton(tr("wallet.withdraw"), 50, 14, MailTab::withdraw);
-        withdraw.tooltip(tr("wallet.withdraw_tip"));
-        withdraw.id(HubSpotlights.MAIL_WITHDRAW);
-        bar.item(withdraw);
         Button deposit = EdenParchment.fitButton(tr("wallet.deposit_all"), 50, 14,
                 () -> send(MailAction.Action.DEPOSIT_COINS, 0));
         deposit.tooltip(tr("wallet.deposit_tip"));
         deposit.id(HubSpotlights.MAIL_DEPOSIT_ALL);
         bar.item(deposit);
 
-        withdrawField = amount;
-        if (hadFocus) {
-            screen.canvas().focus(amount);
-        }
         return bar;
-    }
-
-    private static void withdraw() {
-        long amount;
-        try {
-            amount = Long.parseLong(withdrawText.trim());
-        } catch (NumberFormatException e) {
-            return;
-        }
-        if (amount > 0) {
-            send(MailAction.Action.WITHDRAW, amount);
-            withdrawText = "";
-            if (withdrawField != null) {
-                withdrawField.text("");
-            }
-        }
     }
 
     // ---------------------------------------------------------------- header
@@ -260,7 +222,8 @@ final class MailTab {
         float each = row ? (width - 4) / 2 : width;
         Flex actions = row ? Flex.row().gap(4) : Flex.column().gap(3);
         actions.sizing(Sizing.fixed(width), Sizing.content());
-        Button claimAll = new Button(each, 14, claimLabel, () -> send(MailAction.Action.CLAIM_ALL, 0));
+        Button claimAll = new Button(each, HubWindow.compact() ? 14 : 16, claimLabel,
+                () -> send(MailAction.Action.CLAIM_ALL, 0));
         claimAll.id(HubSpotlights.MAIL_CLAIM_ALL);
         claimAll.enabled(data.mails().stream().anyMatch(MailView::hasUnclaimed));
         actions.item(claimAll);
@@ -339,7 +302,7 @@ final class MailTab {
         Flex row = Flex.row().gap(4).justify(Justify.END).alignItems(Align.CENTER);
         row.sizing(Sizing.fill(), Sizing.content());
         if (mail.hasUnclaimed()) {
-            Button claim = EdenParchment.fitButton(tr("claim"), 60, 14, () -> send(MailAction.Action.CLAIM, mail.id()));
+            Button claim = claimButton(() -> send(MailAction.Action.CLAIM, mail.id()));
             claim.id(HubSpotlights.MAIL_CLAIM);
             row.item(claim);
         } else {
@@ -371,10 +334,18 @@ final class MailTab {
         if (pending > 1) {
             row.item(EdenParchment.fitButton(tr("shop.claim_all", pending), 60, 14, () -> send(MailAction.Action.CLAIM_SHOP, 0)));
         }
-        Button claim = EdenParchment.fitButton(tr("claim"), 60, 14, () -> send(MailAction.Action.CLAIM_SHOP, purchase.id()));
+        Button claim = claimButton(() -> send(MailAction.Action.CLAIM_SHOP, purchase.id()));
         claim.id(HubSpotlights.MAIL_CLAIM);
         row.item(claim);
         detail.item(row);
+    }
+
+    private static Button claimButton(Runnable action) {
+        Button button = EdenParchment.fitButton(tr("claim"), 60, HubWindow.compact() ? 14 : 18, action);
+        if (!HubWindow.compact()) {
+            button.style(EdenParchment.TAB_ACTIVE);
+        }
+        return button;
     }
 
     // ---------------------------------------------------------------- words
@@ -449,7 +420,6 @@ final class MailTab {
 
     /** One mail in the list: its kind, title, date, and markers; a click opens it. */
     private static final class MailRow extends Widget {
-        private static final float HEIGHT = 24;
         private final HubScreen screen;
         private final long id;
         private final int kind;
@@ -461,7 +431,7 @@ final class MailTab {
 
         MailRow(HubScreen screen, long id, int kind, Component title, Component date, boolean unread, boolean hasItems,
                 boolean expiring, float width) {
-            super(width, HEIGHT);
+            super(width, HubWindow.compact() ? 24 : 34);
             this.screen = screen;
             this.id = id;
             this.kind = kind;
@@ -470,29 +440,60 @@ final class MailTab {
             this.unread = unread;
             this.hasItems = hasItems;
             this.expiring = expiring;
-            sizing(Sizing.fixed(width), Sizing.fixed(HEIGHT));
-            tooltip(title);
+            sizing(Sizing.fixed(width), Sizing.fixed(height));
+            tooltip(this::rowTooltip);
         }
 
         @Override
         protected void rebuild() {
             boolean open = id == selected;
-            add(Shapes.rect(0, 0, width, height).fill(open ? EdenParchment.ROW_BG : EdenParchment.ROW_BG_ALT)
+            boolean compact = HubWindow.compact();
+            int selectedFill = compact ? EdenParchment.ROW_BG : EdenParchment.PANEL_2;
+            add(Shapes.rect(0, 0, width, height).fill(open ? selectedFill : EdenParchment.ROW_BG_ALT)
                     .stroke(Stroke.of((open || focused) ? EdenParchment.ACCENT : hovered ? EdenParchment.HAIRLINE_HI : EdenParchment.HAIRLINE, 1)));
+            if (open) {
+                add(Shapes.rect(0, 0, 2, height).fill(EdenParchment.ACCENT));
+            }
             int color = kind >= 0 && kind < KIND_COLORS.length ? KIND_COLORS[kind] : KIND_COLORS[3];
             add(Shapes.rect(5, (height - 10) / 2, 10, 10).fill(color).stroke(0xC0000000, 1));
             float textX = 20;
             float textWidth = width - textX - 14;
             add(TextNode.of(title).at(textX, 3).maxWidth((int) textWidth).ellipsis(true)
-                    .color(unread ? EdenParchment.INK : EdenParchment.INK_MID).shadow(false));
-            add(TextNode.of(date).at(textX, 13).maxWidth((int) textWidth).ellipsis(true)
-                    .color(expiring ? EdenParchment.DANGER : EdenParchment.INK_DIM).shadow(EdenParchment.TEXT_SHADOW));
+                    .color(unread || open ? EdenParchment.INK : EdenParchment.INK_MID).shadow(false));
+            // Compact rows have one secondary line. The tooltip always includes the date.
+            if (!compact || !unread && !hasItems) {
+                add(TextNode.of(date).at(textX, 13).maxWidth((int) textWidth).ellipsis(true)
+                        .color(expiring ? EdenParchment.DANGER : EdenParchment.INK_DIM).shadow(EdenParchment.TEXT_SHADOW));
+            }
             if (unread) {
                 add(Shapes.circle(width - 7, 7, 3).fill(HubNotifications.color()).stroke(0xC0000000, 1));
             }
-            if (hasItems) {
+            if (hasItems && compact) {
                 add(Shapes.rect(width - 10, height - 10, 6, 6).fill(0xFFE8B84A).stroke(0xC0000000, 1));
             }
+            if (!compact || unread || hasItems) {
+                int ink = expiring ? EdenParchment.DANGER : hasItems ? EdenParchment.GOOD : EdenParchment.INK_MID;
+                add(TextNode.of(status()).at(textX, compact ? 13 : 23).maxWidth((int) textWidth).ellipsis(true)
+                        .color(ink).shadow(EdenParchment.TEXT_SHADOW));
+            }
+        }
+
+        private List<Component> rowTooltip() {
+            List<Component> lines = new ArrayList<>();
+            lines.add(title);
+            lines.add(date);
+            if (unread && hasItems) {
+                lines.add(tr("filter.unread"));
+            }
+            if (expiring) {
+                lines.add(tr("row.claimable"));
+            }
+            lines.add(status());
+            return lines;
+        }
+
+        private Component status() {
+            return tr(expiring ? "row.expiring" : hasItems ? "row.claimable" : unread ? "filter.unread" : "row.read");
         }
 
         @Override

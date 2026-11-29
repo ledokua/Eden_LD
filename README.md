@@ -255,10 +255,13 @@ existing `tutorial.json` when it loads; set one to `""` to turn it off. The part
 in NPCs_LD's editor picker).
 
 **Any size.** Drag the hub's sides or bottom (or the dotted corner) to make it bigger, or press
-the maximize button left of "?" to fill the window (again to go back); every tab stretches to
-it — wider lists and chat, more cards a row. The smallest hub is 440 × 262 GUI pixels, which a
-1080p window at GUI scale 4 still shows unscaled; smaller windows scale it down as before. The
-size is kept on this computer (`config/eden_ld/hub_window.json`). Side-by-side panes with a gap
+the maximize button to fill the window (again to go back); every tab stretches to
+it — wider lists and chat, more cards a row. Labeled navigation wraps to fit the window by
+default. Enable **Compact layout** under **Settings → Visual** for icon-only navigation and denser
+views. Reports prioritizes unread replies and opens a split view at wider sizes in both layouts.
+The minimum size is 440 × 292 GUI pixels (440 × 262 in Compact layout). Smaller
+windows scale the hub down to fit. The size and layout are kept on this computer
+(`config/eden_ld/hub_window.json`). Side-by-side panes with a gap
 between them — Guild and Party members | chat, Mail list | letter, Waystones favorites | all — have
 a divider to drag (double-click it to reset); it's remembered for the session.
 
@@ -291,7 +294,11 @@ the hub only — chat and nameplates keep the LuckPerms role prefixes), and a co
   upgrades, permissions, full vault access) — except transferring leadership and disbanding,
   which stay with the leader. Promotions go up to one step below your own rank. A leader has
   to transfer before leaving (and becomes vice-leader when they do).
-- **Guild chat**: `/g <message>` and the chat panel in the tab (history kept: the last 50 lines; staff
+- The **Guild hub** lets you browse and filter the directory, review invitations, or create a guild. Members
+  start on Overview for the message of the day, roster status, and quest progress. The Members
+  view has a searchable roster, member details, and guild chat. Recruiting groups applications,
+  sent invitations, and the player search.
+- **Guild chat** is available through `/g <message>` and the chat panel in Members (history kept: the last 50 lines; staff
   renaming, retagging or recoloring the guild adds a line there too, and online members get it in chat). In the hub's guild
   and party chat, names show in their LuckPerms name color (`eden_ld.name_color`), clicking a
   name adds `@name` to your message, and Tab completes an `@` mention from the members.
@@ -1018,10 +1025,8 @@ claimed; the join message about them opens this tab (`/hub mail`), and `/shop-re
 - **Text** is Markdown (VectorLib's: `**bold**`, `*italic*`, `{#ff8800}color{/}`, `# headings`,
   `{size:1.5}sizes{/}`, `-# subtext`). Staff mail can carry one version per language — each player reads
   their own, else the default — and `{player}` / Placeholder API placeholders filled in for each reader.
-- **Wallet bar** along the bottom: your Economy_LD balance, an amount field with **Withdraw** (paid out
-  as Economy_LD coins, in the fewest coins; refused when they don't fit your 36 main slots) and
-  **Deposit all** (every coin and money bag you carry). Economy_LD toasts the outcome, and the balance
-  refreshes after every deposit or withdrawal, including ones made by right-click or command.
+- **Wallet bar** along the bottom shows your Economy_LD balance and **Deposit all**, which deposits
+  every coin and money bag you carry. Economy_LD toasts the outcome and refreshes the balance.
 - **Tab badge**: the unread count (Settings → Notifications → Unread mail), and a Home card.
 - **On join**, about 3 seconds in (after the join messages): "You have 3 unread letters. **[Open mail]**"
   (it runs `/hub mail`) — only when there is unread mail, not during the tutorial, and not with

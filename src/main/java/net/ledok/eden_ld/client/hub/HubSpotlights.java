@@ -84,7 +84,6 @@ public final class HubSpotlights {
     public static final String MAIL_CLAIM = PREFIX + "mail/claim";
     /** The wallet bar: balance, amount, Withdraw, Deposit all. */
     public static final String MAIL_WALLET = PREFIX + "mail/wallet";
-    public static final String MAIL_WITHDRAW = PREFIX + "mail/withdraw";
     public static final String MAIL_DEPOSIT_ALL = PREFIX + "mail/deposit_all";
     // Guild sub-tabs (in a guild).
     /** Members: the card under the roster (the picked member's options). */
@@ -198,8 +197,8 @@ public final class HubSpotlights {
         Spotlight.register(HELP_TOUR, Component.literal("Hub: help window's Start tour button"));
         String[][] parts = {
                 {GUILD_CREATE, "Guild (no guild): create form"}, {GUILD_CREATE_BUTTON, "Guild (no guild): Create button"},
-                {GUILD_CREATE_TOGGLE, "Guild (no guild): create form fold bar"}, {GUILD_DIRECTORY, "Guild (no guild): directory"},
-                {GUILD_SEARCH, "Guild (no guild): directory search"}, {GUILD_INVITES_TOGGLE, "Guild (no guild): invites bar"},
+                {GUILD_CREATE_TOGGLE, "Guild (no guild): Create guild"}, {GUILD_DIRECTORY, "Guild (no guild): directory"},
+                {GUILD_SEARCH, "Guild (no guild): directory search"}, {GUILD_INVITES_TOGGLE, "Guild (no guild): Invitations"},
                 {GUILD_INVITES, "Guild (no guild): invites panel"}, {GUILD_SUBTABS, "Guild: sub-tabs"},
                 {GUILD_XP, "Guild: level and XP"}, {GUILD_SETTINGS, "Guild: settings (officers)"},
                 {GUILD_ROSTER, "Guild: members"}, {GUILD_CHAT, "Guild: chat"},
@@ -213,7 +212,7 @@ public final class HubSpotlights {
                 {MAIL_ROW, "Mail: first mail"}, {MAIL_CLAIM_ALL, "Mail: Claim all"},
                 {MAIL_DELETE_READ, "Mail: Delete read"}, {MAIL_DETAIL, "Mail: open mail"},
                 {MAIL_CLAIM, "Mail: Claim (open mail)"}, {MAIL_WALLET, "Mail: wallet bar"},
-                {MAIL_WITHDRAW, "Mail: Withdraw"}, {MAIL_DEPOSIT_ALL, "Mail: Deposit all"},
+                {MAIL_DEPOSIT_ALL, "Mail: Deposit all"},
                 {GUILD_MEMBER_CARD, "Guild Members: member card"}, {GUILD_RECRUIT_INVITE, "Guild Recruiting: invite players"},
                 {GUILD_APPLICATIONS, "Guild Recruiting: applications"}, {GUILD_PENDING_INVITES, "Guild Recruiting: sent invites"},
                 {GUILD_QUESTS, "Guild Quests: quest list"}, {GUILD_LEVEL, "Guild Level: level card"},

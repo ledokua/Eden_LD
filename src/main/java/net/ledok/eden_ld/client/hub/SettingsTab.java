@@ -347,6 +347,8 @@ final class SettingsTab {
         settings.heading(tr("section.look"));
         settings.add(language(data));
         settings.add(theme(screen, data));
+        settings.add(Option.toggle(tr("compact_layout"), HubWindow.compact(), screen::setCompactLayout)
+                .text(tr("channel.focus.toggle")).hint(tr("compact_layout.hint")).defaultValue(false));
         settings.add(Option.toggle(tr("theme_icons"), !data.themeIconsOff(),
                         on -> send(HubSettings.THEME_ICONS_OFF, on ? 0 : 1))
                 .text(tr("theme_icons.toggle")).hint(tr("theme_icons.hint")).defaultValue(true));

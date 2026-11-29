@@ -33,26 +33,25 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /**
  * The Wardrobe tab: every look a player can own, by category (profile backgrounds, hub themes —
- * room for character cosmetics later), filtered All / Owned / Shop. A card shows the picture and
- * whether it's worn, owned, its price, or locked; clicking one opens it big, with Wear, Buy and
- * Gift. A gift is paid by the giver, unlocked for the friend and announced to them by mail.
+ * room for character cosmetics later), filtered by ownership and availability. Select a look to
+ * preview it and see its available actions.
  */
 final class WardrobeTab {
 
     private static final float LANE = 6;
     private static final float GAP = 5;
-    /** A card's narrowest width: three a row at the smallest hub, more as it grows. */
     private static final float CARD_MIN = 130;
-    /** Set as the tab builds, from its width. */
-    private static int columns = 3;
-    private static float cardWidth = CARD_MIN;
     private static final float PICTURE_H = 62;
-    private static final float CARD_H = PICTURE_H + 22;
 
     enum Category { BACKGROUNDS, THEMES, TITLES }
 
@@ -61,6 +60,7 @@ final class WardrobeTab {
     /** Kept while the game runs (like the other tabs' choices). */
     private static Category category = Category.BACKGROUNDS;
     private static Filter filter = Filter.ALL;
+    private static final Map<Category, String> SELECTED_LOOKS = new EnumMap<>(Category.class);
 
     private WardrobeTab() {
     }
@@ -104,8 +104,7 @@ final class WardrobeTab {
         registerTourLocator();
         HubPayloads.WardrobeData data = HubState.wardrobeData;
         float width = HubScreen.innerWidth();
-        columns = Math.max(3, (int) ((width - LANE + GAP) / (CARD_MIN + GAP)));
-        cardWidth = (width - LANE - GAP * (columns - 1)) / columns;
+        boolean compact = HubWindow.compact();
         if (data == null) {
             Flex center = Flex.column().justify(Justify.CENTER).alignItems(Align.CENTER);
             center.sizing(Sizing.fill(), Sizing.expand());
@@ -133,13 +132,19 @@ final class WardrobeTab {
             return;
         }
         var filters = EdenParchment.tabs(List.of(Filter.values()),
-                candidate -> tr("filter." + candidate.name().toLowerCase(Locale.ROOT)), filter, candidate -> {
+                candidate -> !compact && candidate == Filter.SHOP
+                        ? tr("for_sale") : tr("filter." + candidate.name().toLowerCase(Locale.ROOT)), filter, candidate -> {
                     filter = candidate;
                     screen.onWardrobeData();
                 }, 36, "wardrobe/filter");
         filters.id(HubSpotlights.WARDROBE_FILTERS);
-        header.item(filters);
-        content.item(header);
+        if (!compact && categories.width() + filters.width() + 6 > width) {
+            content.item(header);
+            content.item(filters);
+        } else {
+            header.item(filters);
+            content.item(header);
+        }
 
         List<WardrobeItem> shown = new ArrayList<>();
         for (WardrobeItem item : category == Category.THEMES ? data.themes() : data.backgrounds()) {
@@ -161,18 +166,56 @@ final class WardrobeTab {
             content.item(EdenParchment.text(tr("empty." + filter.name().toLowerCase(Locale.ROOT)), EdenParchment.INK_DIM));
             return;
         }
-        Grid grid = Grid.of(columns).gap(GAP, GAP).cell(cardWidth, CARD_H);
+        if (compact) {
+            content.item(gallery(shown, width, true, item -> open(screen, data, item), item -> false));
+        } else {
+            content.item(browseLooks(screen, data, shown, width));
+        }
+    }
+
+    private static Flex browseLooks(HubScreen screen, HubPayloads.WardrobeData data, List<WardrobeItem> shown, float width) {
+        float detailWidth = Math.min(292, Math.max(184, width * 0.42f));
+        Flex row = Flex.row().gap(6).alignItems(Align.STRETCH);
+        row.sizing(Sizing.fill(), Sizing.expand());
+        Flex detail = Flex.column().gap(5).padding(6);
+        detail.sizing(Sizing.fixed(detailWidth), Sizing.fill());
+        detail.background(EdenParchment.framed(EdenParchment.ROW_BG, EdenParchment.HAIRLINE));
+
+        Category currentCategory = category;
+        String selectedId = SELECTED_LOOKS.get(currentCategory);
+        WardrobeItem selected = shown.stream().filter(item -> item.id().equals(selectedId)).findFirst().orElse(shown.get(0));
+        Consumer<WardrobeItem> select = item -> {
+            SELECTED_LOOKS.put(currentCategory, item.id());
+            fillPreview(screen, data, item, detail, detailWidth - 12);
+        };
+        select.accept(selected);
+        ScrollPanel gallery = gallery(shown, width - detailWidth - 6, false, select,
+                item -> item.id().equals(SELECTED_LOOKS.get(currentCategory)));
+        gallery.sizing(Sizing.expand(), Sizing.fill());
+        row.item(gallery);
+        row.item(detail);
+        return row;
+    }
+
+    private static ScrollPanel gallery(List<WardrobeItem> shown, float width, boolean compact,
+            Consumer<WardrobeItem> select, Predicate<WardrobeItem> selected) {
+        float minCardWidth = compact ? CARD_MIN : 106;
+        int columns = Math.max(compact ? 3 : 1, (int) ((width - LANE + GAP) / (minCardWidth + GAP)));
+        float cardWidth = (width - LANE - GAP * (columns - 1)) / columns;
+        float height = PICTURE_H + (compact ? 22 : 26);
+        Grid grid = Grid.of(columns).gap(GAP, GAP).cell(cardWidth, height);
         for (WardrobeItem item : shown) {
-            Card card = new Card(screen, data, item);
+            Card card = new Card(item, cardWidth, height, compact, () -> select.accept(item), () -> selected.test(item));
             if (item == shown.get(0)) {
                 card.id(HubSpotlights.WARDROBE_FIRST);
             }
             grid.item(card);
         }
-        ScrollPanel panel = HubScroll.panel("wardrobe/" + category, HubScreen.innerWidth(), 100, grid);
+        String scrollKey = (compact ? "wardrobe/" : "wardrobe/browse/") + category;
+        ScrollPanel panel = HubScroll.panel(scrollKey, width, 100, grid);
         panel.id(HubSpotlights.WARDROBE_GRID);
         panel.sizing(Sizing.fill(), Sizing.expand());
-        content.item(panel);
+        return panel;
     }
 
     // ---------------------------------------------------------------- titles
@@ -336,14 +379,70 @@ final class WardrobeTab {
         return Component.literal(price + " " + HubGlyphs.LC_TEXT);
     }
 
-    /** "Worn ✔", "Owned", "500 🪙", "🔒". */
-    private static Component state(WardrobeItem item) {
+    private static Component state(WardrobeItem item, boolean compact) {
         return switch (item.state()) {
-            case WardrobeItem.WORN -> tr("worn");
+            case WardrobeItem.WORN -> tr(compact ? "worn" : "equipped");
             case WardrobeItem.OWNED -> tr("owned");
-            case WardrobeItem.FOR_SALE -> price(item.price());
-            default -> tr("locked");
+            case WardrobeItem.FOR_SALE -> compact ? price(item.price())
+                    : tr("for_sale").copy().append(" · ").append(price(item.price()));
+            default -> tr(compact ? "locked" : "locked_label");
         };
+    }
+
+    private static int stateColor(WardrobeItem item, boolean compact) {
+        return switch (item.state()) {
+            case WardrobeItem.WORN -> EdenParchment.GOOD;
+            case WardrobeItem.OWNED -> compact ? EdenParchment.INK_DIM : EdenParchment.INK_MID;
+            case WardrobeItem.FOR_SALE -> EdenParchment.ACCENT;
+            default -> EdenParchment.INK_DIM;
+        };
+    }
+
+    private static Flex framedPicture(WardrobeItem item, float width, float height) {
+        Flex framed = Flex.column();
+        framed.sizing(Sizing.fixed(width), Sizing.fixed(height));
+        CanvasGroup preview = new CanvasGroup();
+        preview.add(picture(item, width, height, 0));
+        preview.add(Shapes.rect(0, 0, width, height).stroke(Stroke.of(EdenParchment.HAIRLINE, 1)));
+        framed.item(preview);
+        return framed;
+    }
+
+    private static void fillPreview(HubScreen screen, HubPayloads.WardrobeData data, WardrobeItem item, Flex detail, float width) {
+        detail.clear();
+        float mediaWidth = width - LANE;
+        float mediaHeight = Math.min(mediaWidth * (themes() ? 0.42f : 0.54f), screen.canvas().height() * 0.33f);
+        Flex summary = Flex.column().gap(4);
+        summary.sizing(Sizing.fill(), Sizing.content());
+        Component name = name(item);
+        TextNode heading = EdenParchment.text(name, EdenParchment.INK, (int) mediaWidth).scale(1.1f).ellipsis(true);
+        heading.tooltip(name);
+        summary.item(heading);
+        summary.item(framedPicture(item, mediaWidth, mediaHeight));
+        summary.item(EdenParchment.text(state(item, false), stateColor(item, false), (int) mediaWidth));
+        HubPayloads.HomeData home = HubState.homeData;
+        if (data.economy() && home != null && home.hasEconomy() && item.price() > 0) {
+            summary.item(EdenParchment.text(tr("balance", home.balance()), EdenParchment.INK_MID, (int) mediaWidth));
+        }
+        ScrollPanel preview = new ScrollPanel(width, 100, summary);
+        preview.sizing(Sizing.fill(), Sizing.expand());
+        detail.item(preview);
+
+        List<Button> actions = lookActions(screen, data, item, () -> { }, false);
+        if (!actions.isEmpty()) {
+            float total = (actions.size() - 1) * 4;
+            for (Button action : actions) {
+                if (action.width() > width) {
+                    action.resize(width, action.height());
+                    action.secondary(Component.empty()).tooltipWhenCut(true);
+                }
+                total += action.width();
+            }
+            Flex buttons = total > width ? Flex.column().alignItems(Align.END) : Flex.row().justify(Justify.END);
+            buttons.gap(4).sizing(Sizing.fill(), Sizing.content());
+            actions.forEach(buttons::item);
+            detail.item(buttons);
+        }
     }
 
     // ---------------------------------------------------------------- dialogs
@@ -356,13 +455,7 @@ final class WardrobeTab {
         dialog.background(EdenParchment.panel());
         dialog.item(EdenParchment.text(name(item), EdenParchment.INK));
         float pictureH = themes() ? 110 : 140;
-        Flex framed = Flex.column();
-        framed.sizing(Sizing.fixed(280), Sizing.fixed(pictureH));
-        CanvasGroup preview = new CanvasGroup();
-        preview.add(picture(item, 280, pictureH, 0));
-        preview.add(Shapes.rect(0, 0, 280, pictureH).stroke(Stroke.of(EdenParchment.HAIRLINE, 1)));
-        framed.item(preview);
-        dialog.item(framed);
+        dialog.item(framedPicture(item, 280, pictureH));
         dialog.item(EdenParchment.text(switch (item.state()) {
             case WardrobeItem.WORN -> tr("detail.worn");
             case WardrobeItem.OWNED -> tr("detail.owned");
@@ -376,39 +469,52 @@ final class WardrobeTab {
 
         Flex buttons = Flex.row().gap(6).justify(Justify.END);
         buttons.sizing(Sizing.fill(), Sizing.content());
+        Runnable close = () -> modal[0].close();
+        lookActions(screen, data, item, close, true).forEach(buttons::item);
+        buttons.item(EdenParchment.fitButton(Component.translatable("gui.eden_ld.hub.profile.close"), 50, 14, close));
+        dialog.item(buttons);
+        modal[0] = Modal.open(screen.canvas(), dialog);
+        modal[0].closeOnClickOutside(true);
+    }
+
+    private static List<Button> lookActions(HubScreen screen, HubPayloads.WardrobeData data, WardrobeItem item,
+            Runnable dismiss, boolean compact) {
+        List<Button> buttons = new ArrayList<>();
+        HubPayloads.HomeData home = HubState.homeData;
         String id = item.id();
+        boolean theme = themes();
+        int height = compact ? 14 : 16;
         if (item.state() == WardrobeItem.OWNED) {
-            buttons.item(EdenParchment.fitButton(tr("wear"), 50, 14, () -> {
-                ClientPlayNetworking.send(themes() ? new HubPayloads.ThemeSelect(id) : new HubPayloads.BackgroundSelect(id));
-                modal[0].close();
+            buttons.add(EdenParchment.fitButton(tr("wear"), 50, height, () -> {
+                ClientPlayNetworking.send(theme ? new HubPayloads.ThemeSelect(id) : new HubPayloads.BackgroundSelect(id));
+                dismiss.run();
             }));
-        } else if (item.state() == WardrobeItem.WORN && !themes()) {
-            buttons.item(EdenParchment.fitButton(tr("take_off"), 50, 14, () -> {
+        } else if (item.state() == WardrobeItem.WORN && !theme) {
+            buttons.add(EdenParchment.fitButton(tr("take_off"), 50, height, () -> {
                 ClientPlayNetworking.send(new HubPayloads.BackgroundSelect(""));
-                modal[0].close();
+                dismiss.run();
             }));
         }
         if (item.state() == WardrobeItem.FOR_SALE && data.economy()) {
             boolean affordable = home == null || !home.hasEconomy() || home.balance() >= item.price();
-            Button buy = EdenParchment.fitButton(tr("buy", item.price()), 60, 14, () -> {
-                ClientPlayNetworking.send(new HubPayloads.LookBuy(themes(), id));
+            Button buy = EdenParchment.fitButton(tr("buy", item.price()), 60, height, () -> {
+                ClientPlayNetworking.send(new HubPayloads.LookBuy(theme, id));
                 ClientPlayNetworking.send(HubPayloads.HomeDataRequest.INSTANCE);
-                modal[0].close();
+                dismiss.run();
             });
             buy.enabled(affordable);
-            buttons.item(buy);
+            buttons.add(buy);
+        }
+        if (!compact && !buttons.isEmpty()) {
+            buttons.getFirst().style(EdenParchment.TAB_ACTIVE);
         }
         if (item.price() > 0 && data.economy() && item.state() != WardrobeItem.LOCKED) {
-            buttons.item(EdenParchment.fitButton(tr("gift"), 50, 14, () -> {
-                modal[0].close();
+            buttons.add(EdenParchment.fitButton(tr("gift"), 50, height, () -> {
+                dismiss.run();
                 gift(screen, item);
             }));
         }
-        buttons.item(EdenParchment.fitButton(Component.translatable("gui.eden_ld.hub.profile.close"), 50, 14,
-                () -> modal[0].close()));
-        dialog.item(buttons);
-        modal[0] = Modal.open(screen.canvas(), dialog);
-        modal[0].closeOnClickOutside(true);
+        return buttons;
     }
 
     /** Gift it: to whom, an optional note, the price; the server checks, charges and sends. */
@@ -450,38 +556,49 @@ final class WardrobeTab {
         modal[0].closeOnClickOutside(true);
     }
 
-    /** One look: picture, name, and its state; click opens it. */
+    /** One look with a thumbnail, its name and its ownership status. */
     private static final class Card extends Widget {
-        private final HubScreen screen;
-        private final HubPayloads.WardrobeData data;
         private final WardrobeItem item;
+        private final boolean compact;
+        private final Runnable select;
+        private final BooleanSupplier selected;
 
-        Card(HubScreen screen, HubPayloads.WardrobeData data, WardrobeItem item) {
-            super(cardWidth, CARD_H);
-            this.screen = screen;
-            this.data = data;
+        Card(WardrobeItem item, float width, float height, boolean compact, Runnable select, BooleanSupplier selected) {
+            super(width, height);
             this.item = item;
-            sizing(Sizing.fixed(cardWidth), Sizing.fixed(CARD_H));
-            tooltip(() -> List.of(name(item), state(item)));
+            this.compact = compact;
+            this.select = select;
+            this.selected = selected;
+            sizing(Sizing.fixed(width), Sizing.fixed(height));
+            tooltip(() -> List.of(name(item), state(item, compact)));
+            bind(selected::getAsBoolean);
         }
 
         @Override
         protected void rebuild() {
             boolean worn = item.state() == WardrobeItem.WORN;
-            boolean locked = item.state() == WardrobeItem.FOR_SALE || item.state() == WardrobeItem.LOCKED;
+            boolean locked = item.state() == WardrobeItem.LOCKED || compact && item.state() == WardrobeItem.FOR_SALE;
+            boolean active = selected.getAsBoolean();
             add(Shapes.rect(0, 0, width, height).fill(EdenParchment.ROW_BG));
             add(picture(item, width - 4, PICTURE_H, locked ? 0.35f : 0).at(2, 2));
-            int frame = focused ? EdenParchment.ACCENT : worn ? EdenParchment.GOOD : hovered ? EdenParchment.ACCENT : EdenParchment.HAIRLINE;
-            add(Shapes.rect(0.5f, 0.5f, width - 1, height - 1).stroke(Stroke.of(frame, worn ? 2 : 1)));
+            int frame = focused || active ? EdenParchment.ACCENT
+                    : worn ? EdenParchment.GOOD : hovered ? EdenParchment.ACCENT : EdenParchment.HAIRLINE;
+            add(Shapes.rect(0.5f, 0.5f, width - 1, height - 1).stroke(Stroke.of(frame, active || worn ? 2 : 1)));
+
+            Component stateText = state(item, compact);
+            if (!compact) {
+                add(EdenParchment.text(name(item), EdenParchment.INK, (int) (width - 8))
+                        .at(4, PICTURE_H + 4).ellipsis(true));
+                add(EdenParchment.text(stateText, stateColor(item, false), (int) (width - 8))
+                        .at(4, PICTURE_H + 15).ellipsis(true));
+                return;
+            }
             // The state keeps what it needs (up to 40%); the name gets the rest of the line.
-            Component stateText = state(item);
             int stateWidth = Math.min((int) (width * 0.4f), net.minecraft.client.Minecraft.getInstance().font.width(stateText));
             add(TextNode.of(name(item)).at(4, PICTURE_H + 6).maxWidth((int) (width - 8 - stateWidth - 4)).ellipsis(true)
                     .color(EdenParchment.INK).shadow(EdenParchment.TEXT_SHADOW));
-            int stateColor = worn ? EdenParchment.GOOD : item.state() == WardrobeItem.FOR_SALE ? EdenParchment.ACCENT
-                    : EdenParchment.INK_DIM;
             add(TextNode.of(stateText).at(width - 4, PICTURE_H + 6).align(TextNode.Align.RIGHT)
-                    .maxWidth(stateWidth).ellipsis(true).color(stateColor).shadow(EdenParchment.TEXT_SHADOW));
+                    .maxWidth(stateWidth).ellipsis(true).color(stateColor(item, true)).shadow(EdenParchment.TEXT_SHADOW));
         }
 
         @Override
@@ -509,7 +626,7 @@ final class WardrobeTab {
 
         private void showDetails() {
             UiSounds.click();
-            open(screen, data, item);
+            select.run();
         }
 
         @Override

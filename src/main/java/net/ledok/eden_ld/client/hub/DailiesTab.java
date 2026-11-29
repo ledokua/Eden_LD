@@ -7,6 +7,7 @@ import net.ledok.eden_ld.hub.HubPayloads.DailiesData;
 import net.ledok.eden_ld.hub.HubPayloads.DailyAction;
 import net.ledok.eden_ld.hub.HubPayloads.DailyEntry;
 import net.ledok.vectorlib.client.canvas.ItemStackNode;
+import net.ledok.vectorlib.client.canvas.TextNode;
 import net.ledok.vectorlib.client.canvas.layout.Align;
 import net.ledok.vectorlib.client.canvas.layout.Flex;
 import net.ledok.vectorlib.client.canvas.layout.Insets;
@@ -27,9 +28,6 @@ import net.minecraft.world.item.Items;
  * answers with fresh {@link DailiesData}.
  */
 final class DailiesTab {
-
-    /** The claimed check icon's size: its 16 × 16 art at 1 pixel per unit. */
-    private static final float CHECK = 16;
 
     /** ScrollPanel scrollbar lane (default bar 5 + 1). */
     private static final float LANE = 6;
@@ -84,22 +82,33 @@ final class DailiesTab {
             header.item(chestsButton(screen));
         }
         header.spacer();
-        header.item(EdenParchment.text(tr("free_rerolls", data.freeRerollsLeft()), EdenParchment.INK_DIM));
+        header.item(EdenParchment.text(tr("free_rerolls", data.freeRerollsLeft()), EdenParchment.INK_MID));
         // As wide as the longest countdown ("… 23 h 59 min"), so it never cuts and never jumps per tick.
         net.minecraft.client.gui.Font font = net.minecraft.client.Minecraft.getInstance().font;
         float resetWidth = Math.max(font.width(tr("resets_hours", 23, 59)), font.width(tr("resets_minutes", 59))) + 2;
         resetLabel = Label.of(resetWidth, Component.empty());
-        resetLabel.color(EdenParchment.INK_DIM);
-        resetLabel.align(net.ledok.vectorlib.client.canvas.TextNode.Align.RIGHT);
+        resetLabel.color(EdenParchment.INK_MID);
+        resetLabel.align(TextNode.Align.RIGHT);
         resetLabel.id(HubSpotlights.DAILIES_RESET);
         header.item(resetLabel);
         content.item(header);
         updateReset();
 
-        // Sized so the default four quests fill the list without a scrollbar.
         Flex list = Flex.column().gap(3);
+        var ready = data.quests().stream().filter(DailiesTab::readyToClaim).toList();
+        if (!ready.isEmpty()) {
+            HubRewardRows.readyHeading(list, ready.size());
+            for (DailyEntry quest : ready) {
+                list.item(card(quest, data));
+            }
+            if (!HubWindow.compact() && ready.size() < data.quests().size()) {
+                list.item(EdenParchment.text(tr("other_quests"), EdenParchment.INK_MID));
+            }
+        }
         for (DailyEntry quest : data.quests()) {
-            list.item(card(quest, data));
+            if (!readyToClaim(quest)) {
+                list.item(card(quest, data));
+            }
         }
         ScrollPanel panel = HubScroll.panel("dailies", width, 100, list);
         panel.id(HubSpotlights.DAILIES_LIST);
@@ -152,18 +161,20 @@ final class DailiesTab {
                 : tr("resets_minutes", Math.max(1, (seconds + 59) / 60)));
     }
 
+    private static boolean readyToClaim(DailyEntry quest) {
+        return !quest.claimed() && quest.progress() >= quest.count();
+    }
+
     private static Flex card(DailyEntry quest, DailiesData data) {
-        boolean complete = quest.progress() >= quest.count();
+        boolean compact = HubWindow.compact();
+        boolean ready = readyToClaim(quest);
         // 38 units tall: four cards fill the list exactly (rewards on the title line, 16 px icons).
-        Flex card = Flex.row().gap(6).padding(Insets.of(4, 6, 4, 6)).alignItems(Align.CENTER);
-        card.sizing(Sizing.fixed(cardWidth), Sizing.content());
-        card.background(EdenParchment.framed(quest.claimed() ? EdenParchment.ROW_BG_ALT : EdenParchment.ROW_BG,
-                EdenParchment.HAIRLINE));
+        Flex card = HubRewardRows.card(cardWidth, ready, quest.claimed());
 
         ItemStack icon = new ItemStack(BuiltInRegistries.ITEM.getOptional(quest.icon()).orElse(Items.PAPER));
         card.item(ItemStackNode.of(icon, 0, 0, ICON).decorations(false).stackTooltip(false));
 
-        // One action slot: ↻ reroll while in progress, Claim once complete, ✔ after claiming.
+        // One action slot: reroll while in progress, Claim once complete and Claimed after claiming.
         Component claimLabel = tr("claim");
         // Wide enough for either state: "Claim" and "Claimed" differ in length per language.
         float actionWidth = Math.max(EdenParchment.fitWidth(claimLabel, 50), EdenParchment.fitWidth(tr("claimed"), 50));
@@ -204,8 +215,11 @@ final class DailiesTab {
 
         if (quest.claimed()) {
             card.item(claimedMark(actionWidth));
-        } else if (complete) {
-            card.item(new Button(actionWidth, 14, claimLabel, () -> send(DailyAction.Action.CLAIM, quest.slot())));
+        } else if (ready) {
+            Button claim = EdenParchment.button(claimLabel, actionWidth, compact ? 14 : HubRewardRows.ACTION_HEIGHT,
+                    () -> send(DailyAction.Action.CLAIM, quest.slot()));
+            claim.style(EdenParchment.TAB_ACTIVE);
+            card.item(claim);
         } else {
             card.item(rerollButton(quest, data, actionWidth));
         }
@@ -342,20 +356,10 @@ final class DailiesTab {
         return row;
     }
 
-    /** "Claimed": the check icon centered where the Claim button was ("Claimed ✔" until the icon exists). */
-    private static net.ledok.vectorlib.client.canvas.CanvasNode claimedMark(float width) {
-        HubIcons.Icon check = HubIcons.get("check");
-        if (check == null) {
-            return Label.of(width, tr("claimed")).color(EdenParchment.GOOD);
-        }
-        Flex mark = Flex.row().justify(net.ledok.vectorlib.client.canvas.layout.Justify.CENTER).alignItems(Align.CENTER);
-        mark.sizing(Sizing.fixed(width), Sizing.fixed(CHECK));
-        Flex icon = Flex.row();
-        icon.sizing(Sizing.fixed(CHECK), Sizing.fixed(CHECK));
-        icon.item(check.node(CHECK));
-        mark.item(icon);
-        mark.pickable(true);
-        mark.tooltip(tr("claimed"));
+    private static Label claimedMark(float width) {
+        Label mark = Label.of(width, tr("claimed"));
+        mark.color(EdenParchment.GOOD);
+        mark.align(TextNode.Align.CENTER);
         return mark;
     }
 }
