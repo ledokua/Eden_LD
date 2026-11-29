@@ -251,7 +251,7 @@ public final class PunishStaff {
                         : history.get(0).playerName();
             }
             ServerPlayNetworking.send(viewer, new HubPayloads.PunishPage(target, shown,
-                    server.getPlayerList().getPlayer(target) != null, allowed(viewer), (Boolean) read[1],
+                    Vanish.visible(server, viewer, target) != null, allowed(viewer), (Boolean) read[1],
                     List.copyOf(active), List.copyOf(history)));
         }));
     }

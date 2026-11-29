@@ -70,7 +70,8 @@ final class PunishSection {
     @Nullable
     private UUID selected;
     private String selectedName = "";
-    private boolean selectedOnline;
+    @Nullable
+    private Boolean selectedOnline;
     private long selectedLastSeen;
     /** The open tab of the player page: {@link #PUNISH} or an {@code AdminTools} area. */
     @Nullable
@@ -151,6 +152,8 @@ final class PunishSection {
                 return;
             }
             summary = data.data();
+            selectedOnline = summary.getBoolean("online");
+            selectedLastSeen = summary.getLong("last_seen");
             summaryStale = false;
             refillPageKeepingTyping();
             return;
@@ -521,9 +524,11 @@ final class PunishSection {
                 : null;
         // The status takes what's left (cut with "…"): name ≤ HEADER_NAME, fold 14, pardon, and the gaps.
         int statusRoom = (int) (w - HEADER_NAME - 14 - (pardon == null ? 0 : pardon.width() + 6) - 3 * 6);
-        Component status = selectedOnline ? Component.translatable("gui.eden_ld.moderation.online")
+        boolean online = Boolean.TRUE.equals(selectedOnline);
+        Component status = selectedOnline == null ? Component.translatable("gui.eden_ld.hub.home.loading")
+                : online ? Component.translatable("gui.eden_ld.moderation.online")
                 : selectedLastSeen > 0 ? ago(selectedLastSeen) : Component.translatable("gui.eden_ld.moderation.offline");
-        header.item(TextNode.of(status).color(selectedOnline ? GOOD : DIM).shadow(false)
+        header.item(TextNode.of(status).color(online ? GOOD : DIM).shadow(false)
                 .maxWidth(Math.max(20, statusRoom)).ellipsis(true));
         Flex spacer = Flex.row();
         spacer.sizing(Sizing.expand(), Sizing.fixed(1));
@@ -1662,7 +1667,7 @@ final class PunishSection {
     /** From the log: show this player in the Players section. */
     void showPlayer(UUID player, String name) {
         selectedName = name;
-        selectedOnline = false;
+        selectedOnline = null;
         selectedLastSeen = 0;
         query = name;
         results = new HubPayloads.PunishPlayers(name, searchSeq, List.of(new PunishPlayer(player, name, false, 0)));

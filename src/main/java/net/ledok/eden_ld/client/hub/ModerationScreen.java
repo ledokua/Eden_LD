@@ -957,9 +957,9 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
             button.style(SELECTED);
         }
         if (target == Section.REPORTS && reportsTodo > 0) {
-            // «Звернення (4) 2!»: to do, and in a bright color how many wait for staff.
-            button.secondary(reportsWaiting > 0 ? Component.literal(reportsTodo + " · " + reportsWaiting + "!")
-                    : Component.literal(String.valueOf(reportsTodo)));
+            // A single count fits beside the section name. The tooltip keeps both exact counts.
+            button.secondary(Component.literal(reportsTodo > 9 ? "9+" : String.valueOf(reportsTodo)));
+            button.cutSecondaryFirst(true);
             button.secondaryColor(reportsWaiting > 0 ? 0xFFF0A040 : DIM);
             button.tooltip(Component.translatable("gui.eden_ld.moderation.reports.counts", reportsTodo, reportsWaiting));
         }
