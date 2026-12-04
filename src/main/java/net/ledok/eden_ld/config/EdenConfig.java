@@ -638,6 +638,27 @@ public class EdenConfig {
         }
 
         /**
+         * Slower natural regeneration after any damage (LeDok, 2026-12-04): see {@link CombatRegen}. Runs beside
+         * {@link #pvp_regen}; while both windows are open the smaller multiplier wins.
+         */
+        public CombatRegen combat_regen = new CombatRegen();
+
+        /**
+         * For {@code window_seconds} after a player last took damage from any source (mobs, bosses, players,
+         * environment), each natural regeneration heal (vanilla's from food, and FloraFare's curve heal) is
+         * {@code natural_regen_multiplier} of the normal one, at the full food cost. Damage types listed in
+         * {@code ignore_damage_types} (ids such as {@code minecraft:fall}) don't start the window. Potions, spells,
+         * skill-tree heals, heals from other players and the Regeneration effect are left alone.
+         */
+        public static class CombatRegen {
+            public boolean enabled = true;
+            public int window_seconds = 10;
+            public double natural_regen_multiplier = 0.1;
+            public java.util.List<String> ignore_damage_types =
+                    new java.util.ArrayList<>(java.util.List.of("minecraft:fall", "minecraft:starve"));
+        }
+
+        /**
          * Attack speed diminishing returns: above {@code attack_speed_soft_cap} only {@code attack_speed_share_above_cap}
          * of the rest counts, and the result never exceeds {@code attack_speed_hard_cap}. Soft cap 0 = off.
          */
@@ -1007,6 +1028,8 @@ public class EdenConfig {
         if (config.commands.op_only == null) config.commands.op_only = new ArrayList<>();
         if (config.commands.busy_blocked == null) config.commands.busy_blocked = new ArrayList<>();
         if (config.combat.pvp_regen == null) config.combat.pvp_regen = new Combat.PvpRegen();
+        if (config.combat.combat_regen == null) config.combat.combat_regen = new Combat.CombatRegen();
+        if (config.combat.combat_regen.ignore_damage_types == null) config.combat.combat_regen.ignore_damage_types = new java.util.ArrayList<>();
         config.hazards.fillMissing();
         config.tutorial.fillMissing();
         config.chat_system_only.fillMissing();
@@ -1115,6 +1138,8 @@ public class EdenConfig {
                 if (section.roll_medium == null) section.roll_medium = defaults.roll_medium;
                 if (section.roll_heavy == null) section.roll_heavy = defaults.roll_heavy;
                 if (section.pvp_regen == null) section.pvp_regen = defaults.pvp_regen;
+                if (section.combat_regen == null) section.combat_regen = defaults.combat_regen;
+                if (section.combat_regen.ignore_damage_types == null) section.combat_regen.ignore_damage_types = new java.util.ArrayList<>();
                 combat = section;
                 unreadable.remove("combat");
                 EdenLD.LOGGER.info("[Config] combat.json reloaded.");

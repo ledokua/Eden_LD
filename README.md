@@ -981,6 +981,15 @@ partymates never land, so they never tag anyone.
 
 While tagged, every heal a player gets is multiplied by `combat.pvp_healing_received` (default 0.5).
 
+**Slower natural regeneration after any damage** (1.3.143, `combat.combat_regen`, LeDok 2026-12-04). For
+`window_seconds` (10) after a player last took damage from any source — mobs, bosses, players, the environment — each
+natural-regeneration heal (vanilla's from food, and FloraFare's curve heal) is multiplied by
+`natural_regen_multiplier` (0.1), at the full food cost. Every new hit restarts the window. Damage types in
+`ignore_damage_types` (default `minecraft:fall`, `minecraft:starve`) don't start it. Potions, the Regeneration effect,
+spells, skill-tree heals and heals from other players are untouched. It runs beside `pvp_regen` below: while both
+windows are open the smaller multiplier wins (they don't multiply), and `pvp_healing_received` still applies on top
+while combat-tagged. There is no HUD hint yet.
+
 **Slower natural regeneration in PvP** (1.3.129, `combat.pvp_regen`). For `window_seconds` (15) after a player last
 took damage from another player, each natural-regeneration heal (from a full hunger bar or saturation, including the
 Saturation effect) is multiplied by `natural_regen_multiplier` (0.25). It still costs the full exhaustion, so food
@@ -2259,7 +2268,8 @@ changed into the new files, then delete it). Below, each top-level key is the fi
     "pvp_tag_seconds": 30,
     "pvp_tag_blocks_flight": true,
     "pvp_healing_received": 0.5,
-    "pvp_regen": { "enabled": true, "window_seconds": 15, "natural_regen_multiplier": 0.25 }
+    "pvp_regen": { "enabled": true, "window_seconds": 15, "natural_regen_multiplier": 0.25 },
+    "combat_regen": { "enabled": true, "window_seconds": 10, "natural_regen_multiplier": 0.1, "ignore_damage_types": ["minecraft:fall", "minecraft:starve"] }
   },
   "chat": {
     "local_radius": 100.0,
