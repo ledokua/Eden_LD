@@ -4221,6 +4221,22 @@ public final class HubPayloads {
     }
 
     /**
+     * Whether the player is in Eden's tutorial now (1.3.147), sent on join and when it starts or ends: the client hides
+     * its HUD extras there (the free cursor and its shortcut bar). An older server never sends it (never in it).
+     */
+    public record TutorialState(boolean active) implements CustomPacketPayload {
+        public static final Type<TutorialState> TYPE = new Type<>(id("tutorial_state"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, TutorialState> CODEC = StreamCodec.of(
+                (buf, p) -> buf.writeBoolean(p.active),
+                buf -> new TutorialState(buf.readBoolean()));
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    /**
      * One online player in {@link PvpPlayers}: their own PvP flag, and the running Duels match they're in (a number two
      * players share only in the same match; 0 = none).
      */
@@ -4567,5 +4583,6 @@ public final class HubPayloads {
         PayloadTypeRegistry.playC2S().register(PvpToggle.TYPE, PvpToggle.CODEC);
         PayloadTypeRegistry.playS2C().register(PvpState.TYPE, PvpState.CODEC);
         PayloadTypeRegistry.playS2C().register(PvpPlayers.TYPE, PvpPlayers.CODEC);
+        PayloadTypeRegistry.playS2C().register(TutorialState.TYPE, TutorialState.CODEC);
     }
 }

@@ -1649,6 +1649,42 @@ a setting moved off its default gets a small reset arrow beside it (its tooltip 
     `falleneden:gear/<weapons|armor|jewelry|relics>/tier_0…5` (the gear-tier page's palette lightened for gray slots: 0 `#B8BCC3`,
     1 `#B0BFCE`, 2 `#76D4DB`, 3 `#D6AEC9`, 4 `#C2ACF0`, 5 `#F4BE82`); gear in no tier tag takes its name's color. On by default;
     a display preference of this computer, kept in `config/eden_ld/client.json` (not on the server).
+- **Shortcuts** — the [free cursor and shortcut bar](#free-cursor-and-shortcuts) (this computer's preferences).
+
+### Free cursor and shortcuts
+
+**Hold Left Alt** (Controls → Eden LD → *Free cursor*) and the mouse cursor shows in the game with no window open, like
+Alt in Genshin Impact. Walking, jumping and sneaking keep working; the camera stops turning; letting go grabs the mouse
+again without a camera jump. While the cursor is free, clicks never reach the game: no attack, no block use, no item
+pick, no spell cast, no Better Combat swing. The scroll wheel is left alone (Create's Alt+scroll on its value boxes
+keeps working; it also scrolls the hotbar, as before).
+
+- **Shortcut bar**: square buttons on the left edge, vertically centered (above the chat; many buttons wrap into a
+  second column). A click opens the hub on that tab, or another mod's window. The label shows on hover. Hub tabs carry
+  the hub's badges (unread mail, dailies to claim, kits ready, invites, reports; a dot on a tab never opened). Hidden
+  with F1, while any window is open, in the tutorial, and with the free cursor off.
+- **Default buttons**: Activities, Skill tree (Pufferfish's Skills), Dailies, Party, Waystones. **Extras** to turn on:
+  every other hub tab (Home, Mail, Kits, Friends, Guild, Profile, Wardrobe, Reports, Settings; Moderation for staff),
+  Codex, FTB Quests book, Xaero's world map, Open Parties and Claims, My class, Attributes panel, Duels lobby, Arenas
+  run details, death log, Hats, voice chat and its settings, vanilla Advancements. A button only shows when its target
+  is there: the hub shows the tab, the mod's key mapping is registered (bound or not), or the mod is loaded.
+- **Settings** (hub ⚙ Settings → **Shortcuts**, kept in `config/eden_ld/client.json` under `free_cursor`):
+  - **Free cursor** — on (default) / off.
+  - **Key** — shows the current key; *Controls…* opens vanilla's Controls to change it.
+  - **The key** — *Hold* (default): free while held; *Toggle*: a press frees it, the next press takes it back.
+  - **Movement while free** — on (default); off stops walking, jumping and sneaking while the cursor is free.
+  - **Show the bar** — *While the cursor is free* (default) or *Always, dimmed* (faded and not clickable until the
+    cursor is free; hidden while the F3 screen is open).
+  - One **Show** switch per button this player can use, in bar order.
+- **Key sharing**: Eden reads the key straight from the keyboard each tick, so it works even when another mod's key
+  mapping uses the same key, and after a rebind. Vanilla gives a key's presses to one mapping only; Eden's mapping
+  always lets the other one keep them (Create's alt modifier stays on Left Alt on purpose).
+- **Clash hint**: once per install, on joining a world, if the free-cursor key is also Effortless Building's radial
+  menu or Spell Engine's "bypass spell hotbar", a chat line names them with a **[Rebind]** link that opens Controls
+  (client command `/eden_ld_controls`). Old installs keep their options.txt, so the pack's new key defaults don't reach
+  them.
+- Opening any window, losing window focus or dying ends the free cursor; with the key still held, let go and press
+  again. Mods can add their own clickable HUD elements: see [API.md](API.md) ("Free cursor and click layer").
 
 ### Friends
 

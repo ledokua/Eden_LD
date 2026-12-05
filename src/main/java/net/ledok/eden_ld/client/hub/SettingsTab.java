@@ -2,6 +2,8 @@ package net.ledok.eden_ld.client.hub;
 
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.ledok.eden_ld.client.EdenParchment;
+import net.ledok.eden_ld.client.freecursor.FreeCursorSettings;
+import net.ledok.eden_ld.client.freecursor.Shortcuts;
 import net.ledok.eden_ld.client.theme.HubTheme;
 import net.ledok.eden_ld.client.theme.HubThemes;
 import net.ledok.eden_ld.client.theme.ThemePreview;
@@ -61,6 +63,8 @@ final class SettingsTab {
         chat(settings.section("chat", tr("tab.chat")), data);
         notifications(settings.section("notifications", tr("tab.notifications")));
         visual(screen, settings.section("visual", tr("tab.visual")), data);
+        // The free cursor and its shortcut bar (1.3.147): this computer's preferences, no server round trip.
+        shortcuts(screen, settings.section("shortcuts", tr("tab.shortcuts")));
         // Arenas_LD's own client settings (4.36.1+: run HUD, loot reveal, ally sidebar, lobby badge), when it has them.
         List<ArenasClientSettings.Row> arenas = ArenasClientSettings.rows();
         if (!arenas.isEmpty()) {
@@ -363,6 +367,57 @@ final class SettingsTab {
                         style -> send(HubSettings.NOTIFY_STYLE, style.ordinal()))
                 .hint(tr("notify_style.hint")).defaultValue(HubSettings.NotifyStyle.BADGE));
         settings.add(notifyColor(data));
+    }
+
+    /**
+     * Shortcuts / Free cursor (1.3.147): the feature, its key (Controls), hold or toggle, movement while free, when the
+     * bar shows, and one switch per button this player can use here (in bar order). Kept in config/eden_ld/client.json.
+     */
+    private static void shortcuts(HubScreen screen, Settings settings) {
+        settings.heading(tr("section.free_cursor"));
+        settings.add(Option.toggle(tr("free_cursor"), FreeCursorSettings.enabled(), FreeCursorSettings::setEnabled)
+                .text(tr("channel.focus.toggle")).hint(tr("free_cursor.hint")).defaultValue(true)
+                .keywords("free cursor", "mouse", "alt", "shortcut", "cursor"));
+        net.minecraft.client.KeyMapping key = net.ledok.eden_ld.client.freecursor.FreeCursorController.key;
+        if (key != null) {
+            settings.add(Option.action(tr("free_cursor.key"), tr("free_cursor.key.change"), () -> {
+                        net.minecraft.client.Minecraft minecraft = net.minecraft.client.Minecraft.getInstance();
+                        minecraft.setScreen(new net.minecraft.client.gui.screens.options.controls.KeyBindsScreen(screen,
+                                minecraft.options));
+                    })
+                    .hint(tr("free_cursor.key.hint", key.getTranslatedKeyMessage()))
+                    .keywords("key", "alt", "controls", "bind", "free cursor"));
+        }
+        settings.add(Option.choice(tr("free_cursor.mode"), List.of(FreeCursorSettings.Mode.values()),
+                        FreeCursorSettings.mode(), mode -> tr("free_cursor.mode." + lower(mode)), FreeCursorSettings::setMode)
+                .hint(tr("free_cursor.mode.hint")).defaultValue(FreeCursorSettings.Mode.HOLD)
+                .controlWidth(choiceWidth(List.of(tr("free_cursor.mode.hold"), tr("free_cursor.mode.toggle"))))
+                .keywords("hold", "toggle", "free cursor"));
+        settings.add(Option.toggle(tr("free_cursor.movement"), FreeCursorSettings.movement(),
+                        FreeCursorSettings::setMovement)
+                .text(tr("channel.focus.toggle")).hint(tr("free_cursor.movement.hint")).defaultValue(true)
+                .keywords("move", "walk", "wasd", "free cursor"));
+        settings.heading(tr("section.shortcut_bar"));
+        settings.add(Option.choice(tr("shortcut_bar"), List.of(FreeCursorSettings.Bar.values()), FreeCursorSettings.bar(),
+                        bar -> tr("shortcut_bar." + lower(bar)), FreeCursorSettings::setBar)
+                .hint(tr("shortcut_bar.hint")).defaultValue(FreeCursorSettings.Bar.ONLY_FREE)
+                .controlWidth(choiceWidth(List.of(tr("shortcut_bar.only_free"), tr("shortcut_bar.always_dimmed"))))
+                .keywords("bar", "buttons", "shortcut", "hud", "dimmed"));
+        for (Shortcuts.Shortcut shortcut : Shortcuts.available()) {
+            settings.add(Option.toggle(shortcut.label(), FreeCursorSettings.button(shortcut.id(), shortcut.byDefault()),
+                            on -> FreeCursorSettings.setButton(shortcut.id(), on, shortcut.byDefault()))
+                    .text(tr("shortcut_bar.button.toggle")).defaultValue(shortcut.byDefault())
+                    .keywords("shortcut", "button", "bar", shortcut.id()));
+        }
+    }
+
+    /** A dropdown wide enough for its longest label (never narrower than the others' 120). */
+    private static float choiceWidth(List<Component> labels) {
+        float width = 120;
+        for (Component label : labels) {
+            width = Math.max(width, net.minecraft.client.Minecraft.getInstance().font.width(label) + 22);
+        }
+        return width;
     }
 
     // ---------------------------------------------------------------- options

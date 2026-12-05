@@ -137,6 +137,16 @@ public final class Tutorial {
         } else if (state == State.NONE && firstTime && EdenLD.CONFIG.tutorial.enabled) {
             start(player);
         }
+        syncClient(player);
+    }
+
+    /** Tells the player's client whether they're in the tutorial (it hides the free cursor's shortcut bar there). */
+    private static void syncClient(ServerPlayer player) {
+        if (!player.hasDisconnected() && net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.canSend(player,
+                net.ledok.eden_ld.hub.HubPayloads.TutorialState.TYPE)) {
+            net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player,
+                    new net.ledok.eden_ld.hub.HubPayloads.TutorialState(isActive(player)));
+        }
     }
 
     // ---------------------------------------------------------------- start and finish
@@ -170,6 +180,7 @@ public final class Tutorial {
         teleport(player, level, config.spawn, true);
         run(player, config.commands_on_start);
         player.inventoryMenu.broadcastChanges();
+        syncClient(player);
         EdenLD.LOGGER.info("[Tutorial] {} started the tutorial.", player.getGameProfile().getName());
         return true;
     }
@@ -225,6 +236,7 @@ public final class Tutorial {
                 giveBack(player, stash);
             }
             player.inventoryMenu.broadcastChanges();
+            syncClient(player);
         }
         EdenLD.LOGGER.info("[Tutorial] {} {} the tutorial.", player.getGameProfile().getName(),
                 skipped ? "left (skipped)" : "finished");

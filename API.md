@@ -524,3 +524,41 @@ int fill = EdenHubThemeApi.barFill();                      // 1.3.101+: progress
 ```
 
 Duels_LD's stake screens use it in their "Hub theme" mode (looked up by reflection, so Duels runs without it).
+
+## Free cursor and click layer (client, 1.3.147+)
+
+`net.ledok.eden_ld.api.client.FreeCursor` and `ClickLayer` — client only, render thread. While the player holds the
+free-cursor key (Left Alt by default) the mouse is released in the game with no screen open; every mouse button press
+goes to the click layer instead of the game (no attack, use, pick, spell cast), the scroll wheel is untouched. Eden's
+shortcut bar is one click target; a mod can add its own, e.g. a big START button over a dungeon room.
+
+```java
+boolean free = FreeCursor.isActive();          // the cursor is free right now
+boolean on = FreeCursor.isEnabled();           // the player has the feature on (⚙ Settings → Shortcuts)
+double x = FreeCursor.mouseX(), y = FreeCursor.mouseY();   // GUI-scaled cursor position
+
+ClickLayer.Registration reg = ClickLayer.register(new ClickLayer.Target() {
+    @Override public ClickLayer.Box box() {    // GUI-scaled; null while not shown (no clicks then)
+        return shown ? new ClickLayer.Box(x0, y0, 120, 24) : null;
+    }
+    @Override public boolean click(double x, double y, int button) {   // true = used: you also get the release
+        return button == 0;
+    }
+    @Override public void release(double x, double y, int button) { /* act here (mouse-up inside, like a button) */ }
+    @Override public int priority() { return 10; }                       // overlapping targets: higher first
+    @Override public List<Component> tooltip(double x, double y) { return List.of(Component.literal("Start")); }
+});
+reg.remove();                                  // off the layer
+ClickLayer.Target hovered = ClickLayer.hovered();   // under the free cursor, for a hover look
+```
+
+- The target **draws itself** (a `HudRenderCallback` or a VectorLib overlay); the layer only routes clicks and draws the
+  hovered target's tooltip. Draw it while `FreeCursor.isActive()` (or dimmed otherwise, and return a null box then if it
+  must not be clicked — clicks only arrive while the cursor is free anyway).
+- A press over no target is swallowed. A press a target didn't use (`click` returned false) gets no release.
+- Register once at client init and hide with a null box; registrations stay until `remove()`.
+- Not built yet: a server-driven "clickable prompt" payload (Arenas' START button). It would sit on this layer: Eden
+  draws the prompt the server sends, and sends the click back.
+- Eden's server tells its client whether the player is in the tutorial (S2C `eden_ld:tutorial_state`, a boolean);
+  the free cursor and the bar are off there.
+

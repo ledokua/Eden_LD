@@ -705,6 +705,14 @@ public class HubScreen extends CanvasScreen {
         controls.add(node);
     }
 
+    /**
+     * Whether the hub shows this tab to the player now (optional mods present, staff for Moderation): the free-cursor
+     * shortcut bar (1.3.147) offers only these.
+     */
+    public static boolean tabAvailable(HubTab tab) {
+        return tab.implemented && available(tab);
+    }
+
     /** Tabs backed by optional mods hide until the server confirms the mod is present. */
     private static boolean available(HubTab tab) {
         return switch (tab) {

@@ -78,6 +78,10 @@ public class EdenLDClient implements ClientModInitializer {
         hubKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
                 "key.eden_ld.hub", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_F4, "category.eden_ld.main"));
 
+        // The free cursor (hold Left Alt: the mouse is free in the game), its click layer and the shortcut bar (1.3.147).
+        net.ledok.eden_ld.client.freecursor.FreeCursorController.register();
+        net.ledok.eden_ld.client.freecursor.ShortcutBar.register();
+        net.ledok.eden_ld.client.freecursor.ClashHint.register();
         // Staff polls: the on-screen panel and its two vote keys.
         net.ledok.eden_ld.client.poll.PollOverlay.initialize();
         net.ledok.eden_ld.client.hub.InventoryHubButton.register();

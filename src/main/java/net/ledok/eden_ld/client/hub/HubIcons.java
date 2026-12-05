@@ -102,14 +102,24 @@ public final class HubIcons {
         return get(name);
     }
 
+    /**
+     * A tab's drawn icon as a node of {@code size} units (the same art and state as its bookmark), or null while it has
+     * no file. For the free-cursor shortcut bar (1.3.147).
+     */
+    @Nullable
+    public static CanvasNode tabNode(HubTab tab, float size) {
+        Icon icon = tab(tab);
+        return icon == null ? null : icon.node(size);
+    }
+
     /** Every daily quest of today claimed. */
-    static boolean dailiesDone() {
+    public static boolean dailiesDone() {
         int[] progress = HubState.dailiesProgress();
         return progress[1] > 0 && progress[0] >= progress[1];
     }
 
     /** Mail not opened yet, or website purchases waiting (what the Mail badge counts, even with that badge off). */
-    static boolean mailUnread() {
+    public static boolean mailUnread() {
         return HubState.mailData != null && HubState.mailData.unread() > 0;
     }
 
