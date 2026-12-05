@@ -24,6 +24,10 @@ import net.minecraft.server.level.ServerPlayer;
 
 public class EdenCommands {
 
+    /** The hub tabs {@code /hub open <tab>} opens (the client's HubTab names; never Moderation). */
+    private static final java.util.List<String> HUB_TABS = java.util.List.of("home", "mail", "profile", "wardrobe",
+            "friends", "party", "guild", "waystones", "activities", "dailies", "kits", "reports", "settings");
+
     private static final SuggestionProvider<CommandSourceStack> ACTIVITY_IDS = (context, builder) ->
             SharedSuggestionProvider.suggestResource(net.ledok.eden_ld.hub.activity.Activities
                     .all(context.getSource().getServer()).stream().map(net.ledok.eden_ld.hub.activity.Activity::id), builder);
@@ -170,7 +174,10 @@ public class EdenCommands {
                 .requires(EdenPermissions.require(EdenPermissions.COMMANDS).or(EdenPermissions.require(EdenPermissions.WORLD))
                         .or(EdenPermissions.require(EdenPermissions.TUTORIAL))
                         .or(EdenPermissions.require(EdenPermissions.TITLES))
-                        .or(EdenPermissions.require(EdenPermissions.NEWS)))
+                        .or(EdenPermissions.require(EdenPermissions.NEWS))
+                        .or(EdenPermissions.require(EdenPermissions.ANNOUNCEMENTS)))
+                // Server tips in the Global chat (1.3.153): list, post one now, reload the file.
+                .then(net.ledok.eden_ld.chat.announce.Announcements.node())
                 // The Home tab's news through files (1.3.150): export, publish, show, remove a language.
                 .then(net.ledok.eden_ld.hub.news.NewsCommand.node())
                 // Wardrobe titles: give, take, list, set the shown one, bulk grant lists.
@@ -409,6 +416,24 @@ public class EdenCommands {
                     HubServer.openHub(player, "profile");
                     return 1;
                 }))
+                // The hub on a tab by name (1.3.153: server tips' [label](hub:<tab>) links). Moderation isn't one.
+                .then(Commands.literal("open").then(Commands.argument("tab", StringArgumentType.word())
+                        .suggests((context, builder) -> net.minecraft.commands.SharedSuggestionProvider.suggest(
+                                HUB_TABS, builder))
+                        .executes(context -> {
+                            ServerPlayer player = context.getSource().getPlayer();
+                            if (player == null) {
+                                context.getSource().sendFailure(Component.translatable("message.eden_ld.players_only"));
+                                return 0;
+                            }
+                            String tab = StringArgumentType.getString(context, "tab").toLowerCase(java.util.Locale.ROOT);
+                            if (!HUB_TABS.contains(tab)) {
+                                context.getSource().sendFailure(Component.translatable("message.eden_ld.hub.unknown_tab", tab));
+                                return 0;
+                            }
+                            HubServer.openHub(player, tab);
+                            return 1;
+                        })))
                 // The hub on the Mail tab (the join message about website purchases links here).
                 .then(Commands.literal("mail").executes(context -> {
                     ServerPlayer player = context.getSource().getPlayer();

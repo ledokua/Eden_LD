@@ -110,9 +110,15 @@ public final class EdenPermissions {
      */
     public static final String VANISH = "eden_ld.admin.vanish";
 
+    /**
+     * Server tips (1.3.153): {@code /eden announce list|send|next|reload} ({@code chat.announce.Announcements}). Commands
+     * only: alone it doesn't open the Moderation window.
+     */
+    public static final String ANNOUNCEMENTS = "eden_ld.admin.announcements";
+
     private static final List<String> ALL = List.of(THEMES, BACKGROUNDS, EMOJIS, GUILDS, PARTIES, DUNGEONS, DAILIES, COMMANDS, MAIL,
             MAIL_LOG, PUNISH_LOG, NEWS, WORLD, TUTORIAL, REPORTS, GUILD_CHAT, POLL, TITLES, TELEPORT, AUDIT, RENTAL,
-            STAFFCHAT, VANISH);
+            STAFFCHAT, VANISH, ANNOUNCEMENTS);
 
     /** Which nodes each online player had when their command list was last sent (bit per {@link #ALL} entry). */
     private static final Map<UUID, Integer> SENT = new ConcurrentHashMap<>();
@@ -181,7 +187,8 @@ public final class EdenPermissions {
         // Teleport is an add-on to Reports and the player page (1.3.138), so it opens nothing alone either; nor does
         // rental (1.3.140, the player page's states row).
         if ((granted & ~(1 << ALL.indexOf(GUILD_CHAT)) & ~(1 << ALL.indexOf(TITLES)) & ~(1 << ALL.indexOf(TELEPORT))
-                & ~(1 << ALL.indexOf(RENTAL)) & ~(1 << ALL.indexOf(STAFFCHAT)) & ~(1 << ALL.indexOf(VANISH))) == 0) {
+                & ~(1 << ALL.indexOf(RENTAL)) & ~(1 << ALL.indexOf(STAFFCHAT)) & ~(1 << ALL.indexOf(VANISH))
+                & ~(1 << ALL.indexOf(ANNOUNCEMENTS))) == 0) {
             return punish;
         }
         int staff = net.ledok.eden_ld.hub.HubPayloads.HomeData.STAFF_MODERATION | punish;

@@ -203,6 +203,7 @@ them without OP, set to `false` an OP loses them. Changes apply live.
 | `eden_ld.admin.commands` | `/eden commands dump` (every command and the level it needs, to a file), and Server → the op-only command list |
 | `eden_ld.admin.mail` | the Moderation window's mail composer, and your own mail's log and recall |
 | `eden_ld.admin.mail.log` | everyone's mail in the log, and recalling any of it |
+| `eden_ld.admin.announcements` | `/eden announce list\|send\|next\|reload` (1.3.153): the [server tips](../README.md#server-tips) in the Global chat. Commands only: alone it doesn't open the Moderation window. Admins |
 | `eden_ld.admin.news` | the Moderation window's News section (publishing the Home tab's news) |
 | `eden_ld.admin.punish.log` | the Moderation window's Punishments log (everyone's BanHammer punishments) |
 | `eden_ld.admin.world` | Moderation → World settings, `/eden gamerule`, `/eden pvp`, `/eden difficulty` (a dimension's own gamerules, PvP mode, difficulty and border; the server-wide gamerules), `/eden pvp player` (players' own PvP switch, no cooldown), and since 1.3.140 the player page's **PvP** line (their switch and where they are the world's mode; **Turn on / off**, offline too, audited as `pvp.on\|off`). The line is on the player page, so it also needs one of the nodes that open the **Players** section (a BanHammer punish node, see "Punishing" below, or `eden_ld.admin.backgrounds`, `.themes`, `.dailies`, `.dungeons` or `.emojis`) |

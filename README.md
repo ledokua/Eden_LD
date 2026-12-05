@@ -1622,6 +1622,8 @@ a setting moved off its default gets a small reset arrow beside it (its tooltip 
     volume (the ping makes up for it); only master at 0%, which mutes the whole game, silences it.
   - **Death messages** / **Advancement messages** — see *Everyone's* (default), only your
     *Party & guild's* (and your own), or *Nobody's*.
+  - **Server tips in chat** (1.3.153 client and server) — the [server tips](#server-tips) in the Global chat (default
+    on). `/tips on|off` and the tip's own *[hide]* do the same on any client.
   - **Channels** — show or hide Global, Local, Party and Guild chat, and Discord messages, in
     your chat; with the new look a hidden channel also loses its tab (it shows again while it's
     the one you type into, e.g. after `/ch` or a click on its `[tag]`). Your own messages always
@@ -2156,6 +2158,69 @@ narrator, other mods). What it adds:
   right of the chat lines, only while the right panel is collapsed — opening the panel closes
   it). Same tabs, search and right-click favorites.
 
+### Server tips
+
+Every 15–30 minutes (1.3.153) the server posts a short tip to the **Global** chat: a server line (no sender) with a
+purple `ⓘ Порада:` / `ⓘ Tip:` in front, the text in gray, and a gray *[hide]* at the end. Each player gets the tip in
+their language (the hub language from Settings → Visual, else the game's), falling back to `default_language`, then to
+any text the tip has. Players in the tutorial get none; nor do players who turned tips off. Each post is logged once
+(`[Tips] Posted "suggestions" to 12 player(s).`).
+
+**Config: `config/eden_ld/announcements.json`** — written with the defaults when missing, re-read on `/reload` and
+`/eden announce reload`. A file that doesn't parse keeps the tips in use and is left untouched (the error is in the log
+and the command's reply).
+
+```json
+{
+  "enabled": true,
+  "interval_min_minutes": 15,
+  "interval_max_minutes": 30,
+  "min_players": 1,
+  "default_language": "uk_ua",
+  "messages": [
+    {
+      "id": "suggestions",
+      "enabled": true,
+      "weight": 1.0,
+      "texts": {
+        "uk_ua": "Маєте ідеї, як покращити сервер, або щось не подобається? Пишіть у «Пропозиції»! Це можна зробити прямо в грі за 5 хв: натисніть {key:key.eden_ld.hub} → відкрийте розділ [«Звернення»](hub:reports) → натисніть «Нове звернення».",
+        "en_us": "Have ideas to make the server better, or don't like something? Post them in Suggestions! It takes 5 minutes right in the game: press {key:key.eden_ld.hub} → open [Reports](hub:reports) → press New report."
+      }
+    }
+  ]
+}
+```
+
+- **Timing**: the wait before the next tip is picked at random between `interval_min_minutes` and
+  `interval_max_minutes`, and only counts down while at least `min_players` players are online (an empty server pauses
+  it; it doesn't fire the moment someone joins unless the wait had already run out). `enabled: false` stops the timer
+  (the commands still post).
+- **Picking**: at random by `weight` among the tips with `enabled: true`, a weight above 0 and some text — never the
+  same `id` twice in a row while another can be picked. A tip with weight 0 is only posted by `/eden announce send`.
+- **Languages**: `texts` takes any language code (`uk_ua`, `en_us`, `de_de`, …).
+- **Formatting** — the chat's own ([Chat](#chat)): `**bold**`, `*italic*`, `__underline__`, `~~strike~~`,
+  `||spoiler||`, color tags `<gold>…</gold>`, `<#ff8800>…</>`; plus
+  - `{key:<key mapping id>}` — the reader's own key for it (`{key:key.eden_ld.hub}` shows F4, or whatever they bound);
+  - `[label](hub)` / `[label](hub:<tab>)` — opens the hub on that tab (`reports` through `/report`, `profile` and
+    `mail` through `/hub profile|mail`, the others through `/hub open <tab>`: home, mail, profile, wardrobe, friends,
+    party, guild, waystones, activities, dailies, kits, reports, settings);
+  - `[label](/command args)` — runs the command as the reader;
+  - `[label](https://…)` and bare `https://…` links — open the page;
+  - `{player}`, `{player_uuid}` and Placeholder API's `%…%` — filled in for each reader, as in mail and news.
+
+  Formatting goes around a link or key, not inside its brackets (`**[label](hub:mail)**`).
+- **Opt-out**: hub ⚙ Settings → Chat → **Server tips in chat** (needs a 1.3.153 client), or `/tips off` / `/tips on`,
+  or the tip's *[hide]* (runs `/tips off`) — these two work with any client. Stored as the `chat_server_tips` chat
+  flag. Hiding the Global channel in Settings hides tips too (they are Global lines).
+
+| Command | Who | What |
+| --- | --- | --- |
+| `/eden announce list` | `eden_ld.admin.announcements`, console | The timer (on/off, interval, minimum players, time to the next tip or "paused") and every tip: id, state, weight, languages (← the last one posted). |
+| `/eden announce send <id>` | `eden_ld.admin.announcements`, console | Posts that tip now to everyone who gets tips (even a disabled one; the timer runs on). |
+| `/eden announce next` | `eden_ld.admin.announcements`, console | Posts a random tip now and starts a new wait. |
+| `/eden announce reload` | `eden_ld.admin.announcements`, console | Re-reads `announcements.json`. |
+| `/tips [on\|off]` | any player | Shows or switches your server tips. |
+
 ### Tab list
 
 Eden also replaces **Styled Player List** (remove it — the log warns while it's installed):
@@ -2249,7 +2314,8 @@ Everything Eden_LD reads lives in **`config/eden_ld/`**, **one file per section*
 `guilds.json`, `activities.json`, `chat.json`, `chat_system_only.json`, `tab_list.json`, `profile.json`,
 `commands.json`, `saving.json` — plus `moderation.json` (rules, punish presets and reply templates, see
 [Moderation presets](#moderation-presets-moderationjson); read on its own, not part of the defaults below), `emoji.json`, `dimensions.json` (each dimension's own gamerules, PvP mode, difficulty and border, see
-[World rules](#world-rules)) and the `daily_quests/`, `guild_quests/` and `lang/` folders.
+[World rules](#world-rules)), `announcements.json` (the [server tips](#server-tips); read on its own) and the
+`daily_quests/`, `guild_quests/` and `lang/` folders.
 Missing files and settings are created with their defaults on launch (new settings appear by
 themselves after an update). A file that can't be read (a syntax or type error) runs on its defaults, says so in the
 log and is **not rewritten** (1.3.132), so fixing it and `/reload` (or a restart) brings your values back. The
@@ -2442,6 +2508,9 @@ is the player's name.
 | `/hub profile` | any player | Opens the hub on your profile. |
 | `/hub mail` | any player | Opens the hub on the Mail tab (the website-purchases and unread-mail join messages link here). |
 | `/hub reports` | `eden_ld.admin.reports` | Opens the Moderation window on Reports (the staff chat lines about reports link here). |
+| `/hub open <tab>` | any player | Opens the hub on a tab by name (1.3.153; what tips' `[label](hub:<tab>)` links run). |
+| `/tips [on\|off]` | any player | Shows or switches the [server tips](#server-tips) in your chat (1.3.153). |
+| `/eden announce list\|send <id>\|next\|reload` | `eden_ld.admin.announcements`, console | [Server tips](#server-tips): list them and the timer, post one now, post a random one and restart the timer, re-read the file. |
 | `/report [player]` | everyone (`eden_ld.report.submit`, on unless set false) | Opens the hub's «Звернення» tab: bug reports, complaints, ideas. With a player: a complaint about them. |
 | `/poll start <seconds> "question" [answers]` | `eden_ld.admin.poll` | Starts a poll for every online player (10-600 s; answers as `Так \| Ні \| Пізніше`, none = Так / Ні; one poll at a time). |
 | `/poll stop` | `eden_ld.admin.poll` | Ends the running poll now; everyone gets the result. |

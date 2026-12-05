@@ -108,11 +108,16 @@ public final class HubSettings {
     /** The new look's All tab (every channel together, first in the strip); off = no All tab. */
     public static final String CHAT_ALL_TAB = "chat_all_tab";
     /**
+     * Server tips in the Global chat (1.3.153, {@code chat.announce.Announcements}); off = none. The Settings tab's
+     * switch needs a 1.3.153+ client; {@code /tips on|off} and the tip's [hide] work with any.
+     */
+    public static final String CHAT_SERVER_TIPS = "chat_server_tips";
+    /**
      * The chat switches that are on until the player turns them off, and their bits in {@link #chatFlags}. Append
      * only: a client reads them by bit ({@code HubPayloads.ChatFlags}).
      */
     private static final java.util.List<String> CHAT_FLAGS = java.util.List.of(CHAT_NEW_LOOK, CHAT_HUD_STYLE,
-            CHAT_SYSTEM_IN_TABS, CHAT_ALL_TAB);
+            CHAT_SYSTEM_IN_TABS, CHAT_ALL_TAB, CHAT_SERVER_TIPS);
     /**
      * Duels_LD's wager switches (Settings → Privacy → Duels, shown when Duels_LD is installed), read by Duels through
      * {@code EdenSettingsApi.getBoolean}: skip the "you can lose your stake" popup (Duels' ready check always stays),

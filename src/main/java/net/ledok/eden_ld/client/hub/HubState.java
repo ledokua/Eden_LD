@@ -170,6 +170,11 @@ public final class HubState {
         return chatFlag(HubPayloads.ChatFlags.ALL_TAB);
     }
 
+    /** Server tips in the Global chat (on unless the player turned them off; 1.3.153+ servers). */
+    public static boolean chatServerTips() {
+        return chatFlag(HubPayloads.ChatFlags.SERVER_TIPS);
+    }
+
     /** Whether the player ignores {@code uuid}: their lines hide, and lists put them last. */
     public static boolean ignores(java.util.UUID uuid) {
         return uuid != null && ignored.containsKey(uuid);

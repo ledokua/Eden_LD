@@ -3495,6 +3495,8 @@ public final class HubPayloads {
         public static final int SYSTEM_IN_TABS = 1 << 2;
         /** The new look's All tab (1.3.1+). */
         public static final int ALL_TAB = 1 << 3;
+        /** Server tips in the Global chat (1.3.153+). */
+        public static final int SERVER_TIPS = 1 << 4;
 
         @Override
         public Type<? extends CustomPacketPayload> type() {

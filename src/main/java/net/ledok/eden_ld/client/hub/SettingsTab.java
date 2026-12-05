@@ -260,6 +260,13 @@ final class SettingsTab {
         settings.heading(tr("section.messages"));
         settings.add(messages(HubSettings.CHAT_DEATHS, "deaths", data.chatDeaths()));
         settings.add(messages(HubSettings.CHAT_ADVANCEMENTS, "advancements", data.chatAdvancements()));
+        // Server tips (Eden 1.3.153+ servers: only one that knows the switch keeps it; /tips works everywhere).
+        if (HubState.chatFlagKnown(HubPayloads.ChatFlags.SERVER_TIPS)) {
+            settings.add(Option.toggle(tr("chat_server_tips"), HubState.chatServerTips(),
+                            on -> send(HubSettings.CHAT_SERVER_TIPS, on ? 1 : 0))
+                    .text(tr("channel.focus.toggle")).hint(tr("chat_server_tips.hint")).defaultValue(true)
+                    .keywords("chat", "tips", "server", "announcements", "messages", "hints"));
+        }
         settings.heading(tr("section.notifications"));
         settings.add(mentionVolume(data));
         settings.heading(tr("section.channels"));
