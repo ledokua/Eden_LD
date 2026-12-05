@@ -403,6 +403,13 @@ final class SettingsTab {
                 .hint(tr("shortcut_bar.hint")).defaultValue(FreeCursorSettings.Bar.ONLY_FREE)
                 .controlWidth(choiceWidth(List.of(tr("shortcut_bar.only_free"), tr("shortcut_bar.always_dimmed"))))
                 .keywords("bar", "buttons", "shortcut", "hud", "dimmed"));
+        settings.add(Option.choice(tr("shortcut_bar.position"), List.of(FreeCursorSettings.Position.values()),
+                        FreeCursorSettings.position(), position -> tr("shortcut_bar.position." + lower(position)),
+                        FreeCursorSettings::setPosition)
+                .hint(tr("shortcut_bar.position.hint")).defaultValue(FreeCursorSettings.Position.TOP_RIGHT)
+                .controlWidth(choiceWidth(List.of(tr("shortcut_bar.position.top_right"),
+                        tr("shortcut_bar.position.left_edge"))))
+                .keywords("bar", "position", "top", "right", "left", "minimap", "shortcut"));
         for (Shortcuts.Shortcut shortcut : Shortcuts.available()) {
             settings.add(Option.toggle(shortcut.label(), FreeCursorSettings.button(shortcut.id(), shortcut.byDefault()),
                             on -> FreeCursorSettings.setButton(shortcut.id(), on, shortcut.byDefault()))

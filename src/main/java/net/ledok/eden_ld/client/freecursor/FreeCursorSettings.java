@@ -20,6 +20,7 @@ import java.util.Map;
  * "free_cursor": {
  *   "enabled": true, "mode": "hold" | "toggle", "movement": true,
  *   "bar": "only_free" | "always_dimmed",
+ *   "position": "top_right" | "left_edge",                  // 1.3.152; missing = top right
  *   "buttons": {"hub:mail": true, "skill_tree": false},   // only the player's changes; the rest keep their default
  *   "clash_hint_shown": false
  * }</pre>
@@ -30,6 +31,9 @@ public final class FreeCursorSettings {
 
     public enum Bar { ONLY_FREE, ALWAYS_DIMMED }
 
+    /** Where the bar sits (1.3.152): a row at the top right, left of the minimap, or the old column on the left. */
+    public enum Position { TOP_RIGHT, LEFT_EDGE }
+
     private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve(EdenLD.MOD_ID).resolve("client.json");
     private static final String KEY = "free_cursor";
 
@@ -38,6 +42,7 @@ public final class FreeCursorSettings {
     private static Mode mode = Mode.HOLD;
     private static boolean movement = true;
     private static Bar bar = Bar.ONLY_FREE;
+    private static Position position = Position.TOP_RIGHT;
     private static final Map<String, Boolean> BUTTONS = new HashMap<>();
     private static boolean clashHintShown;
     /** Bumped on every change: the bar rebuilds its list. */
@@ -64,6 +69,11 @@ public final class FreeCursorSettings {
     public static Bar bar() {
         load();
         return bar;
+    }
+
+    public static Position position() {
+        load();
+        return position;
     }
 
     /** Whether the shortcut shows on the bar: the player's choice, else its default. */
@@ -106,6 +116,12 @@ public final class FreeCursorSettings {
         save();
     }
 
+    public static void setPosition(Position value) {
+        load();
+        position = value;
+        save();
+    }
+
     public static void setButton(String id, boolean value, boolean byDefault) {
         load();
         if (value == byDefault) {
@@ -136,6 +152,7 @@ public final class FreeCursorSettings {
             mode = "toggle".equals(string(json, "mode")) ? Mode.TOGGLE : Mode.HOLD;
             movement = !json.has("movement") || json.get("movement").getAsBoolean();
             bar = "always_dimmed".equals(string(json, "bar")) ? Bar.ALWAYS_DIMMED : Bar.ONLY_FREE;
+            position = "left_edge".equals(string(json, "position")) ? Position.LEFT_EDGE : Position.TOP_RIGHT;
             clashHintShown = json.has("clash_hint_shown") && json.get("clash_hint_shown").getAsBoolean();
             if (json.get("buttons") instanceof JsonObject buttons) {
                 for (Map.Entry<String, JsonElement> entry : buttons.entrySet()) {
@@ -160,6 +177,7 @@ public final class FreeCursorSettings {
         json.addProperty("mode", mode == Mode.TOGGLE ? "toggle" : "hold");
         json.addProperty("movement", movement);
         json.addProperty("bar", bar == Bar.ALWAYS_DIMMED ? "always_dimmed" : "only_free");
+        json.addProperty("position", position == Position.LEFT_EDGE ? "left_edge" : "top_right");
         JsonObject buttons = new JsonObject();
         BUTTONS.forEach(buttons::addProperty);
         json.add("buttons", buttons);

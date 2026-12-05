@@ -557,6 +557,9 @@ ClickLayer.Target hovered = ClickLayer.hovered();   // under the free cursor, fo
   must not be clicked — clicks only arrive while the cursor is free anyway).
 - A press over no target is swallowed. A press a target didn't use (`click` returned false) gets no release.
 - Register once at client init and hide with a null box; registrations stay until `remove()`.
+- Eden's own bar sits at the top right by default (1.3.152: a row from just left of Xaero's minimap / the potion-effect
+  icons toward the boss-bar area, top ≈ 4 GUI px, more rows below when it wraps) or on the left edge (player's choice).
+  Keep your targets out of the top-right corner, or give them a higher `priority()` if they must overlap it.
 - A server-driven big button (Arenas' START) is built on this layer: see "Click prompts" below.
 - Eden's server tells its client whether the player is in the tutorial (S2C `eden_ld:tutorial_state`, a boolean);
   the free cursor and the bar are off there.

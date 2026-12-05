@@ -1666,8 +1666,14 @@ again without a camera jump. While the cursor is free, clicks never reach the ga
 pick, no spell cast, no Better Combat swing. The scroll wheel is left alone (Create's Alt+scroll on its value boxes
 keeps working; it also scrolls the hotbar, as before).
 
-- **Shortcut bar**: square buttons on the left edge, vertically centered (above the chat; many buttons wrap into a
-  second column). A click opens the hub on that tab, or another mod's window. The label shows on hover. Hub tabs carry
+- **Shortcut bar**: square buttons in one row at the **top right** (1.3.152), ending just left of Xaero's minimap and
+  of the potion-effect icons, never reaching into the boss-bar area at the top center (buttons that don't fit wrap
+  into more right-aligned rows below). The minimap's place and size are read from Xaero's HUD API about once a second
+  (moved, resized or hidden maps are followed; a map in another corner leaves the screen's right edge free; without
+  the API, Xaero's `config/xaerohud.txt` corner and a 90 px map; without Xaero, the screen's right edge). The hovered
+  button's name (and its badge text) shows in a box just left of the row, or under it when there's no room. The
+  old **left-edge** column (vertically centered above the chat, floating tooltip) is a setting. A click opens the hub
+  on that tab, or another mod's window. Hub tabs carry
   the hub's badges (unread mail, dailies to claim, kits ready, invites, reports; a dot on a tab never opened). Hidden
   with F1, while any window is open, in the tutorial, and with the free cursor off.
 - **Default buttons**: Activities, Skill tree (Pufferfish's Skills), Dailies, Party, Waystones. **Extras** to turn on:
@@ -1682,6 +1688,8 @@ keeps working; it also scrolls the hotbar, as before).
   - **Movement while free** — on (default); off stops walking, jumping and sneaking while the cursor is free.
   - **Show the bar** — *While the cursor is free* (default) or *Always, dimmed* (faded and not clickable until the
     cursor is free; hidden while the F3 screen is open).
+  - **Bar position** (1.3.152) — *Top right* (default, also for existing configs) or *Left edge* (`"position":
+    "top_right" | "left_edge"`).
   - One **Show** switch per button this player can use, in bar order.
 - **Key sharing**: Eden reads the key straight from the keyboard each tick, so it works even when another mod's key
   mapping uses the same key, and after a rebind. Vanilla gives a key's presses to one mapping only; Eden's mapping

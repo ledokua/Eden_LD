@@ -119,6 +119,7 @@
     "compat.provihealth.ProviHealthStealthMixin",
     "AbstractContainerScreenAccessor",
     "AudioChannelMixin",
+    "BossHealthOverlayAccessor",
     "ChatComponentMixin",
     "ChatScreenAccessor",
     "ChatScreenMixin",
