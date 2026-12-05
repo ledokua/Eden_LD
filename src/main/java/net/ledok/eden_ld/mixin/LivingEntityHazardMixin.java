@@ -52,10 +52,10 @@ public abstract class LivingEntityHazardMixin implements Hazards.HazardState {
     @ModifyExpressionValue(method = "getDamageAfterArmorAbsorb", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/world/damagesource/DamageSource;is(Lnet/minecraft/tags/TagKey;)Z"))
     private boolean eden_ld$hazardArmor(boolean bypassesArmor, @Local(argsOnly = true) DamageSource source) {
-        if (Hazards.ignoresArmor(source)) {
+        if (Hazards.ignoresArmor((LivingEntity) (Object) this, source)) {
             return true;
         }
-        return bypassesArmor && !Hazards.armorReduces(source);
+        return bypassesArmor && !Hazards.armorReduces((LivingEntity) (Object) this, source);
     }
 
     @Inject(method = "addEffect(Lnet/minecraft/world/effect/MobEffectInstance;Lnet/minecraft/world/entity/Entity;)Z",

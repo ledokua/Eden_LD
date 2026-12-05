@@ -59,7 +59,7 @@ public final class Hazards {
         }
         ResourceKey<DamageType> type = source.typeHolder().unwrapKey().orElse(null);
         EdenConfig.Hazards.Rule rule = type == null ? null : config.damage_types.get(type.location().toString());
-        if (rule == null) {
+        if (rule == null || vanillaHere(target, source)) {
             return amount;
         }
         return apply(target, rule, amount, rule.pvp && byPlayer(target, type));
@@ -69,18 +69,33 @@ public final class Hazards {
      * Whether armor leaves this damage alone: every damage type with a hazard rule, while hazards are on, unless the rule
      * says {@code "armor": true}.
      */
-    public static boolean ignoresArmor(DamageSource source) {
+    public static boolean ignoresArmor(LivingEntity target, DamageSource source) {
         EdenConfig.Hazards.Rule rule = rule(source);
-        return rule != null && !rule.armor;
+        return rule != null && !rule.armor && !vanillaHere(target, source);
+    }
+
+    /**
+     * Whether this damage keeps vanilla's damage and armor here ({@code hazards.json} {@code vanilla_in_dimensions},
+     * 1.3.151: fire, lava and falls in the dungeon and raid dimensions).
+     */
+    public static boolean vanillaHere(LivingEntity target, DamageSource source) {
+        EdenConfig.Hazards config = EdenLD.CONFIG.hazards;
+        EdenConfig.Hazards.VanillaIn vanilla = config.vanilla_in_dimensions;
+        if (vanilla == null || vanilla.dimensions == null || vanilla.damage_types == null
+                || !vanilla.dimensions.contains(target.level().dimension().location().toString())) {
+            return false;
+        }
+        ResourceKey<DamageType> type = source.typeHolder().unwrapKey().orElse(null);
+        return type != null && vanilla.damage_types.contains(type.location().toString());
     }
 
     /**
      * Whether armor must reduce this hazard although vanilla lets the type through it (falls are in
      * {@code #minecraft:bypasses_armor}): its rule says {@code "armor": true} (1.3.123).
      */
-    public static boolean armorReduces(DamageSource source) {
+    public static boolean armorReduces(LivingEntity target, DamageSource source) {
         EdenConfig.Hazards.Rule rule = rule(source);
-        return rule != null && rule.armor;
+        return rule != null && rule.armor && !vanillaHere(target, source);
     }
 
     /** The hazard rule for this damage's type, while hazards are on; null for none. */

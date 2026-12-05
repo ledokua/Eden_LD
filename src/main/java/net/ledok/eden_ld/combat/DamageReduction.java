@@ -54,7 +54,7 @@ public final class DamageReduction {
             return amount;
         }
         double percent = target.getAttributeValue(ATTRIBUTE);
-        if (percent <= 0 || exempt(source)) {
+        if (percent <= 0 || exempt(target, source)) {
             return amount;
         }
         EdenConfig.Combat config = EdenLD.CONFIG.combat;
@@ -65,7 +65,7 @@ public final class DamageReduction {
         return (float) (amount * (1.0 - percent / 100.0));
     }
 
-    private static boolean exempt(DamageSource source) {
+    private static boolean exempt(net.minecraft.world.entity.LivingEntity target, DamageSource source) {
         java.util.List<String> appliesTo = EdenLD.CONFIG.combat.damage_reduction_applies_to;
         // An effect's tick (poison, bleeding) goes by the effect, whatever its damage type.
         String tick = Hazards.tick();
@@ -77,7 +77,11 @@ public final class DamageReduction {
         if (id != null && appliesTo != null && appliesTo.contains(id)) {
             return false;
         }
-        if (Hazards.ignoresArmor(source)) {
+        if (Hazards.vanillaHere(target, source)) {
+            // Vanilla's rule for armor (1.3.151): fire and lava are reduced like any hit, falls aren't.
+            return source.is(net.minecraft.tags.DamageTypeTags.BYPASSES_ARMOR);
+        }
+        if (Hazards.ignoresArmor(target, source)) {
             return true;
         }
         return id != null && EdenLD.CONFIG.combat.damage_reduction_exempt.contains(id);

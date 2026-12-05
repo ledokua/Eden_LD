@@ -183,6 +183,10 @@ player takes exactly vanilla damage, and the share takes over around 70–100 ma
   hit and wears down. Since 1.3.132 that goes through the server's armor curve (Effective Armor Formula's, not
   vanilla's; about 40% at 20 armor) and the hooks other mods put there (Arenas' blocked-by-armor stats count falls
   too).
+- **Vanilla in dungeons and raids** (1.3.151, `vanilla_in_dimensions`): lava, fire blocks, burning, campfires,
+  magma and falls keep vanilla's damage in `yggdrasil:dungeon_dim` and `yggdrasil:raid_dim`, for players, mobs and
+  bosses. Armor works as in vanilla there: fire and lava are reduced by armor (and by the RPG sets' damage reduction),
+  falls aren't (`#minecraft:bypasses_armor`); Protection enchantments as usual. Both lists are in `hazards.json`.
 - Attacks stay as they are: mobs and players hitting, explosions, harming potions, falling anvils, and
   skills' damage over time (More RPG Classes' bleeding, fatal poison and molten, Soulslike's bleed, Mine
   Cells' bleeding).

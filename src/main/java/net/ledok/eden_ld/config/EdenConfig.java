@@ -830,6 +830,18 @@ public class EdenConfig {
          * (Souls Weaponry's bleed resistance still applies after).
          */
         public java.util.Map<String, Rule> bleed = defaultBleed();
+        /**
+         * Damage types that keep vanilla's damage in these dimensions (1.3.151, LeDok 2026-12-05: dungeons and raids):
+         * no health share, and armor/damage reduction as vanilla (fire and lava reduced like any hit, falls not, as
+         * {@code #minecraft:bypasses_armor} says). Every target there, players, mobs and bosses.
+         */
+        public VanillaIn vanilla_in_dimensions = new VanillaIn();
+
+        public static class VanillaIn {
+            public List<String> dimensions = new ArrayList<>(List.of("yggdrasil:dungeon_dim", "yggdrasil:raid_dim"));
+            public List<String> damage_types = new ArrayList<>(List.of("minecraft:lava", "minecraft:in_fire",
+                    "minecraft:on_fire", "minecraft:campfire", "minecraft:hot_floor", "minecraft:fall"));
+        }
 
         /**
          * Percentages of the target's max, current and missing health (added up), or of max health
@@ -901,6 +913,9 @@ public class EdenConfig {
             if (damage_types == null) damage_types = defaultRules();
             if (poison == null) poison = Rule.current(4).pvp().notLethal();
             if (bleed == null) bleed = defaultBleed();
+            if (vanilla_in_dimensions == null) vanilla_in_dimensions = new VanillaIn();
+            if (vanilla_in_dimensions.dimensions == null) vanilla_in_dimensions.dimensions = new ArrayList<>();
+            if (vanilla_in_dimensions.damage_types == null) vanilla_in_dimensions.damage_types = new ArrayList<>();
         }
 
         /** Proposed start (MCP eden, 2026-11-09): 1% of max health per stack per tick for Spell Engine's bleed. */
