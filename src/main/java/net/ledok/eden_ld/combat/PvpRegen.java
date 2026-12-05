@@ -22,7 +22,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>
  * Since 1.3.143 the same heals are also slowed after damage from any source ({@code combat.json} {@code combat_regen},
  * LeDok 2026-12-04: 10 s at x0.1, fall and starvation excepted). While both windows are open the smaller multiplier
- * wins; nothing stacks.
+ * wins; nothing stacks. Since 1.3.145 combat_regen only slows the heal: its food cost follows the heal actually given
+ * (LeDok 2026-12-05, players drained hunger in PvE fights). The full cost stays only while the PvP window is open.
  */
 public final class PvpRegen {
 
@@ -127,23 +128,37 @@ public final class PvpRegen {
         return heal < 0 ? healed : heal;
     }
 
+    /** Whether the last {@link #naturalHeal} was shrunk by the PvP window (food cost stays full), server thread. */
+    private static boolean lastFullCost;
+
+    /**
+     * Whether the heal just passed through {@link #naturalHeal} should still cost the food of the unshrunk heal: only
+     * while the PvP window is open (PvP wins over combat_regen). Under combat_regen alone the cost follows the heal given.
+     */
+    public static boolean fullCost() {
+        return lastFullCost;
+    }
+
     /**
      * A natural regeneration heal of {@code amount} (vanilla's FoodData#tick, or FloraFare's curve heal), shrunk while
-     * the player is in the PvP window.
+     * the player is in the PvP or combat window.
      */
     public static float naturalHeal(Player player, float amount) {
+        lastFullCost = false;
         if (player.level().isClientSide()) {
             return amount;
         }
-        double factor = 1;
+        double pvpFactor = 1;
         EdenConfig.Combat.PvpRegen pvp = EdenLD.CONFIG.combat.pvp_regen;
         if (on(pvp)) {
-            factor = Math.min(factor, factor(LAST_HIT, player.getUUID(), pvp.window_seconds, pvp.natural_regen_multiplier));
+            pvpFactor = factor(LAST_HIT, player.getUUID(), pvp.window_seconds, pvp.natural_regen_multiplier);
         }
+        double factor = pvpFactor;
         EdenConfig.Combat.CombatRegen any = EdenLD.CONFIG.combat.combat_regen;
         if (on(any)) {
             factor = Math.min(factor, factor(LAST_DAMAGE, player.getUUID(), any.window_seconds, any.natural_regen_multiplier));
         }
+        lastFullCost = pvpFactor < 1;
         return factor >= 1 ? amount : amount * (float) factor;
     }
 }
