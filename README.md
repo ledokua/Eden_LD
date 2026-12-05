@@ -64,8 +64,10 @@ enhancement stones.
   [`docs/salvage/salvage.json5`](docs/salvage/salvage.json5)), so bands and chances change with `/reload`:
   12 `create:pressing` (gear of `#falleneden:gear/weapons/all` / `#falleneden:gear/armor/all` by band → 1
   scrap) and 12 `create:crushing` (scrap → normal stone 10/15/22/30/40/50 %, blessed stone –/–/1/2/5/10 %,
-  experience nugget 25 %). The scrap tooltips are fixed in the mod: change the bands there too if they move.
-- **EMI** shows the press recipes with their level range in the top left ("Power level 11–20"), since the
+  experience nugget 25 %). Since 2026-12-05 the live file (`config/datarewriter/gear/salvage.json5`, "formula B")
+  gives scrap by the average of the item's RPG Series rarity tier and its power-level band, rounded up (20 × 6 band
+  recipes); the scrap tooltip (1.3.144) states that rule and names no bands, so the file can change freely.
+- **EMI** shows the press recipes with their level range in the top left ("Looted gear, power level 11–20"), since the
   ingredient itself shows as the gear tag. The two gear tags get names ("Gear: Weapons", "Gear: Armor").
 
 ## Flight control
