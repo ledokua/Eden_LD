@@ -56,6 +56,8 @@ final class ArenasIntegration implements ActivitySource {
     private static final boolean RELATIONS = relationsApi();
     /** The running Arenas_LD tells a controller's base loot rolls (4.39.0+). */
     private static final boolean RUN_SETTINGS = runSettingsApi();
+    /** 4.58.0+ click prompts (START buttons), drawn by Eden's EdenClickPrompts. */
+    private static final boolean PROMPTS = promptsApi();
     /** {@code ArenasApi.openLeaderboard(ServerPlayer, ResourceLocation)} (asked of Arenas_LD for 1.3.126); null when missing. */
     @Nullable
     private static final java.lang.reflect.Method OPEN_LEADERBOARD = openLeaderboardMethod();
@@ -95,10 +97,13 @@ final class ArenasIntegration implements ActivitySource {
             ArenasRelations.register();
         }
         boolean visibility = registerVisibility();
+        if (PROMPTS) {
+            ArenasPrompts.register();
+        }
         EdenLD.LOGGER.info("[Arenas] Arenas_LD APIs found: admin {}, cooldown resets {}, run details {}, own lobby {}, "
                 + "rental builds {}, invite filter {}, open lobbies {}, lobby creation {}, party sidebar {}, "
-                + "invite relations {}, player visibility {}.", ADMIN, RESET_COOLDOWNS, RUN_DETAILS, OWN_LOBBY, RENTAL,
-                INVITE_FILTER, OPEN_LOBBIES, CREATE, PARTY, RELATIONS, visibility);
+                + "invite relations {}, player visibility {}, click prompts {}.", ADMIN, RESET_COOLDOWNS, RUN_DETAILS, OWN_LOBBY,
+                RENTAL, INVITE_FILTER, OPEN_LOBBIES, CREATE, PARTY, RELATIONS, visibility, PROMPTS);
         if (!ADMIN) {
             EdenLD.LOGGER.info("[Arenas] This Arenas_LD has no admin API (4.9.0+): Moderation's controller actions stay hidden.");
         }
@@ -187,6 +192,17 @@ final class ArenasIntegration implements ActivitySource {
             java.util.function.BiPredicate<ServerPlayer, ServerPlayer> visible =
                     (viewer, candidate) -> !net.ledok.eden_ld.hub.moderation.Vanish.hides(viewer, candidate);
             method.invoke(null, visible);
+            return true;
+        } catch (ReflectiveOperationException | LinkageError e) {
+            return false;
+        }
+    }
+
+    private static boolean promptsApi() {
+        try {
+            ArenasApi.class.getMethod("setPromptProvider",
+                    Class.forName("net.ledok.arenas_ld.api.ArenasApi$PromptProvider"));
+            ArenasApi.class.getMethod("promptPressed", ServerPlayer.class, ResourceLocation.class);
             return true;
         } catch (ReflectiveOperationException | LinkageError e) {
             return false;

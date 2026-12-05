@@ -563,6 +563,10 @@ ClickLayer.Target hovered = ClickLayer.hovered();   // under the free cursor, fo
 
 ## Click prompts (server, 1.3.148+)
 
+Arenas_LD 4.58.0+ prompts (e.g. a dungeon room's START) come through this API since 1.3.149: Eden registers an
+`ArenasApi.PromptProvider` that maps Arenas' mirrored `Prompt` onto `EdenClickPrompts`, and hands presses of
+`arenas_ld:` ids to `ArenasApi.promptPressed`. An older Arenas_LD is detected and skipped.
+
 `net.ledok.eden_ld.api.prompt.EdenClickPrompts` — server thread, source-stable. A big themed button the server shows
 on a player's screen (first user: Arenas_LD's START for a dungeon room; later raids). Eden owns the look and the
 transport; the calling mod decides when, to whom and what a press does.
