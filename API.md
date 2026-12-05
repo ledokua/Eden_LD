@@ -557,8 +557,69 @@ ClickLayer.Target hovered = ClickLayer.hovered();   // under the free cursor, fo
   must not be clicked — clicks only arrive while the cursor is free anyway).
 - A press over no target is swallowed. A press a target didn't use (`click` returned false) gets no release.
 - Register once at client init and hide with a null box; registrations stay until `remove()`.
-- Not built yet: a server-driven "clickable prompt" payload (Arenas' START button). It would sit on this layer: Eden
-  draws the prompt the server sends, and sends the click back.
+- A server-driven big button (Arenas' START) is built on this layer: see "Click prompts" below.
 - Eden's server tells its client whether the player is in the tutorial (S2C `eden_ld:tutorial_state`, a boolean);
   the free cursor and the bar are off there.
 
+## Click prompts (server, 1.3.148+)
+
+`net.ledok.eden_ld.api.prompt.EdenClickPrompts` — server thread, source-stable. A big themed button the server shows
+on a player's screen (first user: Arenas_LD's START for a dungeon room; later raids). Eden owns the look and the
+transport; the calling mod decides when, to whom and what a press does.
+
+```java
+ResourceLocation id = ResourceLocation.fromNamespaceAndPath("arenas_ld", "start/" + roomId);
+
+EdenClickPrompts.onPressed("arenas_ld", (player, promptId) -> {   // once, at init; one handler per namespace
+    // after Eden's checks (shown to this player, enabled, ≤ 1 press per 500 ms); re-check your own rules here
+    startRoom(player, promptId);
+    EdenClickPrompts.hide(player, promptId);                          // the prompt stays until you hide or update it
+});
+
+if (EdenClickPrompts.isSupported(player)) {                          // the client has Eden 1.3.148+
+    EdenClickPrompts.show(player, EdenClickPrompts.Prompt.of(id, Component.literal("START"))
+            .withSubtitle(Component.literal("Waiting for 2 players…"))
+            .asDisabled(Component.literal("Everyone must be in the room")));
+} else {
+    player.sendSystemMessage(clickableChatLine);                     // fallback: show() would return false
+}
+// later, at most once a second: the same id updates in place (no flicker, no re-animation)
+EdenClickPrompts.show(player, prompt.withSubtitle(Component.literal("Starting in 3…")).asEnabled());
+EdenClickPrompts.hide(player, id);  EdenClickPrompts.hideAll(player);
+boolean up = EdenClickPrompts.isShown(player, id);  Prompt last = EdenClickPrompts.shown(player, id);
+```
+
+- **Types** (nested in `EdenClickPrompts`):
+  - `record Prompt(ResourceLocation id, Component title, @Nullable Component subtitle, Style style, Anchor anchor,
+    boolean enabled, @Nullable Component disabledReason)`; `Prompt.of(id, title)` = enabled PRIMARY at
+    `Anchor.HUD_CENTER_LOW`; withers `withTitle`, `withSubtitle`, `withStyle`, `withAnchor`, `asEnabled()`,
+    `asDisabled(reason)`. A null style/anchor becomes PRIMARY / HUD_CENTER_LOW.
+  - `enum Style { PRIMARY, DANGER, NEUTRAL }`: the hub theme's accent, red, the theme's plain button.
+  - `record Anchor(Anchor.Kind kind, @Nullable Vec3 pos, double maxDistance)`, `enum Anchor.Kind { HUD_CENTER_LOW,
+    WORLD }`; `Anchor.HUD_CENTER_LOW` (constant), `Anchor.world(pos, maxDistance)`. **WORLD is reserved**: 1.3.148
+    clients don't draw it in the world yet; they show it like HUD_CENTER_LOW while the player is within `maxDistance`
+    blocks of `pos` (0 = any distance), and the server takes presses only within `maxDistance` + 2 blocks.
+- **Methods:** `isSupported(ServerPlayer)`, `show(ServerPlayer, Prompt)` → boolean, `hide(ServerPlayer,
+  ResourceLocation)`, `hideAll(ServerPlayer)` (every mod's prompts), `isShown(ServerPlayer, ResourceLocation)`,
+  `shown(ServerPlayer, ResourceLocation)` → Prompt or null, `onPressed(String namespace, BiConsumer<ServerPlayer,
+  ResourceLocation>)` (a second call for a namespace replaces the handler, with a WARN).
+- **show():** an id already shown is updated in place and keeps its place in the stack; an unchanged prompt
+  (`equals`) isn't resent. On a client that can't receive the packets it does nothing and returns false.
+- **Presses:** the player clicks with the free cursor (hold Left Alt), or presses the «Press on-screen prompt» key
+  (`key.eden_ld.press_prompt`, unbound by default: the top enabled prompt, without freeing the cursor). Eden checks
+  that the id is shown to that player, enabled, the player alive (and a WORLD anchor's distance), and the rate limit
+  (one press per 500 ms per player); then calls the namespace's handler on the server thread. Handler exceptions are
+  caught and logged.
+- **Lifecycle:** Eden takes all of a player's prompts away (server state + a hide-all packet) on dimension change,
+  death and respawn, and forgets them on logout; the client also clears them on disconnect/join. Show them again
+  afterwards if they still apply. The client hides them (keeps them) with F1, while any screen is open and in Eden's
+  tutorial.
+- **Look:** centered, low on the screen (above the hotbar, its bars and the action bar text, never over the
+  crosshair); title 1.5× size, subtitle small; disabled = dimmed with `disabledReason` under it; several prompts stack
+  top-down in show order. While the cursor isn't free a hint line names the keys ("Hold [Left Alt] to click, or press
+  [P]"; with the free cursor off it says how to turn it on or bind the key). A new prompt fades in; updates don't.
+- **Payloads:** S2C `eden_ld:click_prompt_show` (the whole prompt; components with `ComponentSerialization.STREAM_CODEC`),
+  S2C `eden_ld:click_prompt_hide` (an optional id; empty = all), C2S `eden_ld:click_prompt_pressed` (the id). Sent only
+  when the receiver can take them (`canSend`).
+- **Test:** `/eden prompt test` (a PRIMARY START counting down 5 s, then enabled; pressing it sends a chat line and
+  hides it) and `/eden prompt clear` — node `eden_ld.admin.commands`.

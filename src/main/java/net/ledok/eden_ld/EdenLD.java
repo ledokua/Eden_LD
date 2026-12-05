@@ -96,6 +96,8 @@ public class EdenLD implements ModInitializer {
         net.ledok.eden_ld.rental.RentalStash.initialize();
         // The rental picker that ranked Duels and Arenas runs open (its packets, answers, picked spells).
         net.ledok.eden_ld.rental.RentalPicker.initialize();
+        // Click prompts: big buttons other mods show on a player's screen (Arenas' START), pressed with the free cursor.
+        net.ledok.eden_ld.prompt.ClickPrompts.initialize();
         net.ledok.eden_ld.hub.HubTours.initialize();
         net.ledok.eden_ld.hub.WebsiteShop.initialize();
 

@@ -1685,6 +1685,11 @@ keeps working; it also scrolls the hotbar, as before).
   them.
 - Opening any window, losing window focus or dying ends the free cursor; with the key still held, let go and press
   again. Mods can add their own clickable HUD elements: see [API.md](API.md) ("Free cursor and click layer").
+- **Click prompts** (1.3.148): a mod can show a big button low in the middle of the screen, such as **START** for a
+  dungeon room. Hold Left Alt and click it, or bind **Press on-screen prompt** (Controls → Eden LD, unbound by default)
+  to press the top one without freeing the cursor. Under the button a line names your keys while the cursor isn't
+  free; a dimmed button says why it can't be pressed yet. Prompts go away when you die, respawn, change dimension or
+  log out, and hide with F1, any open window and in the tutorial. For mods: [API.md](API.md) ("Click prompts").
 
 ### Friends
 
@@ -2470,6 +2475,8 @@ is the player's name.
 | `/eden title list [player]` | `eden_ld.admin.titles` | Every defined title (and grants waiting for a name), or a player's titles (★ shown, ◆ passive slot, ? not defined) and those waiting for that name. |
 | `/eden title set <player> active <id\|none>` | `eden_ld.admin.titles` | Sets which owned title a player shows, or none. |
 | `/eden title grants apply` | `eden_ld.admin.titles` | Applies the grant lists in `eden_ld_wardrobe/grants/` now (also done at every start). |
+| `/eden prompt test` | `eden_ld.admin.commands` | Shows you a test [click prompt](#free-cursor-and-shortcuts): START counts down 5 s, then can be pressed (a chat line, then it hides). |
+| `/eden prompt clear` | `eden_ld.admin.commands` | Takes all your click prompts away. |
 | `/eden commands dump` | `eden_ld.admin.commands` | Writes every command on the server, by mod, with the op level each needs (and subcommands needing a different one) to `eden_ld-commands.md` in the server folder — for deciding what players get. |
 
 **Admin permissions.** A command with a node in "Who" is for players with that LuckPerms node;

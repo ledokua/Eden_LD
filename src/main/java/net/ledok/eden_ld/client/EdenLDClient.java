@@ -81,6 +81,8 @@ public class EdenLDClient implements ClientModInitializer {
         // The free cursor (hold Left Alt: the mouse is free in the game), its click layer and the shortcut bar (1.3.147).
         net.ledok.eden_ld.client.freecursor.FreeCursorController.register();
         net.ledok.eden_ld.client.freecursor.ShortcutBar.register();
+        // Click prompts the server shows (Arenas' START), pressed with the free cursor or their own key (1.3.148).
+        net.ledok.eden_ld.client.prompt.ClickPromptHud.register();
         net.ledok.eden_ld.client.freecursor.ClashHint.register();
         // Staff polls: the on-screen panel and its two vote keys.
         net.ledok.eden_ld.client.poll.PollOverlay.initialize();

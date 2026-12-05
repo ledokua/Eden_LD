@@ -176,6 +176,8 @@ public class EdenCommands {
                 .then(net.ledok.eden_ld.tutorial.TutorialCommand.node())
                 // Rental builds: a player's session, ending a stuck one, testing a loadout.
                 .then(net.ledok.eden_ld.rental.RentalCommand.node())
+                // A test click prompt (1.3.148), and clearing one's prompts.
+                .then(net.ledok.eden_ld.prompt.ClickPromptCommand.node())
                 // A dimension's own gamerules, PvP and difficulty.
                 .then(WorldRulesCommand.gamerule())
                 .then(WorldRulesCommand.pvp())
