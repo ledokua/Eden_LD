@@ -2868,5 +2868,17 @@
   "hud.eden_ld.prompt.test.ready": "Test prompt: click to start",
   "message.eden_ld.prompt.test.pressed": "You pressed the test prompt.",
   "message.eden_ld.prompt.unsupported": "Your client can't show click prompts (it needs Eden LD 1.3.148 or newer).",
-  "message.eden_ld.prompt.cleared": "Your click prompts are cleared."
+  "message.eden_ld.prompt.cleared": "Your click prompts are cleared.",
+  "message.eden_ld.news.exported": "Exported %s news language(s) to %s (plus news.json).",
+  "message.eden_ld.news.published": "News published: %s (default %s). Everyone's Home tab shows it now.",
+  "message.eden_ld.news.skipped_empty": "Empty files skipped, those languages kept as they were: %s",
+  "message.eden_ld.news.nothing": "Nothing to publish: no non-empty .md files in %s.",
+  "message.eden_ld.news.no_folder": "No news folder at %s. Run /eden news export first.",
+  "message.eden_ld.news.bad_name": "%s isn't a language file (use e.g. uk_ua.md). Nothing was published.",
+  "message.eden_ld.news.too_long": "%s is %s characters, the limit is %s. Nothing was published.",
+  "message.eden_ld.news.io_failed": "Can't read or write the news files: %s",
+  "message.eden_ld.news.show": "News: default %s, last published %s by %s.",
+  "message.eden_ld.news.show_language": " %s: %s characters, \"%s\"",
+  "message.eden_ld.news.no_language": "The news has no %s text.",
+  "message.eden_ld.news.removed": "Removed the %s news text."
 }

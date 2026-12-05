@@ -169,7 +169,10 @@ public class EdenCommands {
         dispatcher.register(Commands.literal("eden")
                 .requires(EdenPermissions.require(EdenPermissions.COMMANDS).or(EdenPermissions.require(EdenPermissions.WORLD))
                         .or(EdenPermissions.require(EdenPermissions.TUTORIAL))
-                        .or(EdenPermissions.require(EdenPermissions.TITLES)))
+                        .or(EdenPermissions.require(EdenPermissions.TITLES))
+                        .or(EdenPermissions.require(EdenPermissions.NEWS)))
+                // The Home tab's news through files (1.3.150): export, publish, show, remove a language.
+                .then(net.ledok.eden_ld.hub.news.NewsCommand.node())
                 // Wardrobe titles: give, take, list, set the shown one, bulk grant lists.
                 .then(net.ledok.eden_ld.hub.title.TitleCommand.node())
                 // The tutorial: put players in, finish it for them (the guide's cleanup does), see where they are.

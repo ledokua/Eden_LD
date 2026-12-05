@@ -1085,7 +1085,10 @@ the sections you may use:
 - **News** (`eden_ld.admin.news`): the Home tab's news — Markdown, one text per language (★ the
   default), written on the same text screen with the Home tab as the preview. **Publish** puts it on
   everyone's Home tab at once (placeholders filled in for each reader); **Revert** drops unpublished
-  changes. Kept in the world's data.
+  changes. Kept in the world's data. From the console too (1.3.150): `/eden news export` writes
+  `config/eden_ld/news/<lang>.md` + `news.json` (`{"default": "uk_ua"}`), `/eden news publish` publishes those files
+  like the Publish button (a language without a file, or with an empty one, keeps its text; nothing is published if a
+  file is too long or misnamed), `/eden news show` lists what's published, `/eden news remove <lang>` drops a language.
 - **Customization**, with a tab each for **Backgrounds** (`eden_ld.admin.backgrounds`) and **Hub
   themes** (`eden_ld.admin.themes`): every profile background or theme with its state (themes as a
   small drawn preview); for the one picked, a big preview and its rule — **locked by default** (off: everyone may use it), **unlocked for

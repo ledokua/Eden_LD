@@ -76,13 +76,79 @@ public final class NewsBoard extends SavedData {
         }
         board.defaultLanguage = board.texts.stream().anyMatch(t -> t.language().equals(payload.defaultLanguage()))
                 ? payload.defaultLanguage() : board.texts.isEmpty() ? "en_us" : board.texts.get(0).language();
-        board.updatedAt = System.currentTimeMillis() / 1000L;
-        board.updatedBy = player.getGameProfile().getName();
-        board.setDirty();
-        EdenLD.LOGGER.info("{} published the news", board.updatedBy);
+        board.published(player.server, player.getGameProfile().getName());
         ServerPlayNetworking.send(player, new HubPayloads.ModNotice(
                 Component.translatable("message.eden_ld.moderation.news_published"), true));
-        HubServer.refreshHomeForAll(player.server);
+    }
+
+    /** Stamps, saves and pushes the board to every open Home tab (the Publish button and /eden news publish). */
+    private void published(MinecraftServer server, String by) {
+        updatedAt = System.currentTimeMillis() / 1000L;
+        updatedBy = by;
+        setDirty();
+        EdenLD.LOGGER.info("{} published the news", by);
+        HubServer.refreshHomeForAll(server);
+    }
+
+    /** The published texts (raw), the default language first. */
+    public List<MailText> texts() {
+        return List.copyOf(texts);
+    }
+
+    public String defaultLanguage() {
+        return defaultLanguage;
+    }
+
+    public long updatedAt() {
+        return updatedAt;
+    }
+
+    public String updatedBy() {
+        return updatedBy;
+    }
+
+    /**
+     * Publishes from files (/eden news publish): each given language's text replaces that language; languages not
+     * given are kept as they are. {@code defaultLanguage} is used when it's on the board afterwards, else the old one
+     * stays. Bodies must already be checked (not blank, at most {@link #MAX_LENGTH}).
+     */
+    public void publishFrom(MinecraftServer server, java.util.Map<String, String> bodies, @org.jetbrains.annotations.Nullable String defaultLanguage, String by) {
+        for (java.util.Map.Entry<String, String> entry : bodies.entrySet()) {
+            MailText text = new MailText(entry.getKey(), "", entry.getValue());
+            int at = -1;
+            for (int i = 0; i < texts.size(); i++) {
+                if (texts.get(i).language().equals(entry.getKey())) {
+                    at = i;
+                }
+            }
+            if (at >= 0) {
+                texts.set(at, text);
+            } else if (texts.size() < MAX_LANGUAGES) {
+                texts.add(text);
+            }
+        }
+        if (defaultLanguage != null && texts.stream().anyMatch(t -> t.language().equals(defaultLanguage))) {
+            this.defaultLanguage = defaultLanguage;
+        } else if (texts.stream().noneMatch(t -> t.language().equals(this.defaultLanguage)) && !texts.isEmpty()) {
+            this.defaultLanguage = texts.get(0).language();
+        }
+        published(server, by);
+    }
+
+    /** Drops one language (/eden news remove); false if it isn't there. */
+    public boolean removeLanguage(MinecraftServer server, String language, String by) {
+        if (!texts.removeIf(t -> t.language().equals(language))) {
+            return false;
+        }
+        if (language.equals(defaultLanguage)) {
+            defaultLanguage = texts.isEmpty() ? "en_us" : texts.get(0).language();
+        }
+        published(server, by);
+        return true;
+    }
+
+    public static int maxLength() {
+        return MAX_LENGTH;
     }
 
     private static NewsBoard load(CompoundTag tag, HolderLookup.Provider registries) {
