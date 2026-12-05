@@ -819,6 +819,7 @@
   "gui.eden_ld.hub.profile.perk.sticker_slots": "Слоти стікерів %s",
   "gui.eden_ld.hub.profile.perk.claims": "Ліміт приватів %s",
   "gui.eden_ld.hub.profile.perk.daily_rerolls": "Безкоштовні заміни щоденних %s",
+  "gui.eden_ld.hub.profile.perk.etched_song_slots": "Слоти пісень Etched %s",
   "gui.eden_ld.hub.profile.close": "Закрити",
   "gui.eden_ld.hub.settings.section.profile": "Профіль",
   "gui.eden_ld.hub.settings.profile_visible_to": "Хто бачить мій профіль",

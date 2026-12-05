@@ -819,6 +819,7 @@
   "gui.eden_ld.hub.profile.perk.sticker_slots": "Sticker slots %s",
   "gui.eden_ld.hub.profile.perk.claims": "Claim limit %s",
   "gui.eden_ld.hub.profile.perk.daily_rerolls": "Free daily rerolls %s",
+  "gui.eden_ld.hub.profile.perk.etched_song_slots": "Etched song slots %s",
   "gui.eden_ld.hub.profile.close": "Close",
   "gui.eden_ld.hub.settings.section.profile": "Profile",
   "gui.eden_ld.hub.settings.profile_visible_to": "Who can see my profile",

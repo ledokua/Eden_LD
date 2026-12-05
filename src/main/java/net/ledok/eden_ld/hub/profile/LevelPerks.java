@@ -27,7 +27,9 @@ public final class LevelPerks {
         /** Open Parties and Claims bonus claims on the player's own limit. */
         CLAIMS,
         /** Free daily quest rerolls per day. */
-        DAILY_REROLLS;
+        DAILY_REROLLS,
+        /** Etched song slots (added to Etched's own limit through its SongSlotBonuses API). */
+        ETCHED_SONG_SLOTS;
 
         public String id() {
             return name().toLowerCase(Locale.ROOT);

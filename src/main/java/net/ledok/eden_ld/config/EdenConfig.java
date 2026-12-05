@@ -376,13 +376,15 @@ public class EdenConfig {
          * {@code from}, then every {@code every} levels (0 = only once), up to {@code until}
          * (0 = no end). Perks: {@code emoji_slots} and {@code sticker_slots} (favorite slots),
          * {@code claims} (Open Parties and Claims bonus claims, on the player's own limit),
-         * {@code daily_rerolls} (free daily quest rerolls per day).
+         * {@code daily_rerolls} (free daily quest rerolls per day), {@code etched_song_slots} (Etched song slots,
+         * on top of Etched's own limit).
          */
         public List<LevelPerk> level_perks = new ArrayList<>(List.of(
                 new LevelPerk("emoji_slots", 1, 2, 1),
                 new LevelPerk("sticker_slots", 2, 2, 1),
                 new LevelPerk("claims", 5, 10, 5),
-                new LevelPerk("daily_rerolls", 10, 10, 1)));
+                new LevelPerk("daily_rerolls", 10, 10, 1),
+                new LevelPerk("etched_song_slots", 10, 0, 1)));
 
         public static class LevelPerk {
             public String perk = "";

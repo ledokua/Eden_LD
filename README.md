@@ -1528,10 +1528,12 @@ guide with every size and aspect ratio: [docs/THEMES.md](docs/THEMES.md).
 | 2, 4, 6, … (even) | +1 saved sticker slot |
 | 5, 15, 25, … | +5 claims on the player's own Open Parties and Claims limit |
 | 10, 20, 30, … | +1 free daily quest reroll per day |
+| 10 | +1 Etched song slot (with Etched server-audio.3+) |
 
 Each rule is `{"perk", "from", "every", "amount", "until"}` — `amount` of the perk at level
 `from`, then every `every` levels (0 = once), up to `until` (0 = no end); perks `emoji_slots`,
-`sticker_slots`, `claims`, `daily_rerolls`. They add to the LuckPerms/config limits and
+`sticker_slots`, `claims`, `daily_rerolls`, `etched_song_slots` (added to Etched's own slot limit, base or
+LuckPerms `etched.song_slots`, through Etched's `SongSlotBonuses` API; Etched asks on every slot check). They add to the LuckPerms/config limits and
 `/emojis bonus` grants. The level is re-read on join, when the Friends tab opens, and every
 `profile.refresh_minutes` (10) while playing; the last seen level is kept in the world data, so the
 perks hold before the next fetch. A player who levels up is told what they got (or what the next
