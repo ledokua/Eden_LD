@@ -64,8 +64,9 @@ public final class Tutorial {
             ServerPlayer player = handler.getPlayer();
             // Decided now: a tick later the play-time stat has started counting.
             boolean firstTime = player.getStats().getValue(Stats.CUSTOM.get(Stats.PLAY_TIME)) == 0;
-            // Not execute (review finding 33): once the server has started stopping, that runs on the calling thread.
-            net.ledok.eden_ld.util.OnServerThread.run(server, () -> onJoin(player, firstTime));
+            // Always a later tick (1.3.154): JOIN fires inside placeNewPlayer, before the player is in their level, and
+            // teleporting there left them registered in two levels (ghost players). Not execute (review finding 33).
+            net.ledok.eden_ld.util.OnServerThread.later(server, () -> onJoin(player, firstTime));
         });
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> net.ledok.eden_ld.util.OnServerThread.run(server, () -> {
             BusyState.clearBusy(handler.getPlayer().getUUID(), BusyLocks.TUTORIAL);

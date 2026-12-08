@@ -55,6 +55,15 @@ public final class OnServerThread {
     }
 
     /**
+     * Always queued for a later server tick, even on the server thread (1.3.154). For JOIN work that moves the player:
+     * Fabric fires JOIN inside {@code PlayerList.placeNewPlayer}, before the player is added to their level, so a
+     * dimension change there registered the player in two levels at once (ghost players, live 2026-12-08).
+     */
+    public static void later(MinecraftServer server, Runnable work) {
+        server.tell(new TickTask(server.getTickCount(), work));
+    }
+
+    /**
      * A hop to the server thread for work whose loss must be undone (review finding 33): a shop delivery whose purchase
      * should stay pending, an economy callback that must refund. On the server thread it runs at once; while the server
      * runs it is queued; once it is stopping, {@code onRefused} runs instead, on the calling thread, and false is
