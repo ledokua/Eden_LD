@@ -15,7 +15,8 @@ delivery, prime role sync, player profiles). It replaces the old Yggdrasil_LD mo
 ## Contents
 
 [Legacy content](#legacy-content-yggdrasil_ld) · [Liquid Mana](#liquid-mana) · [Gear salvage](#gear-salvage-create) ·
-[Flight control](#flight-control) · [World rules](#world-rules) · [Hazards](#hazards) · [Tutorial](#tutorial) · [Chat](#chat) ·
+[Flight control](#flight-control) · [World rules](#world-rules) · [Hazards](#hazards) · [Tutorial](#tutorial) ·
+[Ghost players](#ghost-players-safety-net) · [Chat](#chat) ·
 [Minestar integration](#minestar-integration) ·
 [Configuration](#configuration) · [Commands](#commands) · [Addon API](#addon-api) ·
 [Compatibility](#compatibility) · [License](#license)
@@ -224,6 +225,36 @@ replaces the old tutorial-mod-for-yggdrasil; the NPCs_LD guide dialog runs its s
   (default: Realm Keys opens `spawn_dim`, `dungeon_dim`, `tower_dim`, `pvp_dim` and the Overworld), and a teleport
   to `finish_spot` in `finish_dimension` (default `yggdrasil:spawn_dim`).
 - **Natural mob spawning** in the tutorial dimension is best turned off in World settings (`doMobSpawning`).
+
+## Ghost players (safety net)
+
+1.3.155, `world_safety.json` → `ghost_player_guard` (default on; false = vanilla). A **ghost** is a player still
+registered in a level they already left (entity lookup, entity section, tick list, chunk tracker, player ticket,
+players list). 1.3.133–1.3.153 made them (the tutorial's join teleport, fixed in 1.3.154): ghosts kept chunks loaded
+("Fetching packet for removed entity"), and a player coming back into that level got stuck ("Force-added player with
+duplicate UUID": vanilla removed the arriving player itself). The guard:
+
+- **Entering a level** (join, dimension change, respawn): if that level still holds the same player object, a removed
+  copy, or a copy that lives in another level, the stale entry is purged and the player is added normally. A
+  different, live player with the same UUID is left to vanilla.
+- **After a dimension change, logout or respawn**: any level other than the player's own that still holds the (old)
+  player object is purged. A few lookups per event.
+- The purge only clears indexes where they hold that exact object; it never removes the entity, so the player's own
+  level is untouched. A failure is logged as an ERROR and the join or teleport goes on.
+
+Log lines (WARN, each with the stack of the call that found it, to see what caused it):
+`[Ghost] <player> entering <dim>: <reason>; purging the stale entry instead of removing the player.`,
+`[Ghost] <player> moved to <dim> but is still registered in <dim>; purging it there.`,
+`[Ghost] <player> is still registered in <dim> after logout|respawn; purging it there.`, then
+`[Ghost] Purged <player> from <dim>: <what held it>.` Adding a player to a level other than their own (what creates a
+ghost) logs `[Ghost] <player> is being added to <dim> but lives in <dim>…`.
+
+Testing (`eden_ld.admin.commands`): `/eden debug ghost <player> <dimension>` leaves a ghost of the player in that
+dimension the way 1.3.133 did (the player ends up where they were); entering that dimension then shows the guard (or,
+with the guard off, the stuck player). `/eden debug ghost status <player>` lists every level's indexes holding the
+player. `/eden debug ghost fake add <name> [<dimension>]|remove <name>|respawn <name>` makes test players without a
+client (a FakePlayer added like a joining player; remove = vanilla logout, respawn = vanilla respawn; select it with
+`@e[name=<name>]`). Only for test servers: a ghost on a live server keeps chunks loaded until a restart.
 
 ## Eden Hub
 
@@ -2312,7 +2343,7 @@ encodes level.dat's world generator and dimension settings once per server start
 Everything Eden_LD reads lives in **`config/eden_ld/`**, **one file per section**:
 `minestar.json`, `liquid_mana.json`, `flight.json`, `hub.json`, `combat.json`, `dailies.json`,
 `guilds.json`, `activities.json`, `chat.json`, `chat_system_only.json`, `tab_list.json`, `profile.json`,
-`commands.json`, `saving.json` — plus `moderation.json` (rules, punish presets and reply templates, see
+`commands.json`, `saving.json`, `world_safety.json` ([ghost players](#ghost-players-safety-net)) — plus `moderation.json` (rules, punish presets and reply templates, see
 [Moderation presets](#moderation-presets-moderationjson); read on its own, not part of the defaults below), `emoji.json`, `dimensions.json` (each dimension's own gamerules, PvP mode, difficulty and border, see
 [World rules](#world-rules)), `announcements.json` (the [server tips](#server-tips); read on its own) and the
 `daily_quests/`, `guild_quests/` and `lang/` folders.
@@ -2510,6 +2541,7 @@ is the player's name.
 | `/hub reports` | `eden_ld.admin.reports` | Opens the Moderation window on Reports (the staff chat lines about reports link here). |
 | `/hub open <tab>` | any player | Opens the hub on a tab by name (1.3.153; what tips' `[label](hub:<tab>)` links run). |
 | `/tips [on\|off]` | any player | Shows or switches the [server tips](#server-tips) in your chat (1.3.153). |
+| `/eden debug ghost <player> <dimension>\|status <player>\|fake add\|remove\|respawn <name>` | `eden_ld.admin.commands` | [Ghost players](#ghost-players-safety-net): leave a ghost on purpose, see where a player is registered, test players without a client (1.3.155). |
 | `/eden announce list\|send <id>\|next\|reload` | `eden_ld.admin.announcements`, console | [Server tips](#server-tips): list them and the timer, post one now, post a random one and restart the timer, re-read the file. |
 | `/report [player]` | everyone (`eden_ld.report.submit`, on unless set false) | Opens the hub's «Звернення» tab: bug reports, complaints, ideas. With a player: a complaint about them. |
 | `/poll start <seconds> "question" [answers]` | `eden_ld.admin.poll` | Starts a poll for every online player (10-600 s; answers as `Так \| Ні \| Пізніше`, none = Так / Ні; one poll at a time). |

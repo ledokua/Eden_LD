@@ -34,6 +34,18 @@ public class EdenConfig {
     public Hoppers hoppers = new Hoppers();
     public Rental rental = new Rental();
     public Wardrobe wardrobe = new Wardrobe();
+    public WorldSafety world_safety = new WorldSafety();
+
+    /** Safety nets for vanilla world state that another mod (or a bug) could leave inconsistent. */
+    public static class WorldSafety {
+        /**
+         * Ghost players (1.3.155): when a player is still registered in a level they already left (the 1.3.133 tutorial
+         * bug), clean that stale entry instead of letting vanilla remove the arriving player ("Force-added player with
+         * duplicate UUID", player stuck), and check for such entries after every dimension change, logout and respawn.
+         * Every cleanup is logged as "[Ghost] …" with the call that led to it. False = vanilla.
+         */
+        public boolean ghost_player_guard = true;
+    }
 
     public static class Minestar {
         /**

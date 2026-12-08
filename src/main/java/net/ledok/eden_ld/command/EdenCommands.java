@@ -188,6 +188,8 @@ public class EdenCommands {
                 .then(net.ledok.eden_ld.rental.RentalCommand.node())
                 // A test click prompt (1.3.148), and clearing one's prompts.
                 .then(net.ledok.eden_ld.prompt.ClickPromptCommand.node())
+                // Ghost players (1.3.155): reproduce the bug on purpose, see where a player is registered, test players.
+                .then(net.ledok.eden_ld.world.ghost.GhostDebugCommand.node())
                 // A dimension's own gamerules, PvP and difficulty.
                 .then(WorldRulesCommand.gamerule())
                 .then(WorldRulesCommand.pvp())
