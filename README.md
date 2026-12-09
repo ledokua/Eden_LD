@@ -197,6 +197,11 @@ player takes exactly vanilla damage, and the share takes over around 70–100 ma
 New players start in the tutorial (`docs/PLAN-tutorial.md`; config `tutorial.json`, re-read on `/reload`). It
 replaces the old tutorial-mod-for-yggdrasil; the NPCs_LD guide dialog runs its stages.
 
+**Entry (1.3.156):** only players in the tutorial can go into its dimension. Anyone else (a waystone there, `/tp`,
+a portal) is refused with "The tutorial island is only for new players." / «Острів навчання — лише для нових гравців.»
+and stays where they are. Ops, staff with `eden_ld.tutorial.enter` and spectators get through. The tutorial's own moves
+(start, a relog during it, being spared from death) are allowed, because the player is in the tutorial by then.
+
 - **Entering**: a player's very first join (no play time yet) puts them in: their inventory and trinkets are put
   aside (kept in Eden's data, so a relog or restart doesn't lose them), they get Adventure mode and are sent to
   `spawn` in `dimension` (default `yggdrasil:tutorial_dim`; empty spot = its spawn point), and

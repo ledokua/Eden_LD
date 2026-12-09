@@ -120,7 +120,8 @@
     "vanish.VanishServerPlayerMixin",
     "vanish.VanishSleepMixin",
     "vanish.VanishStatusMixin",
-    "vanish.VanishTargetMixin"
+    "vanish.VanishTargetMixin",
+    "TutorialEntryMixin"
   ],
   "client": [
     "compat.asteorbar.AirBarStaminaMixin",

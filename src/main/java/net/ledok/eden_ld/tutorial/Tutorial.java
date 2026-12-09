@@ -306,6 +306,26 @@ public final class Tutorial {
         return location == null ? null : server.getLevel(ResourceKey.create(Registries.DIMENSION, location));
     }
 
+    /**
+     * Whether {@code player} may go into the tutorial dimension (1.3.156, LeDok 2026-12-09): only players in the
+     * tutorial (its own start, relog and death teleports set the stash first), ops, staff with
+     * {@code eden_ld.tutorial.enter} and spectators. Everyone else (waystones, /tp, portals) is refused with a message.
+     */
+    public static boolean mayEnter(ServerPlayer player, ResourceKey<Level> target) {
+        if (!isTutorialDimension(target) || isTutorialDimension(player.level().dimension())) {
+            return true;
+        }
+        if (isActive(player) || player.isSpectator() || player.hasPermissions(2)
+                || net.ledok.eden_ld.compat.LuckPermsCompat.hasPermissionOr(player, net.ledok.eden_ld.command.EdenPermissions.TUTORIAL_ENTER, false)) {
+            return true;
+        }
+        player.sendSystemMessage(net.ledok.eden_ld.hub.lang.ServerLang.localize(player,
+                net.minecraft.network.chat.Component.translatable("message.eden_ld.tutorial.entry_blocked").withStyle(net.minecraft.ChatFormatting.RED)));
+        EdenLD.LOGGER.info("[Tutorial] Kept {} out of the tutorial dimension (not in the tutorial).",
+                player.getGameProfile().getName());
+        return false;
+    }
+
     /** Whether a dimension is the tutorial's (waystones there stay usable). */
     public static boolean isTutorialDimension(ResourceKey<Level> dimension) {
         return dimension.location().toString().equals(EdenLD.CONFIG.tutorial.dimension);

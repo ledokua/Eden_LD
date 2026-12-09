@@ -2913,5 +2913,6 @@
   "message.eden_ld.news.show": "News: default %s, last published %s by %s.",
   "message.eden_ld.news.show_language": " %s: %s characters, \"%s\"",
   "message.eden_ld.news.no_language": "The news has no %s text.",
-  "message.eden_ld.news.removed": "Removed the %s news text."
+  "message.eden_ld.news.removed": "Removed the %s news text.",
+  "message.eden_ld.tutorial.entry_blocked": "The tutorial island is only for new players."
 }

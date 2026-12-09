@@ -58,6 +58,8 @@ public final class EdenPermissions {
     public static final String WORLD = "eden_ld.admin.world";
     /** {@code /eden tutorial start|finish|status} (docs/PLAN-tutorial.md). */
     public static final String TUTORIAL = "eden_ld.admin.tutorial";
+    /** May enter the tutorial dimension without being in the tutorial (1.3.156; ops and spectators always may). */
+    public static final String TUTORIAL_ENTER = "eden_ld.tutorial.enter";
     /** Players' reports (other mods file them): Moderation → Reports, {@code /hub reports}, and the chat lines about them. */
     public static final String REPORTS = "eden_ld.admin.reports";
     /** Reading a guild's chat history in Moderation → Guilds (the Chat sub-tab; with {@link #GUILDS}). */
