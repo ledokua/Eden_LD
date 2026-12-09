@@ -97,6 +97,12 @@ final class WaystonesIntegration {
                     && Tutorial.isActive(player) && !Tutorial.isTutorialDimension(event.getTargetLevel().dimension())) {
                 event.setCanceled(true);
                 player.displayClientMessage(Component.translatable("message.eden_ld.busy.tutorial"), true);
+            } else if (event.getEntity() instanceof ServerPlayer player && event.getTargetLevel() != null
+                    && Tutorial.isTutorialDimension(event.getTargetLevel().dimension())
+                    && !Tutorial.isTutorialDimension(player.level().dimension()) && !Tutorial.allowedIn(player)) {
+                // Others never reach the tutorial (1.3.157): refused before Waystones moves them (or charges them).
+                event.setCanceled(true);
+                Tutorial.refuseEntry(player);
             }
         });
     }
@@ -133,6 +139,11 @@ final class WaystonesIntegration {
             // Only the tutorial's own stones (its waystone stage); nothing else is offered.
             event.getWaystones().removeIf(waystone -> !Tutorial.isTutorialDimension(waystone.getDimension()));
             return;
+        }
+        if (!Tutorial.allowedIn(player)) {
+            // The tutorial's stones aren't offered to anyone who can't go there (1.3.157).
+            event.getWaystones().removeIf(waystone -> waystone.getDimension() != null
+                    && Tutorial.isTutorialDimension(waystone.getDimension()));
         }
         Waystone source = event.getSourceWaystone();
         ResourceLocation kind = event.getTargetKind();
@@ -180,6 +191,11 @@ final class WaystonesIntegration {
             if (listable(waystone)) {
                 stones.putIfAbsent(waystone.getWaystoneUid(), stone(player, waystone, false));
             }
+        }
+        if (!Tutorial.allowedIn(player)) {
+            // The hub's Waystones tab: the tutorial's stones only for those who may go there (1.3.157).
+            stones.values().removeIf(stone -> Tutorial.isTutorialDimension(
+                    net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.DIMENSION, stone.dimension())));
         }
         return new ArrayList<>(stones.values());
     }

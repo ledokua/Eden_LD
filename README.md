@@ -201,6 +201,8 @@ replaces the old tutorial-mod-for-yggdrasil; the NPCs_LD guide dialog runs its s
 a portal) is refused with "The tutorial island is only for new players." / «Острів навчання — лише для нових гравців.»
 and stays where they are. Ops, staff with `eden_ld.tutorial.enter` and spectators get through. The tutorial's own moves
 (start, a relog during it, being spared from death) are allowed, because the player is in the tutorial by then.
+Since 1.3.157 the tutorial's waystones are also hidden from everyone else's waystone menus (stones, scrolls, the
+inventory button) and the hub's Waystones tab, and a waystone trip there is refused before Waystones starts it.
 
 - **Entering**: a player's very first join (no play time yet) puts them in: their inventory and trinkets are put
   aside (kept in Eden's data, so a relog or restart doesn't lose them), they get Adventure mode and are sent to

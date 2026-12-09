@@ -315,15 +315,25 @@ public final class Tutorial {
         if (!isTutorialDimension(target) || isTutorialDimension(player.level().dimension())) {
             return true;
         }
-        if (isActive(player) || player.isSpectator() || player.hasPermissions(2)
-                || net.ledok.eden_ld.compat.LuckPermsCompat.hasPermissionOr(player, net.ledok.eden_ld.command.EdenPermissions.TUTORIAL_ENTER, false)) {
+        if (allowedIn(player)) {
             return true;
         }
+        refuseEntry(player);
+        return false;
+    }
+
+    /** In the tutorial, an op, a spectator or {@code eden_ld.tutorial.enter}: may go to the tutorial and see its waystones. */
+    public static boolean allowedIn(ServerPlayer player) {
+        return isActive(player) || player.isSpectator() || player.hasPermissions(2)
+                || net.ledok.eden_ld.compat.LuckPermsCompat.hasPermissionOr(player, net.ledok.eden_ld.command.EdenPermissions.TUTORIAL_ENTER, false);
+    }
+
+    /** The "only for new players" message and log line. */
+    public static void refuseEntry(ServerPlayer player) {
         player.sendSystemMessage(net.ledok.eden_ld.hub.lang.ServerLang.localize(player,
                 net.minecraft.network.chat.Component.translatable("message.eden_ld.tutorial.entry_blocked").withStyle(net.minecraft.ChatFormatting.RED)));
         EdenLD.LOGGER.info("[Tutorial] Kept {} out of the tutorial dimension (not in the tutorial).",
                 player.getGameProfile().getName());
-        return false;
     }
 
     /** Whether a dimension is the tutorial's (waystones there stay usable). */
