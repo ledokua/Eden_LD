@@ -1025,6 +1025,12 @@ partymates never land, so they never tag anyone.
 
 While tagged, every heal a player gets is multiplied by `combat.pvp_healing_received` (default 0.5).
 
+**Open-world PvP damage** (1.3.158, `combat.pvp_damage_multiplier`, default 0.1, LeDok 2026-12-11): everything one
+player's side deals to another player (melee, projectiles, spells, pets and summons, and burning, poison, wither or
+bleeding that player caused) does a tenth of its damage, after armor and the damage reduction (its PvP share). 1 = off.
+Full damage in Duels_LD matches and in `combat.pvp_damage_full_dimensions` (default `yggdrasil:dungeon_dim`,
+`yggdrasil:raid_dim`, `yggdrasil:pvp_dim`). Self-damage and mobs are unchanged. Re-read on `/reload`.
+
 **Slower natural regeneration after any damage** (1.3.143, `combat.combat_regen`, LeDok 2026-12-04). For
 `window_seconds` (10) after a player last took damage from any source — mobs, bosses, players, the environment — each
 natural-regeneration heal (vanilla's from food, and FloraFare's curve heal) is multiplied by
@@ -2432,6 +2438,8 @@ changed into the new files, then delete it). Below, each top-level key is the fi
     "pvp_tag_seconds": 30,
     "pvp_tag_blocks_flight": true,
     "pvp_healing_received": 0.5,
+    "pvp_damage_multiplier": 0.1,
+    "pvp_damage_full_dimensions": ["yggdrasil:dungeon_dim", "yggdrasil:raid_dim", "yggdrasil:pvp_dim"],
     "pvp_regen": { "enabled": true, "window_seconds": 15, "natural_regen_multiplier": 0.25 },
     "combat_regen": { "enabled": true, "window_seconds": 10, "natural_regen_multiplier": 0.1, "ignore_damage_types": ["minecraft:fall", "minecraft:starve"] }
   },

@@ -23,7 +23,8 @@ public abstract class LivingEntityDamageReductionMixin {
     @Inject(method = "getDamageAfterMagicAbsorb", at = @At("RETURN"), cancellable = true)
     private void eden_ld$damageReduction(DamageSource source, float amount, CallbackInfoReturnable<Float> cir) {
         if ((Object) this instanceof Player player && !player.level().isClientSide()) {
-            cir.setReturnValue(DamageReduction.apply(player, source, cir.getReturnValueF()));
+            cir.setReturnValue(net.ledok.eden_ld.combat.PvpDamage.apply(player, source,
+                    DamageReduction.apply(player, source, cir.getReturnValueF())));
         } else if (net.ledok.eden_ld.combat.TargetDummies.reduces((LivingEntity) (Object) this)) {
             // Dummmmmmy's target dummy shows what a mob's hit would do to you: no PvP share.
             cir.setReturnValue(DamageReduction.apply((LivingEntity) (Object) this, source, cir.getReturnValueF(), false));

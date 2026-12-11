@@ -611,6 +611,16 @@ public class EdenConfig {
         /** Share of the damage reduction that works against other players' hits (0.5 = half). */
         public double damage_reduction_pvp_share = 0.5;
         /**
+         * Open-world PvP (1.3.158, LeDok 2026-12-11): all damage one player's side deals to another player (melee,
+         * projectiles, spells, pets and summons, PvP-attributed burning/poison/wither/bleed) is multiplied by this,
+         * after armor and the damage reduction. 1 = off. Not in duels (Duels_LD) nor in
+         * {@link #pvp_damage_full_dimensions}.
+         */
+        public double pvp_damage_multiplier = 0.1;
+        /** Dimensions where PvP keeps full damage: Arenas runs and deliberate PvP modes. */
+        public List<String> pvp_damage_full_dimensions = new ArrayList<>(List.of("yggdrasil:dungeon_dim",
+                "yggdrasil:raid_dim", "yggdrasil:pvp_dim"));
+        /**
          * Damage types the reduction leaves alone, besides every hazard in {@code hazards.json} (falls, fire, lava,
          * drowning…, which scale with health). {@code minecraft:magic} is poison and Instant Damage.
          */
@@ -1058,6 +1068,9 @@ public class EdenConfig {
         if (config.commands.busy_blocked == null) config.commands.busy_blocked = new ArrayList<>();
         if (config.combat.pvp_regen == null) config.combat.pvp_regen = new Combat.PvpRegen();
         if (config.combat.combat_regen == null) config.combat.combat_regen = new Combat.CombatRegen();
+        if (config.combat.pvp_damage_full_dimensions == null) {
+            config.combat.pvp_damage_full_dimensions = new Combat().pvp_damage_full_dimensions;
+        }
         if (config.combat.combat_regen.ignore_damage_types == null) config.combat.combat_regen.ignore_damage_types = new java.util.ArrayList<>();
         config.hazards.fillMissing();
         config.tutorial.fillMissing();
@@ -1168,6 +1181,7 @@ public class EdenConfig {
                 if (section.roll_heavy == null) section.roll_heavy = defaults.roll_heavy;
                 if (section.pvp_regen == null) section.pvp_regen = defaults.pvp_regen;
                 if (section.combat_regen == null) section.combat_regen = defaults.combat_regen;
+                if (section.pvp_damage_full_dimensions == null) section.pvp_damage_full_dimensions = defaults.pvp_damage_full_dimensions;
                 if (section.combat_regen.ignore_damage_types == null) section.combat_regen.ignore_damage_types = new java.util.ArrayList<>();
                 combat = section;
                 unreadable.remove("combat");
