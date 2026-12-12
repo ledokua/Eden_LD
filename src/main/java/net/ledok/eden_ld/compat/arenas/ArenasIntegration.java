@@ -81,8 +81,10 @@ final class ArenasIntegration implements ActivitySource {
         if (requirementApi()) {
             ArenasRequirement.register();
         }
-        if (RENTAL) {
+        if (RENTAL && net.ledok.eden_ld.EdenLD.CONFIG.rental.arenas) {
             ArenasRental.register();
+        } else if (RENTAL) {
+            net.ledok.eden_ld.EdenLD.LOGGER.info("[Arenas] Rental builds in dungeons and raids are off (rental.json arenas: false).");
         }
         if (INVITE_FILTER) {
             ArenasInvites.register();

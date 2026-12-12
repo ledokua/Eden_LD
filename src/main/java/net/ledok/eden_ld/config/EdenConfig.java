@@ -449,6 +449,12 @@ public class EdenConfig {
     /** Rental builds (Arenas_LD runs and ranked Duels_LD with a rented kit, {@code rental/RentalStash}, the picker). */
     public static class Rental {
         /**
+         * Rental builds in Arenas_LD dungeons and raids (1.3.161). False = Eden doesn't offer its rental kits to Arenas:
+         * runs use the players' own gear (a controller set to "rental kits only" then refuses to start; set it to
+         * optional or off). Duels and tournaments keep the rental picker either way. Needs a restart.
+         */
+        public boolean arenas = true;
+        /**
          * Players keep their own Pufferfish skill tree while renting a kit (it gives max health and class stats since
          * the 2026-11-15 damage split). False = the tree is put aside with their items and every skill is locked until
          * the rental ends. A stash that already holds a tree (put aside before this was turned on) still gives it back.

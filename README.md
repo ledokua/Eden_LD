@@ -939,6 +939,9 @@ With **Duels_LD** 1.4.0+ on the server, ranked duels in the hub — the **Ranked
   choice. Since 1.3.159 a mod can limit it to some kits and open a **ban step** in the same screen (mark up to N kits
   red, then Confirm; banning none is allowed), used by Duels tournaments. Players on an older client skip the ban step.
   Staff can try it with `/eden rental ban-test <player> <level> <bans> [seconds]`. Details: API.md, "The rental picker".
+  Rental kits in Arenas_LD dungeons and raids can be turned off with `rental.json` `"arenas": false` (1.3.161, needs a
+  restart): runs then use players' own gear, while duels and tournaments keep the picker. A controller set to "rental
+  kits only" refuses to start then, so set those to optional or off.
 
 ### Duels (wager duels)
 
