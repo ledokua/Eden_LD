@@ -2746,6 +2746,7 @@
   "gui.eden_ld.moderation.reports.staff.vanished": "(невидимий)",
   "gui.eden_ld.moderation.staff_log.section.duty": "Чергування",
   "gui.eden_ld.moderation.staff_log.section.vanish": "Невидимість",
+  "gui.eden_ld.moderation.staff_log.section.tournament": "Турніри",
   "message.eden_ld.staffchat.lost_toggle": "Чат персоналу вам більше не доступний: /s вимкнено, ваш чат знову йде у ваш канал.",
   "message.eden_ld.staffchat.lost_line": "Чат персоналу вам більше не доступний, тож цей рядок не надіслано. /s вимкнено; введіть його ще раз, щоб надіслати у свій канал.",
   "message.eden_ld.duty.still_on": "Ви досі на чергуванні: сповіщення про звернення приходять насамперед вам. /duty — зійти з чергування.",

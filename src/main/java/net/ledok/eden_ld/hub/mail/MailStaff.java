@@ -98,6 +98,8 @@ public final class MailStaff {
         List<HubPayloads.LookRule> themes = (staff & HomeData.STAFF_THEMES) != 0
                 ? net.ledok.eden_ld.hub.profile.LookRules.get(player.server, net.ledok.eden_ld.hub.profile.LookRules.Kind.THEME).all()
                 : List.of();
+        // First, so the window knows other mods' sections when it picks where to land.
+        net.ledok.eden_ld.hub.moderation.ModerationSections.send(player);
         ServerPlayNetworking.send(player, new HubPayloads.ModInfo(staff, maxItems, maxExpiry,
                 LuckPermsCompat.groupNames(), drafts(player), placeholders, news, backgrounds, themes));
     }

@@ -4,6 +4,7 @@ import net.ledok.eden_ld.hub.moderation.ReportDesk;
 import net.ledok.eden_ld.hub.moderation.ReportRules;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 import java.util.UUID;
@@ -83,5 +84,35 @@ public final class EdenModerationApi {
      */
     public static boolean resolve(MinecraftServer server, long id, boolean accepted, String reason, String by) {
         return ReportDesk.resolve(server, id, accepted, reason, by);
+    }
+
+    // ---------------------------------------------------------------- sections and the staff log (1.3.162+)
+
+    /**
+     * Declares your Moderation section {@code id} (the same id as {@code EdenModerationSections.register} on the client)
+     * and who may use it: {@code permissionNode} when LuckPerms has it set, else op level 2. Staff with the node see
+     * the section in the window's sidebar; the node alone opens the window (the hub's Moderation tab). Call once at
+     * init; registering an id again replaces its node. Your own payload handlers still check rights themselves.
+     */
+    public static void registerSection(String id, String permissionNode) {
+        net.ledok.eden_ld.hub.moderation.ModerationSections.register(id, permissionNode);
+    }
+
+    /**
+     * Records a staff action in Eden's staff log (Moderation → Staff log, and {@code eden_ld_staff_audit/}).
+     * {@code staff} who did it (null: the console); {@code action} a section and a verb, e.g.
+     * {@code "tournament.start"}: the part before the first dot is the Staff log's section filter ({@code tournament}
+     * is one since 1.3.162; any other shows as written but can't be picked in the filter); {@code target} the player it was
+     * about (null when none); {@code detail} free text, e.g. {@code "t1 r2s1: winner Bob (forfeit)"}. Server thread;
+     * never touches the disk here.
+     */
+    public static void audit(MinecraftServer server, @Nullable ServerPlayer staff, String action, @Nullable UUID target,
+                             String detail) {
+        if (staff != null) {
+            net.ledok.eden_ld.hub.moderation.StaffAudit.record(staff, action, target, detail);
+        } else {
+            net.ledok.eden_ld.hub.moderation.StaffAudit.record(server.createCommandSourceStack(), action, target,
+                    detail);
+        }
     }
 }

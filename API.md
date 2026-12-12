@@ -356,6 +356,50 @@ Class.forName("net.ledok.eden_ld.api.hub.EdenReportsClientApi")
   files with `EdenModerationApi.suggest` on the server, and the suggestion appears in the player's list.
 - Registering the same category again replaces the earlier starter.
 
+### Your own section in the Moderation window (1.3.162+)
+
+Server, `EdenModerationApi` (server thread):
+
+```java
+// Once at init: the section id and who may use it (the node when LuckPerms has it set, else op level 2).
+EdenModerationApi.registerSection("duels_ld:tournaments", "duels_ld.tournament.admin");
+
+// A confirmed staff action into Eden's staff log (Moderation → Staff log, eden_ld_staff_audit/).
+EdenModerationApi.audit(server, staffOrNull, "tournament.start", targetUuidOrNull, "t1 r2s1: started by hand");
+```
+
+- A staff member with a registered node sees the section; the node alone opens the window (the hub's Moderation tab
+  appears). Your payload handlers still check rights themselves.
+- `audit`: `staff` null = the console. The part of `action` before the first dot is the Staff log's section filter;
+  `tournament` is one (labelled Tournaments / Турніри). Other heads show as written but can't be picked in the filter.
+
+Client, `net.ledok.eden_ld.api.client.EdenModerationSections` (client thread; needs VectorLib for the node type):
+
+```java
+EdenModerationSections.register("duels_ld:tournaments", Component.translatable("gui.duels_ld.mod.tournaments"),
+        EdenModerationSections.GROUP_WORLD, new EdenModerationSections.Section() {
+            public CanvasNode build(EdenModerationSections.Host host) { return TournamentPanel.build(host); }
+            public void opened(EdenModerationSections.Host host) { /* send your "subscribe" payload */ }
+            public void closed() { /* unsubscribe */ }
+            public void tick(EdenModerationSections.Host host) { }
+        });
+// Build-only: a lambda is a Section too.
+EdenModerationSections.register(id, title, EdenModerationSections.GROUP_SERVER, host -> buildNode(host));
+```
+
+- Groups: `GROUP_CASES`, `GROUP_COMMUNICATION`, `GROUP_WORLD` (Activities, World, Guilds, Parties), `GROUP_SERVER`;
+  any other string goes with the world group. Your button comes after Eden's own in that group. Keep the title short
+  (about 80 px).
+- The section shows only when the server sent this staff member's id (payload `eden_ld:mod_sections`, just before the
+  window's info). An older server never sends it, so nothing shows.
+- `Host`: `width()`/`height()` of the content area (fixed, 424 × 288 now: the window scales as a whole, so nothing
+  reflows on resize); `compact()` (a small window; optional to follow); `rebuild()` (builds your node again when your
+  section shows; call it when your data arrives); `isOpen()`; `toast(message, ok)`; `screen()` (to return to from a
+  screen of your own).
+- `opened` comes when the section is picked or the window opens on it (once the server's info is in); `closed` when
+  another section is picked or the window closes. `tick` every frame while shown. Exceptions are caught and logged.
+- `EdenModerationSections.open(id)` opens the window on your section (e.g. from your own chat line's button).
+
 ## Minestar profiles
 
 Server side, and only meaningful when the Minestar platform mod is installed. Gate every access

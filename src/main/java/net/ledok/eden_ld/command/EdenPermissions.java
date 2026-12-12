@@ -191,7 +191,9 @@ public final class EdenPermissions {
         if ((granted & ~(1 << ALL.indexOf(GUILD_CHAT)) & ~(1 << ALL.indexOf(TITLES)) & ~(1 << ALL.indexOf(TELEPORT))
                 & ~(1 << ALL.indexOf(RENTAL)) & ~(1 << ALL.indexOf(STAFFCHAT)) & ~(1 << ALL.indexOf(VANISH))
                 & ~(1 << ALL.indexOf(ANNOUNCEMENTS))) == 0) {
-            return punish;
+            // Another mod's Moderation section (1.3.162) opens the window by itself.
+            return net.ledok.eden_ld.hub.moderation.ModerationSections.any(player)
+                    ? punish | net.ledok.eden_ld.hub.HubPayloads.HomeData.STAFF_MODERATION : punish;
         }
         int staff = net.ledok.eden_ld.hub.HubPayloads.HomeData.STAFF_MODERATION | punish;
         if ((granted & (1 << ALL.indexOf(MAIL))) != 0) {

@@ -4223,6 +4223,22 @@ public final class HubPayloads {
     }
 
     /**
+     * Other mods' Moderation sections this staff member may use (1.3.162), sent just before {@link ModInfo} when the
+     * client knows it ({@code hub.moderation.ModerationSections}). An older server never sends it (none shown).
+     */
+    public record ModSections(List<String> ids) implements CustomPacketPayload {
+        public static final Type<ModSections> TYPE = new Type<>(id("mod_sections"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, ModSections> CODEC = StreamCodec.of(
+                (buf, p) -> writeStrings(buf, p.ids),
+                buf -> new ModSections(readStrings(buf)));
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    /**
      * Whether the player is in Eden's tutorial now (1.3.147), sent on join and when it starts or ends: the client hides
      * its HUD extras there (the free cursor and its shortcut bar). An older server never sends it (never in it).
      */
@@ -4586,5 +4602,6 @@ public final class HubPayloads {
         PayloadTypeRegistry.playS2C().register(PvpState.TYPE, PvpState.CODEC);
         PayloadTypeRegistry.playS2C().register(PvpPlayers.TYPE, PvpPlayers.CODEC);
         PayloadTypeRegistry.playS2C().register(TutorialState.TYPE, TutorialState.CODEC);
+        PayloadTypeRegistry.playS2C().register(ModSections.TYPE, ModSections.CODEC);
     }
 }

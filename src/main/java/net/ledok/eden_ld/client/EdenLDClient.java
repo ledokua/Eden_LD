@@ -271,6 +271,8 @@ public class EdenLDClient implements ClientModInitializer {
             }
         });
 
+        ClientPlayNetworking.registerGlobalReceiver(HubPayloads.ModSections.TYPE,
+                (payload, context) -> net.ledok.eden_ld.client.hub.ModerationScreen.onSections(payload));
         ClientPlayNetworking.registerGlobalReceiver(HubPayloads.ModInfo.TYPE,
                 (payload, context) -> net.ledok.eden_ld.client.hub.ModerationScreen.onInfo(payload));
         ClientPlayNetworking.registerGlobalReceiver(HubPayloads.MailSendCheck.TYPE,

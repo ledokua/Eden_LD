@@ -2746,6 +2746,7 @@
   "gui.eden_ld.moderation.reports.staff.vanished": "(vanished)",
   "gui.eden_ld.moderation.staff_log.section.duty": "On duty",
   "gui.eden_ld.moderation.staff_log.section.vanish": "Vanish",
+  "gui.eden_ld.moderation.staff_log.section.tournament": "Tournaments",
   "message.eden_ld.staffchat.lost_toggle": "You no longer have staff chat: /s is switched off, and your typed chat goes to your channel again.",
   "message.eden_ld.staffchat.lost_line": "You no longer have staff chat, so this line was not sent. /s is switched off; type it again to send it to your channel.",
   "message.eden_ld.duty.still_on": "You are still on duty: report notifications go to you first. /duty to go off duty.",

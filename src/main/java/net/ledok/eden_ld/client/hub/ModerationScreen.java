@@ -1,6 +1,7 @@
 package net.ledok.eden_ld.client.hub;
 
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.ledok.eden_ld.api.client.EdenModerationSections;
 import net.ledok.eden_ld.client.ScrollFocus;
 import net.ledok.eden_ld.hub.HubPayloads;
 import net.ledok.eden_ld.hub.HubPayloads.HomeData;
@@ -100,7 +101,9 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
     }
 
     private enum Section { MAIL, LOG, NEWS, CUSTOMIZATION, ACTIVITIES, PLAYERS, PUNISH_LOG, REPORTS, POLLS, GUILDS, PARTIES, WORLD, SERVER,
-        STAFF_LOG }
+        STAFF_LOG,
+        /** Another mod's section (1.3.162, {@link EdenModerationSections}): which one is {@link #external}. */
+        EXTERNAL }
 
     /**
      * The sidebar (1.3.137): the cases on top — Reports and Players (with the punishment log) — then the other pages
@@ -128,6 +131,11 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
     /** The section last used this session: where the window opens when no report waits (the landing rule). */
     @Nullable
     private static Section lastSection;
+    /** The other mod's section last used, when {@link #lastSection} is {@code EXTERNAL}. */
+    @Nullable
+    private static String lastExternal;
+    /** Other mods' sections this staff member may use (the server's {@code ModSections}, before its info). */
+    private static java.util.Set<String> externalAllowed = java.util.Set.of();
 
     /**
      * One step back inside the window (1.3.137): the section, and the report it showed («← до #128»), or for the
@@ -144,6 +152,12 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
     private final Flex root;
     private final Flex main;
     private Section section = Section.MAIL;
+    /** The other mod's section showing, when {@link #section} is {@code EXTERNAL}. */
+    @Nullable
+    private String external;
+    /** The section's {@code opened} was called and its {@code closed} not yet. */
+    private boolean externalOpened;
+    private final EdenModerationSections.Host externalHost = new ExternalHost();
     /** Opened from the hub tab: the landing rule picks the section once the rights are known. */
     private boolean landing;
     /** The in-window back stack: Report → player page, Punishments → player page, Reports → reward mail. */
@@ -247,6 +261,13 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
     public static void openSection(String name) {
         ClientPlayNetworking.send(HubPayloads.ModOpen.INSTANCE);
         ModerationScreen screen = new ModerationScreen(null);
+        if (EdenModerationSections.get(name) != null) {
+            // Another mod's section (1.3.162, a namespaced id): shown once the server's info says it's allowed.
+            screen.section = Section.EXTERNAL;
+            screen.external = name;
+            Minecraft.getInstance().setScreen(screen);
+            return;
+        }
         // "reports:<id>" (an [Open] on one report): the server already picked it; the case shows.
         int colon = name.indexOf(':');
         if (colon >= 0) {
@@ -313,6 +334,8 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
         reportsTodo = 0;
         reportsWaiting = 0;
         lastSection = null;
+        lastExternal = null;
+        externalAllowed = java.util.Set.of();
         ReportsSection.resetSession();
     }
 
@@ -374,6 +397,7 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
         saveNow();
         customization.flush();
         activities.flush();
+        closeExternal();
         if (open == this) {
             open = null;
         }
@@ -405,6 +429,16 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
         if (section == Section.POLLS) {
             // A running poll's votes refresh while the section shows (1.3.140).
             polls.tick();
+        }
+        if (section == Section.EXTERNAL && externalOpened) {
+            EdenModerationSections.Entry entry = externalEntry();
+            if (entry != null) {
+                try {
+                    entry.section().tick(externalHost);
+                } catch (RuntimeException e) {
+                    net.ledok.eden_ld.EdenLD.LOGGER.error("[Moderation] Section {} failed to tick", external, e);
+                }
+            }
         }
     }
 
@@ -462,6 +496,10 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
             return;
         }
         if (first && screen.landing && screen.land()) {
+            return;
+        }
+        if (first && screen.section == Section.EXTERNAL && screen.externalAllowed(screen.external)) {
+            screen.show(Section.EXTERNAL, screen.external);
             return;
         }
         if (first && !screen.allowed(screen.section)) {
@@ -663,6 +701,7 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
                 case POLLS -> polls.build(main);
                 case SERVER -> serverSections.buildServer(main);
                 case STAFF_LOG -> staffLog.build(main);
+                case EXTERNAL -> buildExternal();
             }
         }
         root.item(main);
@@ -774,7 +813,7 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
 
     /** The open section (and its report) onto the back stack, before going elsewhere inside the window. */
     private void remember() {
-        if (section == Section.PLAYERS) {
+        if (section == Section.PLAYERS || section == Section.EXTERNAL) {
             return;
         }
         Back here = new Back(section, section == Section.REPORTS ? reports.shownId() : -1);
@@ -817,6 +856,9 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
         Section target = null;
         if (allowed(Section.REPORTS) && reportsTodo > 0) {
             target = Section.REPORTS;
+        } else if (lastSection == Section.EXTERNAL && externalAllowed(lastExternal)) {
+            show(Section.EXTERNAL, lastExternal);
+            return true;
         } else if (lastSection != null && allowed(lastSection)) {
             target = lastSection;
         }
@@ -872,13 +914,25 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
             case SERVER -> (staff & (HomeData.STAFF_EMOJIS | HomeData.STAFF_COMMANDS)) != 0;
             // Everyone in the window sees their own entries; the server decides whose (eden_ld.admin.audit: everyone's).
             case STAFF_LOG -> (staff & HomeData.STAFF_MODERATION) != 0;
+            // Picked by id (show(EXTERNAL, id)), never as a fallback.
+            case EXTERNAL -> false;
         };
     }
 
     private void show(Section target) {
+        show(target, null);
+    }
+
+    /** A section; {@code id} the other mod's section when {@code target} is {@code EXTERNAL}. */
+    private void show(Section target, @Nullable String id) {
         saveNow();
+        closeExternal();
         section = target;
+        external = target == Section.EXTERNAL ? id : null;
         lastSection = target;
+        if (external != null) {
+            lastExternal = external;
+        }
         requestSection();
         rebuild();
     }
@@ -897,6 +951,7 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
             case REPORTS -> reports.request();
             case POLLS -> polls.request();
             case STAFF_LOG -> staffLog.request();
+            case EXTERNAL -> openExternal();
             default -> {
             }
         }
@@ -909,23 +964,31 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
         side.item(text(Component.translatable("gui.eden_ld.moderation.title"), TEXT));
         var sections = Flex.column().gap(3);
         // Only what this staff member may use, in groups (a group's label only when another group came before).
+        List<EdenModerationSections.Entry> others = info == null ? List.of() : EdenModerationSections.all();
         for (int group = 0; group < NAVIGATION.size(); group++) {
-            boolean labeled = false;
+            List<Button> buttons = new ArrayList<>();
             for (Section target : NAVIGATION.get(group)) {
-                if (!allowed(target)) {
-                    continue;
+                if (allowed(target)) {
+                    buttons.add(sectionButton(target));
                 }
-                if (!labeled) {
-                    labeled = true;
-                    if (!sections.children().isEmpty()) {
-                        sections.item(gap(2));
-                        sections.item(TextNode.of(Component.translatable("gui.eden_ld.moderation.group."
-                                        + NAVIGATION_GROUPS.get(group))).color(DIM).shadow(false).scale(0.75f)
-                                .maxWidth((int) (SIDEBAR - 18)).ellipsis(true));
-                    }
-                }
-                sections.item(sectionButton(target));
             }
+            // Other mods' sections (1.3.162) after Eden's own; an unknown group goes with the world's.
+            String groupId = NAVIGATION_GROUPS.get(group);
+            for (EdenModerationSections.Entry entry : others) {
+                String wanted = NAVIGATION_GROUPS.contains(entry.group()) ? entry.group() : "world";
+                if (wanted.equals(groupId) && externalAllowed(entry.id())) {
+                    buttons.add(externalButton(entry));
+                }
+            }
+            if (buttons.isEmpty()) {
+                continue;
+            }
+            if (!sections.children().isEmpty()) {
+                sections.item(gap(2));
+                sections.item(TextNode.of(Component.translatable("gui.eden_ld.moderation.group." + groupId))
+                        .color(DIM).shadow(false).scale(0.75f).maxWidth((int) (SIDEBAR - 18)).ellipsis(true));
+            }
+            buttons.forEach(sections::item);
         }
         ScrollPanel nav = HubScroll.panel("mod/navigation", SIDEBAR - 12, 100, sections);
         nav.sizing(Sizing.fill(), Sizing.expand());
@@ -943,6 +1006,127 @@ public final class ModerationScreen extends CanvasHandledScreen<net.ledok.eden_l
         side.item(small(parent == null ? "gui.eden_ld.hub.close" : "gui.eden_ld.moderation.back",
                 SIDEBAR - 12, this::onClose));
         return side;
+    }
+
+    private Button externalButton(EdenModerationSections.Entry entry) {
+        Button button = new Button(SIDEBAR - 18, 16, entry.title(), () -> {
+            back.clear();
+            show(Section.EXTERNAL, entry.id());
+        });
+        if (section == Section.EXTERNAL && entry.id().equals(external)) {
+            button.style(SELECTED);
+        }
+        return button;
+    }
+
+    // ---------------------------------------------------------------- other mods' sections (1.3.162)
+
+    /** The server's list of other mods' sections this staff member may use (sent before its info). */
+    public static void onSections(HubPayloads.ModSections sections) {
+        externalAllowed = java.util.Set.copyOf(sections.ids());
+        if (open != null && open.info != null) {
+            if (open.section == Section.EXTERNAL && !open.externalAllowed(open.external)) {
+                // Taken away while showing: the first allowed of Eden's own.
+                for (Section candidate : Section.values()) {
+                    if (open.allowed(candidate)) {
+                        open.show(candidate);
+                        return;
+                    }
+                }
+            }
+            open.rebuild();
+        }
+    }
+
+    private boolean externalAllowed(@Nullable String id) {
+        return id != null && externalAllowed.contains(id) && EdenModerationSections.get(id) != null;
+    }
+
+    @Nullable
+    private EdenModerationSections.Entry externalEntry() {
+        return external == null ? null : EdenModerationSections.get(external);
+    }
+
+    private void openExternal() {
+        EdenModerationSections.Entry entry = externalEntry();
+        if (entry == null || externalOpened || info == null || !externalAllowed(external)) {
+            return;
+        }
+        externalOpened = true;
+        try {
+            entry.section().opened(externalHost);
+        } catch (RuntimeException e) {
+            net.ledok.eden_ld.EdenLD.LOGGER.error("[Moderation] Section {} failed to open", external, e);
+        }
+    }
+
+    private void closeExternal() {
+        if (!externalOpened) {
+            return;
+        }
+        externalOpened = false;
+        EdenModerationSections.Entry entry = externalEntry();
+        if (entry != null) {
+            try {
+                entry.section().closed();
+            } catch (RuntimeException e) {
+                net.ledok.eden_ld.EdenLD.LOGGER.error("[Moderation] Section {} failed to close", external, e);
+            }
+        }
+    }
+
+    private void buildExternal() {
+        EdenModerationSections.Entry entry = externalEntry();
+        if (entry == null || !externalAllowed(external)) {
+            main.item(text(Component.translatable("gui.eden_ld.hub.home.loading"), DIM));
+            return;
+        }
+        try {
+            main.item(entry.section().build(externalHost));
+        } catch (RuntimeException e) {
+            net.ledok.eden_ld.EdenLD.LOGGER.error("[Moderation] Section {} failed to build", external, e);
+            main.item(text(Component.literal("⚠ " + entry.id() + ": " + e), BAD));
+        }
+    }
+
+    /** What another mod's section sees of the window. */
+    private final class ExternalHost implements EdenModerationSections.Host {
+        @Override
+        public float width() {
+            return WIDTH - SIDEBAR - 16;
+        }
+
+        @Override
+        public float height() {
+            return HEIGHT - 12;
+        }
+
+        @Override
+        public boolean compact() {
+            return ModerationScreen.this.compact();
+        }
+
+        @Override
+        public void rebuild() {
+            if (isOpen()) {
+                ModerationScreen.this.rebuild();
+            }
+        }
+
+        @Override
+        public boolean isOpen() {
+            return open == ModerationScreen.this && section == Section.EXTERNAL && externalOpened;
+        }
+
+        @Override
+        public void toast(Component message, boolean ok) {
+            Toast.text(canvas(), message, ok ? GOOD : BAD);
+        }
+
+        @Override
+        public Screen screen() {
+            return ModerationScreen.this;
+        }
     }
 
     private Button sectionButton(Section target) {
