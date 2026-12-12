@@ -60,7 +60,7 @@ public final class RentalPicker {
      * a ban step ({@code bans} how many it allows).
      */
     private record Open(int id, int level, List<String> kits, @Nullable PickerRequest request, @Nullable BanRequest ban,
-                        int bans) {
+                        int bans, long endsAt) {
         @Nullable
         Runnable onClose() {
             return request != null ? request.onClose() : ban != null ? ban.onClose() : null;
@@ -108,6 +108,9 @@ public final class RentalPicker {
         ServerTickEvents.END_SERVER_TICK.register(server -> {
             if (!SPELLS.isEmpty()) {
                 applyDue(server);
+            }
+            if (!OPEN.isEmpty()) {
+                expireBans(server);
             }
         });
     }
@@ -183,7 +186,7 @@ public final class RentalPicker {
             return false;
         }
         int id = ++nextId;
-        OPEN.put(player.getUUID(), new Open(id, request.level(), kits.stream().map(Kit::kitId).toList(), request, null, 0));
+        OPEN.put(player.getUUID(), new Open(id, request.level(), kits.stream().map(Kit::kitId).toList(), request, null, 0, 0));
         // The header names the kits' level: the request's level can sit between folders (level 27 gets the 25 kits).
         int shown = kits.stream().mapToInt(Kit::level).max().orElse(request.level());
         Component title = request.title() == null ? Component.empty() : request.title();
@@ -208,7 +211,8 @@ public final class RentalPicker {
         }
         int bans = RentalBans.clampBans(request.bans(), kits.size());
         int id = ++nextId;
-        OPEN.put(player.getUUID(), new Open(id, request.level(), kits.stream().map(Kit::kitId).toList(), null, request, bans));
+        OPEN.put(player.getUUID(), new Open(id, request.level(), kits.stream().map(Kit::kitId).toList(), null, request, bans,
+                request.deadlineMs() > 0 ? System.currentTimeMillis() + request.deadlineMs() : 0));
         int shown = kits.stream().mapToInt(Kit::level).max().orElse(request.level());
         Component title = request.title() == null ? Component.empty() : request.title();
         ServerPlayNetworking.send(player, new OpenRentalBanPicker(id, title, Optional.ofNullable(request.subtitle()),
@@ -315,6 +319,32 @@ public final class RentalPicker {
             open.ban().onBans().accept(List.copyOf(bans));
         } catch (RuntimeException e) {
             EdenLD.LOGGER.error("[Rental] Picker: the onBans of {} failed", player.getScoreboardName(), e);
+        }
+    }
+
+    /**
+     * A ban step whose deadline passed (1.3.160): closed on the client and answered with no bans (a timeout skips the
+     * ban), so the screen never sits at "0 s". A caller that closes it itself first is unaffected.
+     */
+    private static void expireBans(net.minecraft.server.MinecraftServer server) {
+        long now = System.currentTimeMillis();
+        for (Map.Entry<UUID, Open> entry : OPEN.entrySet()) {
+            Open open = entry.getValue();
+            if (open.ban() == null || open.endsAt() <= 0 || now < open.endsAt()) {
+                continue;
+            }
+            if (!OPEN.remove(entry.getKey(), open)) {
+                continue;
+            }
+            ServerPlayer player = server.getPlayerList().getPlayer(entry.getKey());
+            if (player != null && ServerPlayNetworking.canSend(player, CloseRentalPicker.TYPE)) {
+                ServerPlayNetworking.send(player, new CloseRentalPicker(open.id()));
+            }
+            try {
+                open.ban().onBans().accept(List.of());
+            } catch (RuntimeException e) {
+                EdenLD.LOGGER.error("[Rental] Picker: the onBans (timeout) of {} failed", entry.getKey(), e);
+            }
         }
     }
 

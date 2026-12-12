@@ -534,8 +534,9 @@ Tournament rounds (Duels_LD): both players ban kits at the same time, blind, the
 - **`bans`:** capped at the shown kits and 16. The caller checks its own rules (Duels: `bans_per_player × 2 ≤ kits − 1`).
 - **Server check:** ids the step didn't show are dropped, the same id twice counts once, only the first `bans` are
   kept. `onBans` then runs **once** with that list (possibly empty) and the request ends (`hasPicker` false).
-- **Close / timeout:** Esc or Close runs `onClose` (no bans sent). The deadline is only shown: at 0 call
-  `closePicker` (no callback) and treat it as no bans. A disconnect drops the request with no callback.
+- **Close / timeout:** Esc or Close runs `onClose` (no bans sent). Since 1.3.160 Eden enforces the deadline itself:
+  when it passes, the screen closes and `onBans` gets an empty list (a timeout skips the ban). Calling `closePicker`
+  at your own deadline still works (no callback). A disconnect drops the request with no callback.
 - **Fallback:** a client older than 1.3.159 can't receive `eden_ld:rental_picker_ban_open`. Then `openBanPicker`
   returns false with nothing sent (`canBan` tells beforehand); skip the ban step for that player. It also returns
   false when no kit is shown.
@@ -552,6 +553,7 @@ boolean shown = EdenRentalApi.openBanPicker(player, new EdenRentalApi.BanRequest
 if (!shown) {
     series.ban(player, List.of());                // old client: no ban step
 }
+// 1.3.160+: at 20 s Eden closes it and calls onBans(List.of()) itself; an older Eden needs:
 // at 20 s: if (EdenRentalApi.hasPicker(player)) { EdenRentalApi.closePicker(player); series.ban(player, List.of()); }
 ```
 
