@@ -20,7 +20,8 @@ import java.util.function.Consumer;
  * Rental builds for other mods (Duels_LD ranked, Arenas_LD runs; source-stable). Server thread.
  *
  * <p>{@link #begin} puts the player's own items (inventory, armor, offhand, Trinkets, cursor, crafting grid) aside
- * (their Pufferfish skill tree too, only when Eden's {@code rental.keep_skill_tree} is off; kept by default since 1.3.97), hands out a loadout and marks every loadout item {@code custom_data {eden_rental:
+ * (their Pufferfish skill tree too, only when Eden's {@code rental.keep_skill_tree} is off, or the begin call's own
+ * {@code keepSkillTree} is false (1.3.159+); kept by default since 1.3.97), hands out a loadout and marks every loadout item {@code custom_data {eden_rental:
  * <session>}}. {@link #end} removes every rental item and gives everything back exactly. Between the two, rental items
  * can't leave the player (no dropping, containers, item frames, trades, graves), the player picks nothing up from the
  * ground, and a death drops nothing. A crash or restart during a session is undone at the player's next login.
@@ -51,9 +52,47 @@ public final class EdenRentalApi {
      * @param deadlineMs milliseconds until the caller stops waiting (shown as a draining bar + "N s"), 0 = no deadline
      * @param onPick     called with a validated pick each time the player picks (server thread)
      * @param onClose    called when the player closes the picker without picking (Esc/Close), or null
+     * @param allowed    1.3.159+: the preset (kit) ids this call shows, in the level's own order; null or empty = every
+     *                   preset at the level. Ids the level doesn't offer are ignored.
      */
     public record PickerRequest(int level, Component title, @Nullable Component subtitle, @Nullable Pick current,
-                                long deadlineMs, Consumer<Pick> onPick, @Nullable Runnable onClose) {
+                                long deadlineMs, Consumer<Pick> onPick, @Nullable Runnable onClose,
+                                @Nullable List<String> allowed) {
+        public PickerRequest {
+            allowed = allowed == null || allowed.isEmpty() ? null : List.copyOf(allowed);
+        }
+
+        /** Every preset at the level (as before 1.3.159). */
+        public PickerRequest(int level, Component title, @Nullable Component subtitle, @Nullable Pick current,
+                             long deadlineMs, Consumer<Pick> onPick, @Nullable Runnable onClose) {
+            this(level, title, subtitle, current, deadlineMs, onPick, onClose, null);
+        }
+
+        /** This request limited to these presets (null or empty = all). */
+        public PickerRequest withAllowed(@Nullable List<String> allowed) {
+            return new PickerRequest(level, title, subtitle, current, deadlineMs, onPick, onClose, allowed);
+        }
+    }
+
+    /**
+     * A ban step (1.3.159+): the same picker, where the player marks up to {@code bans} presets to ban and confirms.
+     *
+     * @param level      the kit level folder cap, as in {@link PickerRequest}
+     * @param title      heading line
+     * @param subtitle   hint line under it, or null
+     * @param bans       how many presets the player may ban (0..bans; capped at the shown presets and 16)
+     * @param allowed    the presets to show (null or empty = every preset at the level)
+     * @param deadlineMs milliseconds until the caller stops waiting (shown only), 0 = no deadline
+     * @param onBans     called once with the validated bans (shown ids only, no duplicates, at most {@code bans};
+     *                   empty = the player banned nothing) when the player confirms; the request ends then
+     * @param onClose    called when the player closes the ban step without confirming (Esc/Close), or null
+     */
+    public record BanRequest(int level, Component title, @Nullable Component subtitle, int bans,
+                             @Nullable List<String> allowed, long deadlineMs, Consumer<List<String>> onBans,
+                             @Nullable Runnable onClose) {
+        public BanRequest {
+            allowed = allowed == null || allowed.isEmpty() ? null : List.copyOf(allowed);
+        }
     }
 
     // ---------------------------------------------------------------- the picker (1.3.120+)
@@ -70,7 +109,24 @@ public final class EdenRentalApi {
         return RentalPicker.open(player, request);
     }
 
-    /** Closes the player's picker (client side too) without calling onClose. */
+    /**
+     * Opens the ban step (1.3.159+) in the picker screen (replacing an open picker or ban step, whose onClose is NOT
+     * called). False, nothing sent, when no preset is shown or the client is older than 1.3.159 (it can't receive
+     * {@code eden_ld:rental_picker_ban_open}): the caller then skips the ban step (or bans for them).
+     * <p>
+     * onBans runs once, on confirm, and ends the request. The deadline is only shown: at 0 the caller calls
+     * {@link #closePicker} (no callback) and treats it as no bans.
+     */
+    public static boolean openBanPicker(ServerPlayer player, BanRequest request) {
+        return RentalPicker.openBans(player, request);
+    }
+
+    /** Whether the player's client can show the ban step (Eden 1.3.159+ on the client). */
+    public static boolean canBan(ServerPlayer player) {
+        return RentalPicker.canBan(player);
+    }
+
+    /** Closes the player's picker or ban step (client side too) without calling onClose. */
     public static void closePicker(ServerPlayer player) {
         RentalPicker.close(player);
     }
@@ -111,6 +167,15 @@ public final class EdenRentalApi {
         return RentalPicker.begin(player, session, pick);
     }
 
+    /**
+     * As {@link #begin(ServerPlayer, String, Pick)}; {@code keepSkillTree} overrides {@code rental.keep_skill_tree}
+     * for this session only (1.3.159+): false puts the skill tree aside (reset and locked) for the session, true keeps
+     * it. {@link #end} gives a tree put aside back either way.
+     */
+    public static boolean begin(ServerPlayer player, String session, Pick pick, boolean keepSkillTree) {
+        return RentalPicker.begin(player, session, pick, keepSkillTree);
+    }
+
     /** "paladin" from ".../25/paladin_holy". */
     public static String classOf(String kitId) {
         return RentalPresets.classOf(kitId);
@@ -132,12 +197,23 @@ public final class EdenRentalApi {
         return RentalStash.begin(player, session, kit);
     }
 
+    /** As {@link #begin(ServerPlayer, String, ResourceLocation)} with a per-session skill-tree choice (1.3.159+). */
+    public static boolean begin(ServerPlayer player, String session, ResourceLocation kit, boolean keepSkillTree) {
+        return RentalStash.begin(player, session, kit, keepSkillTree);
+    }
+
     /**
      * As {@link #begin(ServerPlayer, String, ResourceLocation)} with any loadout: {@code giveLoadout} fills the empty
      * inventory (everything in it afterwards becomes the session's). It may throw to refuse: everything is given back.
      */
     public static boolean begin(ServerPlayer player, String session, Consumer<ServerPlayer> giveLoadout) {
         return RentalStash.begin(player, session, null, giveLoadout);
+    }
+
+    /** As {@link #begin(ServerPlayer, String, Consumer)} with a per-session skill-tree choice (1.3.159+). */
+    public static boolean begin(ServerPlayer player, String session, Consumer<ServerPlayer> giveLoadout,
+                                boolean keepSkillTree) {
+        return RentalStash.begin(player, session, null, keepSkillTree, giveLoadout);
     }
 
     /**

@@ -935,6 +935,10 @@ With **Duels_LD** 1.4.0+ on the server, ranked duels in the hub — the **Ranked
 - **Outside the tab:** while you're in a queue, Home shows "Ranked PvP: searching for a 1v1 match · 0:42" with
   **Leave queue**; when your match starts, a bell and a notice in the screen corner (you may be
   looking elsewhere). Settings → Notifications → Ranked PvP turns both off.
+- **Rental kit picker** (shared with Arenas_LD runs): every rental kit of the match's level with its items and spell
+  choice. Since 1.3.159 a mod can limit it to some kits and open a **ban step** in the same screen (mark up to N kits
+  red, then Confirm; banning none is allowed), used by Duels tournaments. Players on an older client skip the ban step.
+  Staff can try it with `/eden rental ban-test <player> <level> <bans> [seconds]`. Details: API.md, "The rental picker".
 
 ### Duels (wager duels)
 

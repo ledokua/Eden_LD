@@ -35,6 +35,9 @@ public final class RentalPickerPayloads {
         PayloadTypeRegistry.playS2C().register(CloseRentalPicker.TYPE, CloseRentalPicker.CODEC);
         PayloadTypeRegistry.playC2S().register(RentalPickerChoice.TYPE, RentalPickerChoice.CODEC);
         PayloadTypeRegistry.playC2S().register(RentalPickerClosed.TYPE, RentalPickerClosed.CODEC);
+        // 1.3.159: the ban step. New ids only, so older clients (which can't receive them) are detected by canSend.
+        PayloadTypeRegistry.playS2C().register(OpenRentalBanPicker.TYPE, OpenRentalBanPicker.CODEC);
+        PayloadTypeRegistry.playC2S().register(RentalPickerBans.TYPE, RentalPickerBans.CODEC);
     }
 
     private static ResourceLocation id(String path) {
@@ -135,6 +138,50 @@ public final class RentalPickerPayloads {
         public static final Type<RentalPickerClosed> TYPE = new Type<>(id("rental_picker_closed"));
         public static final StreamCodec<RegistryFriendlyByteBuf, RentalPickerClosed> CODEC = StreamCodec.composite(
                 ByteBufCodecs.VAR_INT, RentalPickerClosed::requestId, RentalPickerClosed::new);
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    /**
+     * S2C (1.3.159): open the ban step in the picker screen (replacing an open picker). As {@link OpenRentalPicker}
+     * without a current pick; {@code bans} is how many kits the player may ban. Answered with {@link RentalPickerBans}
+     * or {@link RentalPickerClosed}; closed by {@link CloseRentalPicker}.
+     */
+    public record OpenRentalBanPicker(int requestId, Component title, Optional<Component> subtitle, int level,
+                                      List<Kit> kits, int bans, long deadlineMs) implements CustomPacketPayload {
+        public static final Type<OpenRentalBanPicker> TYPE = new Type<>(id("rental_picker_ban_open"));
+        private static final StreamCodec<RegistryFriendlyByteBuf, Optional<Component>> SUBTITLE =
+                ByteBufCodecs.optional(ComponentSerialization.TRUSTED_STREAM_CODEC);
+        public static final StreamCodec<RegistryFriendlyByteBuf, OpenRentalBanPicker> CODEC = StreamCodec.of(
+                (buf, p) -> {
+                    buf.writeVarInt(p.requestId());
+                    ComponentSerialization.TRUSTED_STREAM_CODEC.encode(buf, p.title());
+                    SUBTITLE.encode(buf, p.subtitle());
+                    buf.writeVarInt(p.level());
+                    Kit.CODEC.apply(ByteBufCodecs.list(MAX_KITS)).encode(buf, p.kits());
+                    buf.writeVarInt(p.bans());
+                    buf.writeVarLong(p.deadlineMs());
+                },
+                buf -> new OpenRentalBanPicker(buf.readVarInt(), ComponentSerialization.TRUSTED_STREAM_CODEC.decode(buf),
+                        SUBTITLE.decode(buf), buf.readVarInt(), Kit.CODEC.apply(ByteBufCodecs.list(MAX_KITS)).decode(buf),
+                        buf.readVarInt(), buf.readVarLong()));
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    /** C2S (1.3.159): the player confirmed these bans (may be empty: none); the server checks them. */
+    public record RentalPickerBans(int requestId, List<String> kitIds) implements CustomPacketPayload {
+        public static final Type<RentalPickerBans> TYPE = new Type<>(id("rental_picker_bans"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, RentalPickerBans> CODEC = StreamCodec.composite(
+                ByteBufCodecs.VAR_INT, RentalPickerBans::requestId,
+                ByteBufCodecs.stringUtf8(MAX_ID).apply(ByteBufCodecs.list(RentalBans.MAX_BANS)), RentalPickerBans::kitIds,
+                RentalPickerBans::new);
 
         @Override
         public Type<? extends CustomPacketPayload> type() {

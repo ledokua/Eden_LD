@@ -166,7 +166,12 @@ public final class RentalStash {
 
     /** As {@link #begin(ServerPlayer, String, ResourceLocation, Consumer)} with a Kits_LD kit as the loadout. */
     public static boolean begin(ServerPlayer player, String session, ResourceLocation kit) {
-        return begin(player, session, kit, target -> {
+        return begin(player, session, kit, EdenLD.CONFIG.rental.keep_skill_tree);
+    }
+
+    /** As {@link #begin(ServerPlayer, String, ResourceLocation)}; {@code keepSkillTree} overrides rental.keep_skill_tree (1.3.159). */
+    public static boolean begin(ServerPlayer player, String session, ResourceLocation kit, boolean keepSkillTree) {
+        return begin(player, session, kit, keepSkillTree, target -> {
             if (!KitsCompat.giveHidden(target, kit, stack -> RentalItems.tag(stack, session))) {
                 throw new IllegalStateException("kit " + kit + " missing (or Kits_LD older than 0.3.0)");
             }
@@ -181,6 +186,17 @@ public final class RentalStash {
      */
     public static boolean begin(ServerPlayer player, String session, @Nullable ResourceLocation kit,
                                 Consumer<ServerPlayer> giveLoadout) {
+        return begin(player, session, kit, EdenLD.CONFIG.rental.keep_skill_tree, giveLoadout);
+    }
+
+    /**
+     * As {@link #begin(ServerPlayer, String, ResourceLocation, Consumer)}; {@code keepSkillTree} overrides
+     * {@code rental.keep_skill_tree} for this session only (1.3.159). The record keeps which way it went
+     * ({@code keep_skill_tree}) and, when put aside, the tree itself: {@link #end} gives back a tree that was put
+     * aside either way, after a restart or relog too.
+     */
+    public static boolean begin(ServerPlayer player, String session, @Nullable ResourceLocation kit,
+                                boolean keepSkillTree, Consumer<ServerPlayer> giveLoadout) {
         if (session == null || session.isEmpty() || LIVE.containsKey(player.getUUID()) || player.hasAttached(STASH)
                 || !player.isAlive()) {
             return false;
@@ -213,8 +229,9 @@ public final class RentalStash {
         if (TRINKETS) {
             record.put("trinkets", RentalTrinkets.save(player));
         }
-        // The tree is kept unless the config says otherwise (rental.keep_skill_tree, 1.3.97).
-        boolean asideSkills = SKILLS && !EdenLD.CONFIG.rental.keep_skill_tree;
+        // The tree is kept unless the caller (1.3.159) or the config (rental.keep_skill_tree, 1.3.97) says otherwise.
+        boolean asideSkills = SKILLS && !keepSkillTree;
+        record.putBoolean("keep_skill_tree", !asideSkills);
         if (asideSkills) {
             record.put("skills", RentalSkills.save(player));
         }

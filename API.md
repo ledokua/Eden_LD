@@ -407,6 +407,9 @@ player onto a loadout and back (design: `Balance/RENTAL-BUILDS.md`).
 ```java
 boolean begin(ServerPlayer player, String session, ResourceLocation kit)        // a Kits_LD 0.3.0+ (hidden) kit
 boolean begin(ServerPlayer player, String session, Consumer<ServerPlayer> give) // any loadout; may throw to refuse
+// 1.3.159+: the same with a per-session skill-tree choice (overrides rental.json keep_skill_tree for this session)
+boolean begin(ServerPlayer player, String session, ResourceLocation kit, boolean keepSkillTree)
+boolean begin(ServerPlayer player, String session, Consumer<ServerPlayer> give, boolean keepSkillTree)
 boolean end(ServerPlayer player)
 boolean end(ServerPlayer player, float health)    // 1.3.133: and their health then, see below
 boolean end(MinecraftServer server, UUID player)  // offline: done at their next login
@@ -423,6 +426,11 @@ boolean isRentalItem(ItemStack stack)             // custom_data {eden_rental: <
 - **Skill tree:** kept by default (1.3.97+, `rental.json` `keep_skill_tree: true`): the tree gives max health and class
   stats, and spending or resetting points works as usual while renting. With `keep_skill_tree: false`, `begin` also
   resets and locks every Pufferfish Skills tree (experience, level and points are untouched) and `end` unlocks it again.
+- **Per session (1.3.159+):** the `begin` overloads with `boolean keepSkillTree` (also `begin(…, Pick, boolean)` below)
+  override `keep_skill_tree` for that session only: `false` resets and locks the tree exactly as the global `false`
+  does, `true` keeps it. The overloads without it use `rental.json`. The stash records the choice
+  (`keep_skill_tree`) and, when put aside, the tree itself, so `end` (also after a restart or relog) gives the tree back
+  whichever way it was chosen. Detect the overloads by reflection when you support older Eden versions.
 - `end` removes every rental item (also inside shulker boxes and bundles) and gives their items back to the same slots.
   A tree that was put aside is given back even if the option changed meanwhile. Anything else they got meanwhile is kept
   (overflow is dropped at their feet).
@@ -458,15 +466,23 @@ One picker for every mod that lends rental builds (ranked Duels_LD, Arenas_LD ru
 ```java
 record Pick(String kitId, List<String> spells)   // spells for the kit's book, may be empty
 record PickerRequest(int level, Component title, @Nullable Component subtitle, @Nullable Pick current,
-                     long deadlineMs, Consumer<Pick> onPick, @Nullable Runnable onClose)
+                     long deadlineMs, Consumer<Pick> onPick, @Nullable Runnable onClose,
+                     @Nullable List<String> allowed)          // 1.3.159+; the 7-argument constructor stays (allowed = null)
+PickerRequest withAllowed(@Nullable List<String> allowed)     // 1.3.159+
+record BanRequest(int level, Component title, @Nullable Component subtitle, int bans,   // 1.3.159+
+                  @Nullable List<String> allowed, long deadlineMs, Consumer<List<String>> onBans,
+                  @Nullable Runnable onClose)
 
 boolean openPicker(ServerPlayer player, PickerRequest request)
+boolean openBanPicker(ServerPlayer player, BanRequest request) // 1.3.159+: false = client too old / no kits
+boolean canBan(ServerPlayer player)                          // 1.3.159+: the client can show the ban step
 void closePicker(ServerPlayer player)
 boolean hasPicker(ServerPlayer player)
 List<String> presets(int level)                          // RentalPresets.forLevel
 @Nullable Pick recommended(ServerPlayer player, int level)
 @Nullable Pick validate(ServerPlayer player, int level, Pick pick)
 boolean begin(ServerPlayer player, String session, Pick pick)
+boolean begin(ServerPlayer player, String session, Pick pick, boolean keepSkillTree)   // 1.3.159+
 String classOf(String kitId)                             // "paladin" from ".../25/paladin_holy"
 int kitLevel(String kitId)                               // 25 from ".../25/paladin_holy", -1 when none
 ```
@@ -475,6 +491,9 @@ int kitLevel(String kitId)                               // 25 from ".../25/pala
   tag, and the `current` pick highlighted. Each preset shows its items (vanilla tooltips) and its spell book's choice:
   one spell per tier as radio rows (`spell_tiers`), or a free choice with a counter. With a deadline, a bar and
   "Closes in N s" drain on the client. At 0 it stays at 0: closing is the caller's job.
+- **`allowed` (1.3.159+):** the preset ids this call shows (null or empty: every preset at the level). The filter
+  runs on the server, on the list it already sends, so older clients see the same open payload. Ids the level doesn't
+  offer are ignored; nothing left means `openPicker` returns false. A pick outside the shown list is ignored.
 - **Where it opens:** as its own screen, or as a modal on a host's canvas when a client host is registered
   (`client.rental.RentalPickerClient.registerHost(Supplier<@Nullable VectorCanvas>)`, so a menu stays open).
 - **`openPicker`** replaces an open picker without calling its `onClose`. It returns false, with nothing sent, when the
@@ -501,7 +520,40 @@ int kitLevel(String kitId)                               // 25 from ".../25/pala
   - `spell_tiers`: default `[2, 3, 4]`; empty means a free choice up to the book's size.
   - These replace Arenas_LD's `rental_class_presets`, `rental_spell_max_tier` and `rental_spell_tiers`.
 - **Payloads:** S2C `eden_ld:rental_picker_open` and `eden_ld:rental_picker_close`; C2S `eden_ld:rental_picker_choice`
-  and `eden_ld:rental_picker_closed`.
+  and `eden_ld:rental_picker_closed`. 1.3.159+: S2C `eden_ld:rental_picker_ban_open`, C2S `eden_ld:rental_picker_bans`
+  (the existing four are unchanged).
+
+#### The ban step (1.3.159+)
+
+Tournament rounds (Duels_LD): both players ban kits at the same time, blind, then pick blind from what's left.
+
+- **Screen:** the same picker: the kits shown (`allowed`, as above) with their items and the spells their book can
+  hold (shown, not picked), a "Ban up to N kits" header, a Ban/Unban toggle per kit (banned kits turn red; the toggle
+  is off while N are marked), and **Confirm bans** ("Ban nothing" with none marked). Confirming with none is allowed
+  and means no bans. With a deadline the same "Closes in N s" bar drains.
+- **`bans`:** capped at the shown kits and 16. The caller checks its own rules (Duels: `bans_per_player × 2 ≤ kits − 1`).
+- **Server check:** ids the step didn't show are dropped, the same id twice counts once, only the first `bans` are
+  kept. `onBans` then runs **once** with that list (possibly empty) and the request ends (`hasPicker` false).
+- **Close / timeout:** Esc or Close runs `onClose` (no bans sent). The deadline is only shown: at 0 call
+  `closePicker` (no callback) and treat it as no bans. A disconnect drops the request with no callback.
+- **Fallback:** a client older than 1.3.159 can't receive `eden_ld:rental_picker_ban_open`. Then `openBanPicker`
+  returns false with nothing sent (`canBan` tells beforehand); skip the ban step for that player. It also returns
+  false when no kit is shown.
+- One picker per player: a ban step replaces an open picker (and the other way round) without calling `onClose`.
+- After the bans, open the pick with what's left: `openPicker(player, request.withAllowed(remaining))`.
+- Staff test: `/eden rental ban-test <player> <level> <bans> [seconds]` (result in the log and to the sender).
+
+```java
+List<String> kits = EdenRentalApi.presets(25);
+boolean shown = EdenRentalApi.openBanPicker(player, new EdenRentalApi.BanRequest(25,
+        Component.literal("Round 1: ban"), null, 2, kits, 20_000L,
+        bans -> series.ban(player, bans),          // once; empty = no bans
+        () -> series.ban(player, List.of())));     // closed without confirming
+if (!shown) {
+    series.ban(player, List.of());                // old client: no ban step
+}
+// at 20 s: if (EdenRentalApi.hasPicker(player)) { EdenRentalApi.closePicker(player); series.ban(player, List.of()); }
+```
 
 ## Stability
 

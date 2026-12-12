@@ -1,6 +1,11 @@
 package net.ledok.eden_ld.rental;
 
+import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.brigadier.context.CommandContext;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import net.ledok.eden_ld.EdenLD;
+import net.ledok.eden_ld.api.rental.EdenRentalApi;
 import net.ledok.eden_ld.command.EdenPermissions;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -13,7 +18,7 @@ import net.minecraft.server.level.ServerPlayer;
 
 /**
  * {@code /eden rental}: a player's rental session (status), ending it by hand (a stuck session), and starting one with
- * a kit (to test loadouts).
+ * a kit (to test loadouts); {@code ban-test} opens the picker's ban step (1.3.159).
  */
 public final class RentalCommand {
 
@@ -64,6 +69,40 @@ public final class RentalCommand {
                             context.getSource().sendSuccess(() -> Component.translatable("message.eden_ld.rental.begun",
                                     player.getDisplayName(), kit.toString()), true);
                             return 1;
-                        }))));
+                        }))))
+                // 1.3.159: the picker's ban step, to see it (the result goes to the log and the command's source).
+                .then(Commands.literal("ban-test").then(Commands.argument("player", EntityArgument.player())
+                        .then(Commands.argument("level", IntegerArgumentType.integer(0))
+                                .then(Commands.argument("bans", IntegerArgumentType.integer(0, RentalBans.MAX_BANS))
+                                        .executes(context -> banTest(context, 0))
+                                        .then(Commands.argument("seconds", IntegerArgumentType.integer(0, 600))
+                                                .executes(context -> banTest(context,
+                                                        IntegerArgumentType.getInteger(context, "seconds"))))))));
+    }
+
+    private static int banTest(CommandContext<CommandSourceStack> context, int seconds) throws CommandSyntaxException {
+        ServerPlayer player = EntityArgument.getPlayer(context, "player");
+        int level = IntegerArgumentType.getInteger(context, "level");
+        int bans = IntegerArgumentType.getInteger(context, "bans");
+        CommandSourceStack source = context.getSource();
+        boolean opened = EdenRentalApi.openBanPicker(player, new EdenRentalApi.BanRequest(level,
+                Component.translatable("gui.eden_ld.rental_picker.ban_test_title"), null, bans, null, seconds * 1000L,
+                banned -> {
+                    EdenLD.LOGGER.info("[Rental] Ban test: {} banned {}", player.getScoreboardName(), banned);
+                    source.sendSuccess(() -> Component.translatable("message.eden_ld.rental.ban_test.result",
+                            player.getDisplayName(), banned.isEmpty() ? "-" : String.join(", ", banned)), false);
+                },
+                () -> {
+                    EdenLD.LOGGER.info("[Rental] Ban test: {} closed the ban step", player.getScoreboardName());
+                    source.sendSuccess(() -> Component.translatable("message.eden_ld.rental.ban_test.closed",
+                            player.getDisplayName()), false);
+                }));
+        if (!opened) {
+            source.sendFailure(Component.translatable("message.eden_ld.rental.ban_test.not_opened", player.getDisplayName()));
+            return 0;
+        }
+        source.sendSuccess(() -> Component.translatable("message.eden_ld.rental.ban_test.opened", player.getDisplayName(),
+                bans), false);
+        return 1;
     }
 }

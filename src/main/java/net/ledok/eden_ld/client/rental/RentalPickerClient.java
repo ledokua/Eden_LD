@@ -7,7 +7,9 @@ import net.ledok.eden_ld.client.theme.HubTheme;
 import net.ledok.eden_ld.client.theme.HubThemes;
 import net.ledok.eden_ld.rental.RentalPickerPayloads.CloseRentalPicker;
 import net.ledok.eden_ld.rental.RentalPickerPayloads.Kit;
+import net.ledok.eden_ld.rental.RentalPickerPayloads.OpenRentalBanPicker;
 import net.ledok.eden_ld.rental.RentalPickerPayloads.OpenRentalPicker;
+import net.ledok.eden_ld.rental.RentalPickerPayloads.RentalPickerBans;
 import net.ledok.eden_ld.rental.RentalPickerPayloads.RentalPickerChoice;
 import net.ledok.eden_ld.rental.RentalPickerPayloads.RentalPickerClosed;
 import net.ledok.eden_ld.rental.RentalSpells;
@@ -47,6 +49,7 @@ import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Supplier;
@@ -57,6 +60,9 @@ import java.util.function.Supplier;
  * Engine icons and tooltips; one spell per tier as radio rows, or a free choice with a counter), and a Pick button.
  * A pick closes the picker; Esc or Close tells the server it was closed without one. A request with a deadline shows
  * a bar that drains here (the server closes the picker when its caller stops waiting).
+ * <p>
+ * The ban step (1.3.159) is the same screen: each preset has a Ban toggle (up to N, marked red), the spells are shown
+ * but not picked, and a Confirm button sends the marks (none = no bans).
  * <p>
  * Where it opens: as a modal on a registered host's canvas when one offers it ({@link #registerHost}: a menu screen
  * that must stay open, Arenas' lobby), else as a screen of its own.
@@ -82,6 +88,41 @@ public final class RentalPickerClient {
 
     private static @Nullable Shown shown;
 
+    /**
+     * What one picker shows: a pick request ({@code bans} &lt; 0) or a ban step ({@code bans} = how many the player may
+     * ban, 0..).
+     */
+    private record View(int requestId, Component title, Optional<Component> subtitle, int level, List<Kit> kits,
+                        String currentKitId, long deadlineMs, int bans) {
+        boolean banMode() {
+            return bans >= 0;
+        }
+    }
+
+    /** The ban step's marks: kit ids in click order, up to {@code max}; listeners repaint on a change. */
+    private static final class BanMarks {
+        final int max;
+        final Set<String> banned = new LinkedHashSet<>();
+        final List<Runnable> listeners = new ArrayList<>();
+
+        BanMarks(int max) {
+            this.max = max;
+        }
+
+        void toggle(String kitId) {
+            if (!banned.remove(kitId)) {
+                if (banned.size() >= max) {
+                    return;
+                }
+                banned.add(kitId);
+            }
+            UiSounds.click();
+            for (Runnable listener : listeners) {
+                listener.run();
+            }
+        }
+    }
+
     private RentalPickerClient() {
     }
 
@@ -96,7 +137,12 @@ public final class RentalPickerClient {
     }
 
     public static void register() {
-        ClientPlayNetworking.registerGlobalReceiver(OpenRentalPicker.TYPE, (payload, context) -> open(payload));
+        ClientPlayNetworking.registerGlobalReceiver(OpenRentalPicker.TYPE, (payload, context) -> open(new View(
+                payload.requestId(), payload.title(), payload.subtitle(), payload.level(), payload.kits(),
+                payload.currentKitId(), payload.deadlineMs(), -1)));
+        ClientPlayNetworking.registerGlobalReceiver(OpenRentalBanPicker.TYPE, (payload, context) -> open(new View(
+                payload.requestId(), payload.title(), payload.subtitle(), payload.level(), payload.kits(), "",
+                payload.deadlineMs(), Math.max(0, payload.bans()))));
         ClientPlayNetworking.registerGlobalReceiver(CloseRentalPicker.TYPE, (payload, context) -> {
             Shown current = shown;
             if (current != null && current.requestId == payload.requestId()) {
@@ -144,7 +190,7 @@ public final class RentalPickerClient {
 
     // ---------------------------------------------------------------- opening
 
-    private static void open(OpenRentalPicker payload) {
+    private static void open(View payload) {
         Shown previous = shown;
         if (previous != null) {
             finish(previous); // replaced: the server already forgot it
@@ -167,7 +213,7 @@ public final class RentalPickerClient {
         }
     }
 
-    private static void openModal(VectorCanvas canvas, OpenRentalPicker payload, Shown current, long deadlineAt) {
+    private static void openModal(VectorCanvas canvas, View payload, Shown current, long deadlineAt) {
         float width = Math.max(1, Math.min(WIDTH, canvas.width() - 16));
         float listHeight = Math.max(24, Math.min(220, canvas.height() - (deadlineAt > 0 ? 110 : 94)));
         Modal[] modal = new Modal[1];
@@ -187,7 +233,7 @@ public final class RentalPickerClient {
         canvas.focus(null);
     }
 
-    private static void openScreen(OpenRentalPicker payload, Shown current, long deadlineAt) {
+    private static void openScreen(View payload, Shown current, long deadlineAt) {
         Minecraft minecraft = Minecraft.getInstance();
         int guiHeight = minecraft.getWindow().getGuiScaledHeight();
         float listHeight = Math.max(80, Math.min(260, guiHeight - (deadlineAt > 0 ? 116 : 100)));
@@ -285,9 +331,10 @@ public final class RentalPickerClient {
         return new Button(width, 18, label, onClick);
     }
 
-    private static Flex panel(OpenRentalPicker payload, Shown current, float width, float listHeight, long deadlineAt,
+    private static Flex panel(View payload, Shown current, float width, float listHeight, long deadlineAt,
                               Runnable close, Button[] closeButton) {
         HubTheme.Palette p = palette();
+        BanMarks marks = payload.banMode() ? new BanMarks(payload.bans()) : null;
         Flex panel = Flex.column().gap(4).padding(Insets.of(12));
         panel.sizing(Sizing.fixed(width), Sizing.content());
         panel.background(EdenParchment.panel());
@@ -295,6 +342,11 @@ public final class RentalPickerClient {
         payload.subtitle().ifPresent(subtitle -> panel.item(EdenParchment.text(subtitle.copy(), p.inkMid(),
                 (int) Math.max(1, width - 24))));
         panel.item(line(Component.translatable("gui.eden_ld.rental_picker.level", payload.level()), p.inkDim()));
+        if (marks != null) {
+            Label header = line(banHeader(0, marks.max), p.danger());
+            marks.listeners.add(() -> header.text(banHeader(marks.banned.size(), marks.max)));
+            panel.item(header);
+        }
         if (deadlineAt > 0) {
             panel.item(new DeadlineBar(width - 24, deadlineAt, payload.deadlineMs(), p));
         }
@@ -305,7 +357,8 @@ public final class RentalPickerClient {
             list.item(line(Component.translatable("gui.eden_ld.rental_picker.empty"), p.inkMid()));
         }
         for (Kit kit : payload.kits()) {
-            list.item(kitBlock(p, current, kit, kit.kitId().equals(payload.currentKitId()), width - 32, close));
+            list.item(marks != null ? banBlock(p, kit, marks, width - 32)
+                    : kitBlock(p, current, kit, kit.kitId().equals(payload.currentKitId()), width - 32, close));
         }
         ScrollPanel kits = new ScrollPanel(width - 24, listHeight, list);
         kits.sizing(Sizing.fill(), Sizing.fixed(listHeight));
@@ -316,8 +369,126 @@ public final class RentalPickerClient {
         Component closeLabel = Component.translatable("gui.eden_ld.rental_picker.close");
         closeButton[0] = button(closeLabel, textWidth(closeLabel) + 14, close);
         footer.item(closeButton[0]);
+        if (marks != null) {
+            footer.spacer();
+            float confirmWidth = Math.max(textWidth(confirmLabel(0, marks.max)),
+                    textWidth(confirmLabel(marks.max, marks.max))) + 14;
+            Button confirm = button(confirmLabel(0, marks.max), confirmWidth, () -> {
+                if (current.finished) {
+                    return;
+                }
+                current.finished = true; // the server ends the request on the answer
+                send(new RentalPickerBans(current.requestId, new ArrayList<>(marks.banned)));
+                close.run();
+            });
+            marks.listeners.add(() -> confirm.label(confirmLabel(marks.banned.size(), marks.max)));
+            footer.item(confirm);
+        }
         panel.item(footer);
         return panel;
+    }
+
+    /** "Ban up to 2 kits (1 marked)". */
+    private static Component banHeader(int marked, int max) {
+        return Component.translatable("gui.eden_ld.rental_picker.ban_header", max, marked);
+    }
+
+    /** "Confirm bans (1/2)", or "Ban nothing" with none marked. */
+    private static Component confirmLabel(int marked, int max) {
+        return marked == 0 ? Component.translatable("gui.eden_ld.rental_picker.ban_none")
+                : Component.translatable("gui.eden_ld.rental_picker.ban_confirm", marked, max);
+    }
+
+    /**
+     * One preset in the ban step: its name, a Ban toggle (red when banned; off while the marks are full), its book's
+     * spells shown but not picked, and its items.
+     */
+    private static Flex banBlock(HubTheme.Palette p, Kit kit, BanMarks marks, float width) {
+        Flex block = Flex.column().gap(3).padding(Insets.of(5, 6, 5, 6));
+        block.sizing(Sizing.fill(), Sizing.content());
+        Flex head = Flex.row().gap(8).alignItems(Align.CENTER);
+        head.sizing(Sizing.fill(), Sizing.content());
+        var title = Component.literal(kit.name())
+                .append(Component.translatable("gui.eden_ld.rental_picker.kit_level", kit.level()));
+        if (kit.recommended()) {
+            title.append(Component.literal("  ")).append(Component.translatable("gui.eden_ld.rental_picker.recommended")
+                    .withStyle(s -> s.withColor(p.good() & 0xFFFFFF)));
+        }
+        Label name = Label.of(40, title).color(p.ink()).tooltipWhenCut(true);
+        name.sizing(Sizing.expand(), Sizing.content());
+        head.item(name);
+        float banWidth = Math.max(textWidth(Component.translatable("gui.eden_ld.rental_picker.ban")),
+                textWidth(Component.translatable("gui.eden_ld.rental_picker.unban"))) + 12;
+        Button ban = button(Component.translatable("gui.eden_ld.rental_picker.ban"), banWidth,
+                () -> marks.toggle(kit.kitId()));
+        head.item(ban);
+        block.item(head);
+        Runnable paint = () -> {
+            boolean on = marks.banned.contains(kit.kitId());
+            block.backgroundFill(on ? (p.danger() & 0x00FFFFFF) | 0x44000000 : p.rowBg(), on ? p.danger() : p.hairline(),
+                    on ? 2 : 1);
+            name.color(on ? p.danger() : p.ink());
+            ban.label(Component.translatable(on ? "gui.eden_ld.rental_picker.unban" : "gui.eden_ld.rental_picker.ban"));
+            ban.enabled(on || marks.banned.size() < marks.max);
+        };
+        marks.listeners.add(paint);
+        paint.run();
+
+        int slotsPerRow = Math.max(1, Math.min(SLOTS_PER_ROW, (int) (width - 10) / 22));
+        ItemStack book = kit.spells().isEmpty() ? ItemStack.EMPTY : kit.items().stream()
+                .filter(RentalSpells::hasContainer).findFirst().orElse(ItemStack.EMPTY);
+        if (!kit.spells().isEmpty()) {
+            block.item(EdenParchment.text(Component.translatable("gui.eden_ld.rental_picker.ban_spells"), p.inkMid()));
+            Flex row = null;
+            for (int i = 0; i < kit.spells().size(); i++) {
+                if (i % slotsPerRow == 0) {
+                    row = Flex.row().gap(2);
+                    row.sizing(Sizing.fill(), Sizing.content());
+                    block.item(row);
+                }
+                row.item(new SpellIcon(p, kit.spells().get(i), book));
+            }
+        }
+        Flex slots = null;
+        for (int i = 0; i < kit.items().size(); i++) {
+            if (i % slotsPerRow == 0) {
+                slots = Flex.row().gap(2);
+                slots.sizing(Sizing.fill(), Sizing.content());
+                block.item(slots);
+            }
+            slots.item(new Slot(p, kit.items().get(i)));
+        }
+        if (kit.items().isEmpty()) {
+            block.item(EdenParchment.text(Component.translatable("gui.eden_ld.rental_picker.no_preview"), p.inkDim()));
+        }
+        return block;
+    }
+
+    /** A spell of the book's pool in the ban step: its icon and Spell Engine tooltip, nothing to click. */
+    private static final class SpellIcon extends Widget {
+        private final HubTheme.Palette p;
+        private final @Nullable ResourceLocation icon;
+        private @Nullable List<Component> spellLines;
+
+        SpellIcon(HubTheme.Palette p, String spell, ItemStack book) {
+            super(20, 20);
+            this.p = p;
+            this.icon = icon(spell);
+            tooltip(() -> {
+                if (spellLines == null) {
+                    spellLines = spellTooltip(spell, book); // once, on the first hover
+                }
+                return spellLines;
+            });
+        }
+
+        @Override
+        protected void rebuild() {
+            add(Shapes.rect(0, 0, 20, 20).fill((p.hairline() & 0x00FFFFFF) | 0x55000000));
+            if (icon != null) {
+                add(ImageNode.of(icon, 2, 2, 16, 16, 16, 16));
+            }
+        }
     }
 
     /** One preset: its name, a Pick button, its spell choice and its items as slots (vanilla tooltips on hover). */

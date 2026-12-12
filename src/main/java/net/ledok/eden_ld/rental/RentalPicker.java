@@ -5,13 +5,16 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.ledok.eden_ld.EdenLD;
+import net.ledok.eden_ld.api.rental.EdenRentalApi.BanRequest;
 import net.ledok.eden_ld.api.rental.EdenRentalApi.Pick;
 import net.ledok.eden_ld.api.rental.EdenRentalApi.PickerRequest;
 import net.ledok.eden_ld.compat.KitsCompat;
 import net.ledok.eden_ld.compat.PuffishCompat;
 import net.ledok.eden_ld.rental.RentalPickerPayloads.CloseRentalPicker;
 import net.ledok.eden_ld.rental.RentalPickerPayloads.Kit;
+import net.ledok.eden_ld.rental.RentalPickerPayloads.OpenRentalBanPicker;
 import net.ledok.eden_ld.rental.RentalPickerPayloads.OpenRentalPicker;
+import net.ledok.eden_ld.rental.RentalPickerPayloads.RentalPickerBans;
 import net.ledok.eden_ld.rental.RentalPickerPayloads.RentalPickerChoice;
 import net.ledok.eden_ld.rental.RentalPickerPayloads.RentalPickerClosed;
 import net.minecraft.network.chat.Component;
@@ -52,8 +55,16 @@ public final class RentalPicker {
     /** Tries before giving up (with a WARN). */
     private static final int APPLY_TRIES = 10;
 
-    /** An open picker: its id, the level and kits it showed, and where the answer goes. */
-    private record Open(int id, int level, List<String> kits, PickerRequest request) {
+    /**
+     * An open picker: its id, the level and kits it showed, and where the answer goes: a pick request, or (1.3.159)
+     * a ban step ({@code bans} how many it allows).
+     */
+    private record Open(int id, int level, List<String> kits, @Nullable PickerRequest request, @Nullable BanRequest ban,
+                        int bans) {
+        @Nullable
+        Runnable onClose() {
+            return request != null ? request.onClose() : ban != null ? ban.onClose() : null;
+        }
     }
 
     /** A renter's picked spells for their session's book; kept while the session runs (for {@link #afterReequip}). */
@@ -86,6 +97,8 @@ public final class RentalPicker {
                 (payload, context) -> onChoice(context.player(), payload));
         ServerPlayNetworking.registerGlobalReceiver(RentalPickerClosed.TYPE,
                 (payload, context) -> onClosed(context.player(), payload.requestId()));
+        ServerPlayNetworking.registerGlobalReceiver(RentalPickerBans.TYPE,
+                (payload, context) -> onBans(context.player(), payload));
         // A player who leaves has no picker any more; the caller sees that through its own disconnect handling.
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> OPEN.remove(handler.getPlayer().getUUID()));
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
@@ -165,17 +178,41 @@ public final class RentalPicker {
         if (!ServerPlayNetworking.canSend(player, OpenRentalPicker.TYPE)) {
             return false;
         }
-        List<Kit> kits = kits(player, request.level(), request.current());
+        List<Kit> kits = kits(player, request.level(), request.allowed(), request.current());
         if (kits.isEmpty()) {
             return false;
         }
         int id = ++nextId;
-        OPEN.put(player.getUUID(), new Open(id, request.level(), kits.stream().map(Kit::kitId).toList(), request));
+        OPEN.put(player.getUUID(), new Open(id, request.level(), kits.stream().map(Kit::kitId).toList(), request, null, 0));
         // The header names the kits' level: the request's level can sit between folders (level 27 gets the 25 kits).
         int shown = kits.stream().mapToInt(Kit::level).max().orElse(request.level());
         Component title = request.title() == null ? Component.empty() : request.title();
         ServerPlayNetworking.send(player, new OpenRentalPicker(id, title, Optional.ofNullable(request.subtitle()),
                 shown, kits, request.current() == null ? "" : request.current().kitId(), Math.max(0, request.deadlineMs())));
+        return true;
+    }
+
+    /** Whether the player's client can show the ban step (1.3.159+: it registered the ban payload). */
+    public static boolean canBan(ServerPlayer player) {
+        return ServerPlayNetworking.canSend(player, OpenRentalBanPicker.TYPE);
+    }
+
+    /** The ban step (1.3.159): the picker's kits, marked to ban instead of picked. */
+    public static boolean openBans(ServerPlayer player, BanRequest request) {
+        if (!canBan(player)) {
+            return false;
+        }
+        List<Kit> kits = kits(player, request.level(), request.allowed(), null);
+        if (kits.isEmpty()) {
+            return false;
+        }
+        int bans = RentalBans.clampBans(request.bans(), kits.size());
+        int id = ++nextId;
+        OPEN.put(player.getUUID(), new Open(id, request.level(), kits.stream().map(Kit::kitId).toList(), null, request, bans));
+        int shown = kits.stream().mapToInt(Kit::level).max().orElse(request.level());
+        Component title = request.title() == null ? Component.empty() : request.title();
+        ServerPlayNetworking.send(player, new OpenRentalBanPicker(id, title, Optional.ofNullable(request.subtitle()),
+                shown, kits, bans, Math.max(0, request.deadlineMs())));
         return true;
     }
 
@@ -191,10 +228,10 @@ public final class RentalPicker {
     }
 
     /** Every preset at the level with what it hands out, the player's class first (stable otherwise). */
-    private static List<Kit> kits(ServerPlayer player, int level, @Nullable Pick current) {
+    private static List<Kit> kits(ServerPlayer player, int level, @Nullable List<String> allowed, @Nullable Pick current) {
         String wanted = recommendedClass(player);
         List<Kit> kits = new ArrayList<>();
-        for (String kit : presets(level)) {
+        for (String kit : RentalBans.filterAllowed(presets(level), allowed)) {
             ResourceLocation id = ResourceLocation.tryParse(kit);
             List<ItemStack> items = new ArrayList<>();
             for (ItemStack stack : id == null ? List.<ItemStack>of() : KitsCompat.contents(id)) {
@@ -248,8 +285,9 @@ public final class RentalPicker {
 
     private static void onChoice(ServerPlayer player, RentalPickerChoice payload) {
         Open open = OPEN.get(player.getUUID());
-        if (open == null || open.id() != payload.requestId() || !open.kits().contains(payload.kitId())) {
-            return; // an older picker's answer, or a kit it never showed
+        if (open == null || open.request() == null || open.id() != payload.requestId()
+                || !open.kits().contains(payload.kitId())) {
+            return; // an older picker's answer, a ban step's, or a kit it never showed
         }
         Pick pick = validate(player, open.level(), new Pick(payload.kitId(), payload.spells()));
         if (pick == null) {
@@ -265,13 +303,28 @@ public final class RentalPicker {
         }
     }
 
+    /** The ban step's answer: checked against the kits it showed, at most its bans, once; then the request ends. */
+    private static void onBans(ServerPlayer player, RentalPickerBans payload) {
+        Open open = OPEN.get(player.getUUID());
+        if (open == null || open.ban() == null || open.id() != payload.requestId()) {
+            return; // an older request's answer, or a pick request's
+        }
+        OPEN.remove(player.getUUID());
+        List<String> bans = RentalBans.validate(open.kits(), payload.kitIds(), open.bans());
+        try {
+            open.ban().onBans().accept(List.copyOf(bans));
+        } catch (RuntimeException e) {
+            EdenLD.LOGGER.error("[Rental] Picker: the onBans of {} failed", player.getScoreboardName(), e);
+        }
+    }
+
     private static void onClosed(ServerPlayer player, int requestId) {
         Open open = OPEN.get(player.getUUID());
         if (open == null || open.id() != requestId) {
             return;
         }
         OPEN.remove(player.getUUID());
-        Runnable onClose = open.request().onClose();
+        Runnable onClose = open.onClose();
         if (onClose != null) {
             try {
                 onClose.run();
@@ -284,6 +337,10 @@ public final class RentalPicker {
     // ---------------------------------------------------------------- lending
 
     public static boolean begin(ServerPlayer player, String session, Pick pick) {
+        return begin(player, session, pick, EdenLD.CONFIG.rental.keep_skill_tree);
+    }
+
+    public static boolean begin(ServerPlayer player, String session, Pick pick, boolean keepSkillTree) {
         ResourceLocation kit = pick == null ? null : ResourceLocation.tryParse(pick.kitId());
         if (kit == null) {
             return false;
@@ -291,7 +348,7 @@ public final class RentalPicker {
         // Before the hand-out: the prefill (no spells picked) reads the player's own book.
         RentalSpells.Choice book = choiceOf(player, pick.kitId());
         List<String> spells = book == null ? List.of() : spellsFor(player, pick.kitId(), pick.spells(), book);
-        if (!RentalStash.begin(player, session, kit)) {
+        if (!RentalStash.begin(player, session, kit, keepSkillTree)) {
             return false;
         }
         UUID uuid = player.getUUID();
