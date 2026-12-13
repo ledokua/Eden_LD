@@ -669,6 +669,16 @@ EdenEventsApi.changed(server);   // after any change: everyone's list is sent ag
 - Components are sent as they are: use lang keys your mod ships (it is on the client too).
 - Payloads `eden_ld:hub_events` (S2C) and `eden_ld:hub_event_action` (C2S), sent only to clients that know them.
 
+## Stamina attributes
+
+Other mods change stamina and rolls through these player attributes (all synced to the client), no code dependency:
+
+- `eden_ld:max_stamina` (base 100), `eden_ld:stamina_regen` (30 per second, max 1000), `eden_ld:roll_cost` (25,
+  min 1), `eden_ld:exhaustion_delay` (2 s). The dodge type adds its own modifier (`eden_ld:roll_type`) on top.
+- `eden_ld:roll_weight` (1.3.168+, base 1, 0–10): multiplies the armor weight that picks the dodge type (heavy piece
+  3, medium 2, other 1; 10+ heavy, 7–9 medium, else fast). `add_multiplied_total −1` (×0) always gives the fast roll;
+  the type follows within 0.5 s.
+
 ## Stability
 
 The `api.flight` package and `MinestarHook`/`ProfileCache` are kept source-stable; internals

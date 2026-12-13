@@ -27,7 +27,8 @@ public abstract class PlayerDamageReductionMixin {
             cir.getReturnValue().add(net.ledok.eden_ld.combat.Stamina.MAX_STAMINA)
                     .add(net.ledok.eden_ld.combat.Stamina.STAMINA_REGEN)
                     .add(net.ledok.eden_ld.combat.Stamina.ROLL_COST)
-                    .add(net.ledok.eden_ld.combat.Stamina.EXHAUSTION_DELAY);
+                    .add(net.ledok.eden_ld.combat.Stamina.EXHAUSTION_DELAY)
+                    .add(net.ledok.eden_ld.combat.Stamina.ROLL_WEIGHT);
         }
     }
 }

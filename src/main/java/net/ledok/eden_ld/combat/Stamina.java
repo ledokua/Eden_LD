@@ -48,6 +48,8 @@ public final class Stamina {
     public static Holder<Attribute> STAMINA_REGEN;
     public static Holder<Attribute> ROLL_COST;
     public static Holder<Attribute> EXHAUSTION_DELAY;
+    /** Multiplies the armor weight that picks the dodge type (1.3.168): ×0 always gives the fast roll. */
+    public static Holder<Attribute> ROLL_WEIGHT;
 
     private static final TagKey<Item> HEAVY = TagKey.create(Registries.ITEM, ResourceLocation.fromNamespaceAndPath("falleneden", "armor_roll/heavy"));
     private static final TagKey<Item> MEDIUM = TagKey.create(Registries.ITEM, ResourceLocation.fromNamespaceAndPath("falleneden", "armor_roll/medium"));
@@ -85,6 +87,7 @@ public final class Stamina {
         STAMINA_REGEN = attribute("stamina_regen", 30, 0, 1000);
         ROLL_COST = attribute("roll_cost", 25, 1, 1000);
         EXHAUSTION_DELAY = attribute("exhaustion_delay", 2, 0, 60);
+        ROLL_WEIGHT = attribute("roll_weight", 1, 0, 10);
     }
 
     private static Holder<Attribute> attribute(String name, double base, double min, double max) {
@@ -154,7 +157,22 @@ public final class Stamina {
             ItemStack stack = player.getItemBySlot(slot);
             weight += stack.is(HEAVY) ? 3 : stack.is(MEDIUM) ? 2 : 1;
         }
+        return typeFor(weight, weightMultiplier(player));
+    }
+
+    /** The dodge type for an armor weight (4–12) times {@code eden_ld:roll_weight}: 10+ heavy, 7–9 medium, else fast. */
+    public static DodgeType typeFor(int armorWeight, double multiplier) {
+        long weight = Math.round(armorWeight * multiplier);
         return weight >= 10 ? DodgeType.HEAVY : weight >= 7 ? DodgeType.MEDIUM : DodgeType.FAST;
+    }
+
+    /** The player's {@code eden_ld:roll_weight} (1 without it); synced, so the client picks the same type. */
+    private static double weightMultiplier(Player player) {
+        if (ROLL_WEIGHT == null) {
+            return 1;
+        }
+        net.minecraft.world.entity.ai.attributes.AttributeInstance instance = player.getAttribute(ROLL_WEIGHT);
+        return instance == null ? 1 : instance.getValue();
     }
 
     public static EdenConfig.Combat.RollType numbers(DodgeType type) {

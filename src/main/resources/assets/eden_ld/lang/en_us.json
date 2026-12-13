@@ -2410,6 +2410,7 @@
   "attribute.name.eden_ld.stamina_regen": "Stamina Regen /s",
   "attribute.name.eden_ld.roll_cost": "Roll Stamina Cost",
   "attribute.name.eden_ld.exhaustion_delay": "Exhaustion Delay (s)",
+  "attribute.name.eden_ld.roll_weight": "Roll Weight",
   "gui.eden_ld.inventory.pvp": "PvP",
   "gui.eden_ld.inventory.pvp.on": "PvP: On",
   "gui.eden_ld.inventory.pvp.off": "PvP: Off",

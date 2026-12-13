@@ -2410,6 +2410,7 @@
   "attribute.name.eden_ld.stamina_regen": "Відновлення витривалості /с",
   "attribute.name.eden_ld.roll_cost": "Витрата витривалості на перекат",
   "attribute.name.eden_ld.exhaustion_delay": "Затримка після виснаження (с)",
+  "attribute.name.eden_ld.roll_weight": "Вага перекиду",
   "gui.eden_ld.inventory.pvp": "PvP",
   "gui.eden_ld.inventory.pvp.on": "PvP: увімкнено",
   "gui.eden_ld.inventory.pvp.off": "PvP: вимкнено",
