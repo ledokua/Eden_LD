@@ -26,6 +26,9 @@ public final class HubState {
     public static HubPayloads.ReportsData reportsData;
     /** The Activities tab's cards (dungeons, raids, arenas). */
     public static HubPayloads.ActivitiesData activitiesData;
+    /** Other mods' timed events (1.3.163, {@link EventCards}), and when they arrived (their countdowns are relative). */
+    public static java.util.List<HubPayloads.EventLine> events = java.util.List.of();
+    public static long eventsAt;
     /** Activities closed for maintenance (dimmed, not clickable), and whether this player may enter them anyway (staff). */
     public static java.util.Set<String> closedActivities = java.util.Set.of();
     /** The lobbies forming now that the player may see, by activity id (the cards' badges, 1.3.98). */
@@ -110,6 +113,7 @@ public final class HubState {
         mapHidden = -1;
         reportsData = null;
         activitiesData = null;
+        events = java.util.List.of();
         closedActivities = java.util.Set.of();
         activityLobbies = java.util.Map.of();
         lobbiesAvailable = false;

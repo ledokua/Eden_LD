@@ -601,6 +601,38 @@ if (!shown) {
 // at 20 s: if (EdenRentalApi.hasPicker(player)) { EdenRentalApi.closePicker(player); series.ban(player, List.of()); }
 ```
 
+## Hub events (1.3.163+)
+
+`net.ledok.eden_ld.api.hub.EdenEventsApi` (server thread): timed events such as Duels_LD tournaments. Eden shows a card
+per event at the top of the Activities tab (the All filter, and the lobby browser) and, while you give it `home` text,
+a card in Home's "needs attention" row.
+
+```java
+EdenEventsApi.register("duels_ld", new EdenEventsApi.Provider() {
+    public List<EdenEventsApi.Event> events(ServerPlayer viewer) {
+        return List.of(new EdenEventsApi.Event("t7",
+                Component.translatable("duels_ld.event.title", 7),          // «Турнір дуелей #7»
+                Component.translatable("duels_ld.event.status.open"),       // one status line
+                startsAtEpochMs, registered, minPlayers, maxPlayers, joined,
+                joined ? null : Component.translatable("duels_ld.event.home"), // Home card text, or null
+                "register",                                                 // Home button's action (null: open Activities)
+                List.of(new EdenEventsApi.Action(joined ? "leave" : "register", label, tooltip),
+                        new EdenEventsApi.Action("bracket", bracketLabel, null))));
+    }
+    public void action(ServerPlayer player, String event, String action) { /* check again, then act */ }
+});
+EdenEventsApi.changed(server);   // after any change: everyone's list is sent again
+```
+
+- Eden asks `events(viewer)` whenever it sends that player's Home or Activities data, and on `changed`. Keep it
+  cheap. At most 12 events per player are sent.
+- `startsAt` is epoch ms on the server clock (0: not timed); the card shows «почнеться за 2 год 10 хв», relative, so
+  the client's clock doesn't matter. The text is fixed between sends: call `changed` when something visible changes.
+- `minPlayers`/`maxPlayers` 0 hide those facts. `joined` marks the card (green frame, ✔).
+- The Home card's button runs `homeAction` (its label is that action's label), or opens the Activities tab.
+- Components are sent as they are: use lang keys your mod ships (it is on the client too).
+- Payloads `eden_ld:hub_events` (S2C) and `eden_ld:hub_event_action` (C2S), sent only to clients that know them.
+
 ## Stability
 
 The `api.flight` package and `MinestarHook`/`ProfileCache` are kept source-stable; internals

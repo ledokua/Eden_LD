@@ -287,6 +287,7 @@ public final class ActivityServer {
             ServerPlayNetworking.send(player, new HubPayloads.ActivitiesClosed(closed,
                     LuckPermsCompat.hasPermission(player, EdenPermissions.DUNGEONS)));
         }
+        net.ledok.eden_ld.hub.events.HubEvents.send(player);
         ServerPlayNetworking.send(player, new HubPayloads.ActivitiesData(level, gated, entries, party));
     }
 

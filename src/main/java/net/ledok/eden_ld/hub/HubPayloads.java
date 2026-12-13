@@ -2,6 +2,7 @@ package net.ledok.eden_ld.hub;
 
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.ledok.eden_ld.EdenLD;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -4222,6 +4223,117 @@ public final class HubPayloads {
         }
     }
 
+    /** A button on a hub event card (1.3.163). */
+    public record EventButton(String id, Component label, java.util.Optional<Component> tooltip) {
+        static void write(RegistryFriendlyByteBuf buf, EventButton b) {
+            buf.writeUtf(b.id);
+            net.minecraft.network.chat.ComponentSerialization.STREAM_CODEC.encode(buf, b.label);
+            buf.writeBoolean(b.tooltip.isPresent());
+            b.tooltip.ifPresent(t -> net.minecraft.network.chat.ComponentSerialization.STREAM_CODEC.encode(buf, t));
+        }
+
+        static EventButton read(RegistryFriendlyByteBuf buf) {
+            String id = buf.readUtf();
+            Component label = net.minecraft.network.chat.ComponentSerialization.STREAM_CODEC.decode(buf);
+            java.util.Optional<Component> tooltip = buf.readBoolean()
+                    ? java.util.Optional.of(net.minecraft.network.chat.ComponentSerialization.STREAM_CODEC.decode(buf))
+                    : java.util.Optional.empty();
+            return new EventButton(id, label, tooltip);
+        }
+    }
+
+    /**
+     * One timed event as the viewer sees it (1.3.163, {@code api.hub.EdenEventsApi}): {@code startsInMs} -1 when not
+     * timed (relative, so the client's clock doesn't matter); {@code homeAction} "" opens the Activities tab.
+     */
+    public record EventLine(String source, String id, Component title, Component status, long startsInMs,
+                            int registered, int minPlayers, int maxPlayers, boolean joined,
+                            java.util.Optional<Component> home, String homeAction, List<EventButton> buttons) {
+        static void write(RegistryFriendlyByteBuf buf, EventLine e) {
+            buf.writeUtf(e.source);
+            buf.writeUtf(e.id);
+            net.minecraft.network.chat.ComponentSerialization.STREAM_CODEC.encode(buf, e.title);
+            net.minecraft.network.chat.ComponentSerialization.STREAM_CODEC.encode(buf, e.status);
+            buf.writeLong(e.startsInMs);
+            buf.writeVarInt(e.registered);
+            buf.writeVarInt(e.minPlayers);
+            buf.writeVarInt(e.maxPlayers);
+            buf.writeBoolean(e.joined);
+            buf.writeBoolean(e.home.isPresent());
+            e.home.ifPresent(h -> net.minecraft.network.chat.ComponentSerialization.STREAM_CODEC.encode(buf, h));
+            buf.writeUtf(e.homeAction);
+            buf.writeVarInt(e.buttons.size());
+            for (EventButton b : e.buttons) {
+                EventButton.write(buf, b);
+            }
+        }
+
+        static EventLine read(RegistryFriendlyByteBuf buf) {
+            String source = buf.readUtf();
+            String id = buf.readUtf();
+            Component title = net.minecraft.network.chat.ComponentSerialization.STREAM_CODEC.decode(buf);
+            Component status = net.minecraft.network.chat.ComponentSerialization.STREAM_CODEC.decode(buf);
+            long startsIn = buf.readLong();
+            int registered = buf.readVarInt();
+            int min = buf.readVarInt();
+            int max = buf.readVarInt();
+            boolean joined = buf.readBoolean();
+            java.util.Optional<Component> home = buf.readBoolean()
+                    ? java.util.Optional.of(net.minecraft.network.chat.ComponentSerialization.STREAM_CODEC.decode(buf))
+                    : java.util.Optional.empty();
+            String homeAction = buf.readUtf();
+            int count = buf.readVarInt();
+            List<EventButton> buttons = new ArrayList<>(count);
+            for (int i = 0; i < count; i++) {
+                buttons.add(EventButton.read(buf));
+            }
+            return new EventLine(source, id, title, status, startsIn, registered, min, max, joined, home, homeAction,
+                    buttons);
+        }
+    }
+
+    /** The viewer's hub events (1.3.163), before Home/Activities data and on a provider's change. */
+    public record HubEvents(List<EventLine> events) implements CustomPacketPayload {
+        public static final Type<HubEvents> TYPE = new Type<>(id("hub_events"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, HubEvents> CODEC = StreamCodec.of(
+                (buf, p) -> {
+                    buf.writeVarInt(p.events.size());
+                    for (EventLine e : p.events) {
+                        EventLine.write(buf, e);
+                    }
+                },
+                buf -> {
+                    int count = buf.readVarInt();
+                    List<EventLine> events = new ArrayList<>(count);
+                    for (int i = 0; i < count; i++) {
+                        events.add(EventLine.read(buf));
+                    }
+                    return new HubEvents(events);
+                });
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    /** A hub event card's button (1.3.163). */
+    public record HubEventAction(String source, String event, String action) implements CustomPacketPayload {
+        public static final Type<HubEventAction> TYPE = new Type<>(id("hub_event_action"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, HubEventAction> CODEC = StreamCodec.of(
+                (buf, p) -> {
+                    buf.writeUtf(p.source);
+                    buf.writeUtf(p.event);
+                    buf.writeUtf(p.action);
+                },
+                buf -> new HubEventAction(buf.readUtf(), buf.readUtf(), buf.readUtf()));
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
     /**
      * Other mods' Moderation sections this staff member may use (1.3.162), sent just before {@link ModInfo} when the
      * client knows it ({@code hub.moderation.ModerationSections}). An older server never sends it (none shown).
@@ -4603,5 +4715,7 @@ public final class HubPayloads {
         PayloadTypeRegistry.playS2C().register(PvpPlayers.TYPE, PvpPlayers.CODEC);
         PayloadTypeRegistry.playS2C().register(TutorialState.TYPE, TutorialState.CODEC);
         PayloadTypeRegistry.playS2C().register(ModSections.TYPE, ModSections.CODEC);
+        PayloadTypeRegistry.playS2C().register(HubEvents.TYPE, HubEvents.CODEC);
+        PayloadTypeRegistry.playC2S().register(HubEventAction.TYPE, HubEventAction.CODEC);
     }
 }

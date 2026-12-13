@@ -208,6 +208,13 @@ final class ActivitiesTab {
             content.item(EdenParchment.text(Component.translatable("gui.eden_ld.hub.home.loading"), EdenParchment.INK_DIM));
             return;
         }
+        // Other mods' timed events (1.3.163: Duels tournaments) above the catalog.
+        if (filter == Filter.ALL || browser) {
+            Flex events = EventCards.block(HubScreen.innerWidth());
+            if (events != null) {
+                content.item(events);
+            }
+        }
         if (browser) {
             LobbyBrowser.build(screen, content, data, lobbyKind());
             return;

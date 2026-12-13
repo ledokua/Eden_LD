@@ -2926,5 +2926,15 @@
   "message.eden_ld.news.show_language": " %s: %s characters, \"%s\"",
   "message.eden_ld.news.no_language": "The news has no %s text.",
   "message.eden_ld.news.removed": "Removed the %s news text.",
-  "message.eden_ld.tutorial.entry_blocked": "The tutorial island is only for new players."
+  "message.eden_ld.tutorial.entry_blocked": "The tutorial island is only for new players.",
+  "gui.eden_ld.hub.events.title": "Events",
+  "gui.eden_ld.hub.events.players_of": "%s/%s players",
+  "gui.eden_ld.hub.events.players": "%s players",
+  "gui.eden_ld.hub.events.min": "min. %s",
+  "gui.eden_ld.hub.events.starts_in": "starts in %s",
+  "gui.eden_ld.hub.events.starting": "starting now",
+  "gui.eden_ld.hub.events.under_minute": "<1 min",
+  "gui.eden_ld.hub.events.minutes": "%s min",
+  "gui.eden_ld.hub.events.hours_minutes": "%s h %s min",
+  "gui.eden_ld.hub.events.days_hours": "%s d %s h"
 }

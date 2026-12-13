@@ -1054,6 +1054,15 @@ public class HubScreen extends CanvasScreen {
             addAttention(actions, "friend_requests", friendRequests, HubTab.FRIENDS);
             addAttention(actions, "party_invites", partyInvites, HubTab.PARTY);
         }
+        // Other mods' events that want the player now (1.3.163): a tournament's registration, their match soon.
+        for (HubPayloads.EventLine event : EventCards.events()) {
+            if (event.home().isEmpty()) {
+                continue;
+            }
+            Runnable run = event.homeAction().isEmpty() ? () -> selectTab(HubTab.ACTIVITIES)
+                    : () -> EventCards.press(event, event.homeAction());
+            actions.add(0, new HomeAction(event.home().get(), EventCards.homeVerb(event), run));
+        }
         if (data.shopPending() > 0) {
             actions.add(new HomeAction(Component.translatable("gui.eden_ld.hub.home.shop_pending", data.shopPending()),
                     Component.translatable("gui.eden_ld.hub.home.claim"), () -> {
@@ -1305,6 +1314,15 @@ public class HubScreen extends CanvasScreen {
     public void onWaystonesData() {
         if (HubState.lastTab == HubTab.WAYSTONES) {
             refill(() -> WaystonesTab.build(this, content));
+        }
+    }
+
+    /** Other mods' events changed (1.3.163): Home's cards and the Activities tab's event cards follow. */
+    public void onEventsData() {
+        if (HubState.lastTab == HubTab.HOME && HubState.homeData != null) {
+            rebuildContent();
+        } else if (HubState.lastTab == HubTab.ACTIVITIES) {
+            onActivitiesData();
         }
     }
 

@@ -315,6 +315,14 @@ public class EdenLDClient implements ClientModInitializer {
             HubState.closedBypass = payload.bypass();
         });
 
+        ClientPlayNetworking.registerGlobalReceiver(HubPayloads.HubEvents.TYPE, (payload, context) -> {
+            net.ledok.eden_ld.client.hub.HubState.events = java.util.List.copyOf(payload.events());
+            net.ledok.eden_ld.client.hub.HubState.eventsAt = System.currentTimeMillis();
+            if (context.client().screen instanceof HubScreen screen) {
+                screen.onEventsData();
+            }
+        });
+
         ClientPlayNetworking.registerGlobalReceiver(HubPayloads.ActivitiesData.TYPE, (payload, context) -> {
             HubState.activitiesData = payload;
             if (context.client().screen instanceof HubScreen screen) {

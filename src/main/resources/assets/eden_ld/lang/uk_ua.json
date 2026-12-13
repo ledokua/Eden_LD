@@ -2926,5 +2926,15 @@
   "message.eden_ld.news.show_language": " %s: %s символів, «%s»",
   "message.eden_ld.news.no_language": "У новинах немає тексту мовою %s.",
   "message.eden_ld.news.removed": "Текст новин мовою %s видалено.",
-  "message.eden_ld.tutorial.entry_blocked": "Острів навчання — лише для нових гравців."
+  "message.eden_ld.tutorial.entry_blocked": "Острів навчання — лише для нових гравців.",
+  "gui.eden_ld.hub.events.title": "Події",
+  "gui.eden_ld.hub.events.players_of": "%s/%s гравців",
+  "gui.eden_ld.hub.events.players": "Гравців: %s",
+  "gui.eden_ld.hub.events.min": "мін. %s",
+  "gui.eden_ld.hub.events.starts_in": "почнеться за %s",
+  "gui.eden_ld.hub.events.starting": "починається",
+  "gui.eden_ld.hub.events.under_minute": "<1 хв",
+  "gui.eden_ld.hub.events.minutes": "%s хв",
+  "gui.eden_ld.hub.events.hours_minutes": "%s год %s хв",
+  "gui.eden_ld.hub.events.days_hours": "%s д %s год"
 }

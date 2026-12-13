@@ -269,6 +269,8 @@ public final class HubServer {
                     if (player.hasDisconnected()) {
                         return;
                     }
+                    // Other mods' events first (1.3.163): Home's cards read them.
+                    net.ledok.eden_ld.hub.events.HubEvents.send(player);
                     ServerPlayNetworking.send(player, new HubPayloads.HomeData(
                             group, prime, hasEconomy, balance, playtimeTicks, news,
                             shopPending, partyInvites, MinestarHook.social(), friendRequests,
