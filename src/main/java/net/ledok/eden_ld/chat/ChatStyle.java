@@ -237,6 +237,10 @@ public final class ChatStyle {
         }
         // Standard emojis (😂 👍🏽 🇺🇦, from keyboards or Discord) become one character each.
         String text = net.ledok.eden_ld.chat.emoji.UnicodeEmoji.toCharacters(typed);
+        if (EdenLD.CONFIG.chat.ukrainian_letters) {
+            // ы→і, ё→ї, э→є (1.3.167, LeDok): the line then shows Eden's (unsigned) text, as for an emoji.
+            text = UkrainianLetters.apply(text);
+        }
         TextColor base = LegacyText.color(LuckPermsCompat.metaString(sender, META_CHAT_COLOR));
         Style baseStyle = base == null ? Style.EMPTY : Style.EMPTY.withColor(base);
         MutableComponent out = Component.empty().withStyle(baseStyle);

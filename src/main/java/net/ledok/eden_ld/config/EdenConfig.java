@@ -239,6 +239,11 @@ public class EdenConfig {
          */
         public boolean color_tags = true;
         /**
+         * Russian-only letters typed in chat become their Ukrainian counterparts (1.3.167): ы→і, ё→ї, э→є (and
+         * capitals). Players' chat, DMs, staff chat and the hub chat panels; the Discord bridge gets what was typed.
+         */
+        public boolean ukrainian_letters = true;
+        /**
          * How a Discord line from Minestar's bridge starts (colors ignored) — Minestar's default
          * format is "&9[Discord] &b{author}&7: &f{content}". Players can hide those lines.
          */
