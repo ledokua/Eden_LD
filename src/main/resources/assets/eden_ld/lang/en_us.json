@@ -2936,5 +2936,9 @@
   "gui.eden_ld.hub.events.under_minute": "<1 min",
   "gui.eden_ld.hub.events.minutes": "%s min",
   "gui.eden_ld.hub.events.hours_minutes": "%s h %s min",
-  "gui.eden_ld.hub.events.days_hours": "%s d %s h"
+  "gui.eden_ld.hub.events.days_hours": "%s d %s h",
+  "mail.eden_ld.reward_test.title": "Test reward",
+  "mail.eden_ld.reward_test.body": "A test of reward mail, sent by %s.",
+  "message.eden_ld.mail.reward_test.off": "Reward mail is unavailable (Economy_LD missing or its database is down).",
+  "message.eden_ld.mail.reward_test.sent": "Reward mail to %s: id %s (-1 = not sent)."
 }

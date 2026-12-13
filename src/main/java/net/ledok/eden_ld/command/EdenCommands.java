@@ -186,6 +186,7 @@ public class EdenCommands {
                 .then(net.ledok.eden_ld.tutorial.TutorialCommand.node())
                 // Rental builds: a player's session, ending a stuck one, testing a loadout.
                 .then(net.ledok.eden_ld.rental.RentalCommand.node())
+                .then(net.ledok.eden_ld.hub.mail.MailTestCommand.node())
                 // A test click prompt (1.3.148), and clearing one's prompts.
                 .then(net.ledok.eden_ld.prompt.ClickPromptCommand.node())
                 // Ghost players (1.3.155): reproduce the bug on purpose, see where a player is registered, test players.

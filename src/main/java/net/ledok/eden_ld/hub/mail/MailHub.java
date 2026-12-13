@@ -151,6 +151,20 @@ public final class MailHub {
             Economy.reportMail(to, id, "mail.eden_ld.report.merged_title", "mail.eden_ld.report.body_merged", excerpt, "");
         }
     }
+    /** Whether mail can be sent now (Economy_LD loaded, its database running): {@code EdenMailApi.available}. */
+    public static boolean mailRunning() {
+        return LOADED && Economy.running();
+    }
+
+    /** {@code EdenMailApi.sendReward}: -1 when it can't be sent. */
+    public static java.util.concurrent.CompletableFuture<Long> sendReward(
+            net.ledok.eden_ld.api.hub.EdenMailApi.Reward reward) {
+        if (!mailRunning()) {
+            return java.util.concurrent.CompletableFuture.completedFuture(-1L);
+        }
+        return Economy.sendReward(reward);
+    }
+
     /** The only class touching Economy_LD types (besides {@link WardrobeMailExtra}, the extra handler). */
     /** The only class touching Economy_LD types. */
     static final class Economy {
@@ -170,6 +184,48 @@ public final class MailHub {
             net.ledok.economy_ld.mail.EconomyMail.send(draft).exceptionally(error -> {
                 EdenLD.LOGGER.error("[Reports] Couldn't mail report #{}'s answer.", id, error);
                 return null;
+            });
+        }
+
+        static boolean running() {
+            return net.ledok.economy_ld.manager.EconomyManager.getInstance().isRunning();
+        }
+
+        static java.util.concurrent.CompletableFuture<Long> sendReward(
+                net.ledok.eden_ld.api.hub.EdenMailApi.Reward reward) {
+            var content = net.ledok.economy_ld.mail.MailContent.translated(reward.titleKey(), reward.bodyKey(),
+                    reward.args());
+            List<net.ledok.economy_ld.mail.MailAttachment> items = new ArrayList<>();
+            for (ItemStack stack : reward.items()) {
+                items.add(net.ledok.economy_ld.mail.MailAttachment.of(stack));
+            }
+            // More items than one mail holds: as many mails as needed, the coins in the first.
+            int per = Math.max(1, net.ledok.economy_ld.mail.EconomyMail.maxItems());
+            int days = reward.expiryDays() > 0 ? reward.expiryDays()
+                    : net.ledok.economy_ld.mail.EconomyMail.systemExpiryDays();
+            java.util.concurrent.CompletableFuture<Long> chain = java.util.concurrent.CompletableFuture.completedFuture(-1L);
+            int parts = Math.max(1, (items.size() + per - 1) / per);
+            for (int part = 0; part < parts; part++) {
+                List<net.ledok.economy_ld.mail.MailAttachment> slice =
+                        items.subList(Math.min(items.size(), part * per), Math.min(items.size(), (part + 1) * per));
+                var builder = net.ledok.economy_ld.mail.MailDraft.builder(net.ledok.economy_ld.mail.MailKind.REWARD,
+                                content)
+                        .items(List.copyOf(slice))
+                        .expiresInDays(days)
+                        .to(reward.to())
+                        .audienceNote(reward.note());
+                if (!reward.sender().isEmpty()) {
+                    builder.sender(reward.sender(), null);
+                }
+                if (part == 0 && reward.coins() > 0) {
+                    builder.coins(reward.coins());
+                }
+                var draft = builder.build();
+                chain = chain.thenCompose(previous -> net.ledok.economy_ld.mail.EconomyMail.send(draft));
+            }
+            return chain.exceptionally(error -> {
+                EdenLD.LOGGER.error("[Mail] Couldn't send reward mail to {} ({}).", reward.to(), reward.note(), error);
+                return -1L;
             });
         }
 

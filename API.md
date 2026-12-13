@@ -400,6 +400,32 @@ EdenModerationSections.register(id, title, EdenModerationSections.GROUP_SERVER, 
   another section is picked or the window closes. `tick` every frame while shown. Exceptions are caught and logged.
 - `EdenModerationSections.open(id)` opens the window on your section (e.g. from your own chat line's button).
 
+## Reward mail (1.3.165+)
+
+`net.ledok.eden_ld.api.hub.EdenMailApi` (server thread): items and LC into a player's Eden mail (Mail tab), online or
+not. Stored by Economy_LD.
+
+```java
+if (EdenMailApi.available()) {
+    EdenMailApi.sendReward(new EdenMailApi.Reward(winner,
+            "Турніри",                                    // sender shown ("" = none)
+            "duels_ld.mail.place.title", "duels_ld.mail.place.body",
+            List.of("7", "1", "Bob"),                      // %s values for the keys
+            List.of(trophy, new ItemStack(Items.DIAMOND, 128)),
+            500,                                           // LC (0 = none)
+            0,                                             // expiry days (0 = server default for automatic mail)
+            "duels_ld:tournament t7 place 1"))             // note in the staff mail log
+        .thenAccept(id -> { if (id < 0) { /* not sent: fall back */ } });
+}
+```
+
+- Title and body are lang keys your mod ships; each reader's game translates them.
+- Kind REWARD (the reward icon and filter in the Mail tab). Counts may exceed a stack.
+- More items than the per-mail limit go out as several mails, with the coins in the first.
+- `-1` means not sent: no Economy_LD, database down, or nobody reached. The future completes off the server thread.
+- The Mail tab and its badge update for an online player. A chat line is yours to send.
+- Test: `/eden mail reward-test <player>` mails a copy of your held item and 10 LC.
+
 ## Minestar profiles
 
 Server side, and only meaningful when the Minestar platform mod is installed. Gate every access

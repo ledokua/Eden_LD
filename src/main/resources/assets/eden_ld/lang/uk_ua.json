@@ -2936,5 +2936,9 @@
   "gui.eden_ld.hub.events.under_minute": "<1 хв",
   "gui.eden_ld.hub.events.minutes": "%s хв",
   "gui.eden_ld.hub.events.hours_minutes": "%s год %s хв",
-  "gui.eden_ld.hub.events.days_hours": "%s д %s год"
+  "gui.eden_ld.hub.events.days_hours": "%s д %s год",
+  "mail.eden_ld.reward_test.title": "Тестова нагорода",
+  "mail.eden_ld.reward_test.body": "Перевірка листа з нагородою, надіслав %s.",
+  "message.eden_ld.mail.reward_test.off": "Листи з нагородами недоступні (немає Economy_LD або не працює його база).",
+  "message.eden_ld.mail.reward_test.sent": "Лист із нагородою для %s: id %s (-1 = не надіслано)."
 }
