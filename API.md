@@ -502,6 +502,16 @@ boolean isRentalItem(ItemStack stack)             // custom_data {eden_rental: <
   as soon as it spawns.
 - Staff: `/eden rental status|end <player>`, `/eden rental begin <player> <kit>` (testing).
 
+### Own gear as copies (1.3.164+)
+
+`EdenRentalApi.beginOwnCopy(ServerPlayer player, String session, boolean keepSkillTree)`: like `begin`, everything is
+stashed (and the tree put aside unless `keepSkillTree`); then the player gets copies of their own inventory, armor,
+offhand and Trinkets in the same slots, marked as the session's rental items. `end` removes the copies and gives the
+untouched originals back, so durability and used consumables don't count and a crash can't duplicate anything. Cursor
+and crafting-grid items stay stashed. For fresh copies each round: `end(player, Float.NaN)`, then `beginOwnCopy` with a
+new session id. Caveat: a container whose contents live outside the stack (a backpack's storage id) shares that storage
+with its original. Test: `/eden rental own-copy <player>`, then `/eden rental end <player>`.
+
 ### The rental picker (1.3.120+)
 
 One picker for every mod that lends rental builds (ranked Duels_LD, Arenas_LD runs). Presets are Kits_LD's hidden kits

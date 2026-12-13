@@ -276,6 +276,31 @@ public final class RentalStash {
     }
 
     /**
+     * Own gear as copies (1.3.164, Duels tournaments, LeDok's D3): {@link #begin} stashes everything, then the player
+     * gets copies of their own inventory, armor, offhand and Trinkets in the same slots, tagged as the session's rental
+     * items. {@link #end} takes the copies and gives the untouched originals back, so wear and used consumables don't
+     * count, and a crash can't duplicate anything. The cursor and the crafting grid stay in the stash (no copies).
+     */
+    public static boolean beginOwnCopy(ServerPlayer player, String session, boolean keepSkillTree) {
+        return begin(player, session, null, keepSkillTree, renter -> {
+            CompoundTag record = renter.getAttached(STASH);
+            if (record == null) {
+                throw new IllegalStateException("no stash record");
+            }
+            // Parsed again from the record: new stacks, the originals stay only in the stash.
+            renter.getInventory().load(record.getList("inventory", Tag.TAG_COMPOUND));
+            if (TRINKETS && record.contains("trinkets", Tag.TAG_LIST)) {
+                RentalTrinkets.giveBack(renter, record.getList("trinkets", Tag.TAG_COMPOUND), stack -> {
+                    if (!renter.getInventory().add(stack)) {
+                        EdenLD.LOGGER.warn("[Rental] {}: no slot for the copy of {}; left out.",
+                                renter.getGameProfile().getName(), stack);
+                    }
+                });
+            }
+        });
+    }
+
+    /**
      * Ends the player's rental: every rental item goes (inventory, armor, offhand, Trinkets, cursor, crafting grid,
      * inside shulker boxes and bundles), their own items and skill tree come back exactly, and anything else they got
      * meanwhile (loot from chests, rewards) is kept: into free slots, or dropped at their feet. False when they

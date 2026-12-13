@@ -217,6 +217,21 @@ public final class EdenRentalApi {
     }
 
     /**
+     * Own gear as copies (1.3.164+): stashes everything like {@code begin} (tree per {@code keepSkillTree}), then gives
+     * the player copies of their own inventory, armor, offhand and Trinkets in the same slots, marked as the session's
+     * rental items. {@link #end} removes the copies and gives the untouched originals back: durability and used
+     * consumables don't count, and a crash can't duplicate anything. Cursor and crafting-grid items stay stashed (no
+     * copies). For a fresh set each round: {@code end(player, Float.NaN)}, then this again with a new session id. A
+     * death keeps the copies as for any rental ({@link #reequip} puts them back as they were at the death). False
+     * (nothing changed) when the player already rents or is dead.
+     * <p>Caveat: items whose contents live outside the stack (a backpack's storage id) share that storage with their
+     * original, so what is taken out of such a container during the session stays taken.
+     */
+    public static boolean beginOwnCopy(ServerPlayer player, String session, boolean keepSkillTree) {
+        return RentalStash.beginOwnCopy(player, session, keepSkillTree);
+    }
+
+    /**
      * Ends the player's session: rental items removed, their own items (and a skill tree put aside) back; anything else they got
      * meanwhile is kept. False when they weren't renting.
      */

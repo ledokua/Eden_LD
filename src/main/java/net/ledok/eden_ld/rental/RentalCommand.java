@@ -18,7 +18,8 @@ import net.minecraft.server.level.ServerPlayer;
 
 /**
  * {@code /eden rental}: a player's rental session (status), ending it by hand (a stuck session), and starting one with
- * a kit (to test loadouts); {@code ban-test} opens the picker's ban step (1.3.159).
+ * a kit (to test loadouts); {@code ban-test} opens the picker's ban step (1.3.159); {@code own-copy} lends the player copies of
+ * their own gear (1.3.164).
  */
 public final class RentalCommand {
 
@@ -70,6 +71,21 @@ public final class RentalCommand {
                                     player.getDisplayName(), kit.toString()), true);
                             return 1;
                         }))))
+                // 1.3.164: own gear as copies (Duels tournaments); /eden rental end gives the originals back.
+                .then(Commands.literal("own-copy").then(Commands.argument("player", EntityArgument.player())
+                        .executes(context -> {
+                            ServerPlayer player = EntityArgument.getPlayer(context, "player");
+                            boolean begun = RentalStash.beginOwnCopy(player,
+                                    "test-copy-" + context.getSource().getTextName(), true);
+                            if (!begun) {
+                                context.getSource().sendFailure(Component.translatable(
+                                        "message.eden_ld.rental.not_begun", player.getDisplayName(), "own-copy"));
+                                return 0;
+                            }
+                            context.getSource().sendSuccess(() -> Component.translatable("message.eden_ld.rental.begun",
+                                    player.getDisplayName(), "own-copy"), true);
+                            return 1;
+                        })))
                 // 1.3.159: the picker's ban step, to see it (the result goes to the log and the command's source).
                 .then(Commands.literal("ban-test").then(Commands.argument("player", EntityArgument.player())
                         .then(Commands.argument("level", IntegerArgumentType.integer(0))
