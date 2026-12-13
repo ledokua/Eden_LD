@@ -710,26 +710,43 @@ public class EdenConfig {
          * (max stamina 100, regen 30/s, roll cost 25, exhaustion delay 2 s) and Combat Roll's distance (3 blocks);
          * {@code invulnerable_ticks} replaces Combat Roll's.
          */
-        public RollType roll_fast = new RollType(0, 0, 0, 0.5, 8);
-        public RollType roll_medium = new RollType(10, -8, 0.5, 0, 7);
-        public RollType roll_heavy = new RollType(20, -15, 1.0, -0.5, 6);
+        public RollType roll_fast = new RollType(0, 0, 0, -0.25, 8, 10, 4, 0.7);
+        public RollType roll_medium = new RollType(10, -8, 0.5, -0.5, 7, 13, 6, 0.7);
+        public RollType roll_heavy = new RollType(20, -15, 1.0, -0.75, 7, 14, 7, 0.8);
 
+        /**
+         * One dodge type's numbers. 1.3.166 (Remnant-style rolls): {@code gap_ticks} the least ticks from one roll to the
+         * next (0 = {@link #roll_gap_ticks}); {@code push_ticks} how many ticks Combat Roll's push is spread over (1 = its
+         * own single push), each tick's share {@code push_decay} times the one before, same total distance.
+         */
         public static class RollType {
             public double cost;
             public double regen;
             public double exhaustion_delay;
             public double distance;
             public int invulnerable_ticks;
+            public int gap_ticks = 0;
+            public int push_ticks = 1;
+            public double push_decay = 1.0;
 
             public RollType() {
             }
 
-            RollType(double cost, double regen, double exhaustionDelay, double distance, int invulnerableTicks) {
+            RollType(double cost, double regen, double exhaustionDelay, double distance, int invulnerableTicks,
+                     int gapTicks, int pushTicks, double pushDecay) {
                 this.cost = cost;
                 this.regen = regen;
                 this.exhaustion_delay = exhaustionDelay;
                 this.distance = distance;
                 this.invulnerable_ticks = invulnerableTicks;
+                this.gap_ticks = gapTicks;
+                this.push_ticks = pushTicks;
+                this.push_decay = pushDecay;
+            }
+
+            /** The least ticks between rolls of this type. */
+            public int gap(int fallback) {
+                return gap_ticks > 0 ? gap_ticks : fallback;
             }
         }
     }

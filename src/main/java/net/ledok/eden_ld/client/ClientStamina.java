@@ -21,6 +21,8 @@ public final class ClientStamina {
     private static int pauseTicks;
     private static long tick;
     private static long lastRoll = Long.MIN_VALUE / 2;
+    /** The server's dodge-type tuning (1.3.166), in {@code DodgeType} order; empty from an older server. */
+    private static java.util.List<Stamina.Tuning.Entry> tuning = java.util.List.of();
 
     private ClientStamina() {
     }
@@ -32,7 +34,13 @@ public final class ClientStamina {
             exhaustedTicks = payload.exhaustedTicks();
             pauseTicks = payload.pauseTicks();
         });
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> active = false);
+        ClientPlayNetworking.registerGlobalReceiver(Stamina.Tuning.TYPE, (payload, context) ->
+                tuning = java.util.List.copyOf(payload.entries()));
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            active = false;
+            tuning = java.util.List.of();
+            RollPush.clear();
+        });
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             tick++;
             Player player = client.player;
@@ -55,7 +63,24 @@ public final class ClientStamina {
 
     /** Whether a roll is allowed now: stamina above 0, not exhausted, the gap since the last roll over. */
     public static boolean canRoll() {
-        return value > 0 && exhaustedTicks <= 0 && tick - lastRoll >= EdenLD.CONFIG.combat.roll_gap_ticks;
+        return value > 0 && exhaustedTicks <= 0 && tick - lastRoll >= gapTicks();
+    }
+
+    /** The least ticks between rolls for the worn dodge type (the server's), else the client config's. */
+    private static int gapTicks() {
+        Stamina.Tuning.Entry entry = tuningNow();
+        return entry != null ? entry.gapTicks() : EdenLD.CONFIG.combat.roll_gap_ticks;
+    }
+
+    /** The server's tuning for the local player's worn dodge type; null from an older server. */
+    @org.jetbrains.annotations.Nullable
+    public static Stamina.Tuning.Entry tuningNow() {
+        Player player = Minecraft.getInstance().player;
+        if (player == null || tuning.isEmpty()) {
+            return null;
+        }
+        int index = Stamina.type(player).ordinal();
+        return index < tuning.size() ? tuning.get(index) : null;
     }
 
     /** The local player just rolled: pay for it now (the server confirms with its next update). */

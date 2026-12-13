@@ -128,6 +128,7 @@ public class EdenLDClient implements ClientModInitializer {
             net.ledok.eden_ld.client.theme.HubThemes.select(net.ledok.eden_ld.client.theme.HubTheme.PARCHMENT_ID);
         });
         net.ledok.eden_ld.client.ClientStamina.register();
+        net.ledok.eden_ld.client.RollPush.register();
         net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents.CLIENT_STARTED.register(client -> net.ledok.eden_ld.combat.Stealth.install());
         // The rental picker (ranked Duels, Arenas runs): a screen of its own, or a modal on a registered host.
         net.ledok.eden_ld.client.rental.RentalPickerClient.register();

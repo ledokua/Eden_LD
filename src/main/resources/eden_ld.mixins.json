@@ -128,6 +128,7 @@
     "compat.asteorbar.EntityBarStealthMixin",
     "compat.combatroll.RollHudMixin",
     "compat.combatroll.RollManagerStaminaMixin",
+    "compat.combatroll.RollPushMixin",
     "compat.provihealth.ProviHealthStealthMixin",
     "AbstractContainerScreenAccessor",
     "AudioChannelMixin",

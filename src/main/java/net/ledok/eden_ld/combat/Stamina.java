@@ -98,9 +98,15 @@ public final class Stamina {
 
     public static void initialize() {
         PayloadTypeRegistry.playS2C().register(Sync.TYPE, Sync.CODEC);
+        PayloadTypeRegistry.playS2C().register(Tuning.TYPE, Tuning.CODEC);
         if (!FabricLoader.getInstance().isModLoaded("combat_roll")) {
             return;
         }
+        // The dodge types' gap and push curve go to the client (1.3.166), which rolls on its own: on join and /reload.
+        net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.JOIN.register((handler, sender, server) ->
+                net.ledok.eden_ld.util.OnServerThread.later(server, () -> sendTuning(handler.getPlayer())));
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.END_DATA_PACK_RELOAD.register(
+                (server, resources, success) -> server.getPlayerList().getPlayers().forEach(Stamina::sendTuning));
         StaminaRolls.register();
         ServerTickEvents.END_SERVER_TICK.register(Stamina::tick);
         // Review finding 60: the respawned player is a new entity whose attributes only copied base values, while the
@@ -247,7 +253,8 @@ public final class Stamina {
         }
         EdenConfig.Combat config = EdenLD.CONFIG.combat;
         // A tick of slack for the client's timing.
-        if (state.value <= 0 || now < state.exhaustedUntil || now - state.lastRoll < config.roll_gap_ticks - 1) {
+        if (state.value <= 0 || now < state.exhaustedUntil
+                || now - state.lastRoll < numbers(state.type).gap(config.roll_gap_ticks) - 1) {
             sync(player, state, now, true);
             return 0;
         }
@@ -290,6 +297,54 @@ public final class Stamina {
                     buf.writeVarInt(p.pauseTicks);
                 },
                 buf -> new Sync(buf.readFloat(), buf.readVarInt(), buf.readVarInt()));
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    /** Sends the dodge types' tuning to a client that knows it (1.3.166). */
+    public static void sendTuning(ServerPlayer player) {
+        if (!net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.canSend(player, Tuning.TYPE)) {
+            return;
+        }
+        EdenConfig.Combat config = EdenLD.CONFIG.combat;
+        java.util.List<Tuning.Entry> entries = new java.util.ArrayList<>();
+        for (DodgeType type : DodgeType.values()) {
+            EdenConfig.Combat.RollType numbers = numbers(type);
+            entries.add(new Tuning.Entry(numbers.gap(config.roll_gap_ticks), Math.max(1, numbers.push_ticks),
+                    (float) numbers.push_decay));
+        }
+        net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(player, new Tuning(entries));
+    }
+
+    /**
+     * The dodge types' gap and push curve as the server has them (1.3.166), in {@link DodgeType} order: the client checks
+     * the gap and spreads Combat Roll's push with them. An older server never sends it (one push, the client's gap).
+     */
+    public record Tuning(java.util.List<Entry> entries) implements CustomPacketPayload {
+        public record Entry(int gapTicks, int pushTicks, float pushDecay) {
+        }
+
+        public static final Type<Tuning> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(EdenLD.MOD_ID, "roll_tuning"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, Tuning> CODEC = StreamCodec.of(
+                (buf, p) -> {
+                    buf.writeVarInt(p.entries.size());
+                    for (Entry e : p.entries) {
+                        buf.writeVarInt(e.gapTicks);
+                        buf.writeVarInt(e.pushTicks);
+                        buf.writeFloat(e.pushDecay);
+                    }
+                },
+                buf -> {
+                    int count = buf.readVarInt();
+                    java.util.List<Entry> entries = new java.util.ArrayList<>(count);
+                    for (int i = 0; i < count; i++) {
+                        entries.add(new Entry(buf.readVarInt(), buf.readVarInt(), buf.readFloat()));
+                    }
+                    return new Tuning(entries);
+                });
 
         @Override
         public Type<? extends CustomPacketPayload> type() {
