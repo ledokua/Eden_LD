@@ -1,6 +1,9 @@
 package net.ledok.eden_ld.compat.duels;
 
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.ledok.duels_ld.api.DuelsApi;
+import net.ledok.eden_ld.EdenLD;
 import net.ledok.eden_ld.api.hub.EdenPartyApi;
 import net.ledok.eden_ld.hub.HubPayloads;
 import net.minecraft.server.MinecraftServer;
@@ -32,6 +35,14 @@ final class DuelsIntegration {
      */
     private static final Map<UUID, Integer> IN_MATCH = new ConcurrentHashMap<>();
     private static final AtomicInteger MATCHES = new AtomicInteger();
+    /**
+     * How long a player may be away and still be in the same match: far past any reconnect window Duels_LD gives
+     * (battle.reconnectGraceSeconds, the wager fightReconnectSeconds, a tournament's reconnectSeconds; 60 s by
+     * default). A player back after longer than this has no running match any more.
+     */
+    private static final long STALE_AFTER_MILLIS = 30 * 60 * 1000L;
+    /** Players who left while in a match → when they left ({@link #IN_MATCH} keeps them: they may reconnect). */
+    private static final Map<UUID, Long> LEFT_AT = new ConcurrentHashMap<>();
     /** The running Duels_LD has the wager API (1.6.0+). */
     private static final boolean WAGERS = wagerApi();
 
@@ -51,6 +62,7 @@ final class DuelsIntegration {
             public void onMatchStart(DuelsApi.Mode mode, List<UUID> players) {
                 int match = MATCHES.incrementAndGet();
                 players.forEach(player -> IN_MATCH.put(player, match));
+                players.forEach(LEFT_AT::remove);
                 onMatchStart.accept(mode.ordinal(), players);
                 onChange.run();
             }
@@ -59,8 +71,38 @@ final class DuelsIntegration {
             public void onMatchEnd(DuelsApi.Mode mode, List<UUID> winners, List<UUID> losers, boolean draw) {
                 winners.forEach(IN_MATCH::remove);
                 losers.forEach(IN_MATCH::remove);
+                winners.forEach(LEFT_AT::remove);
+                losers.forEach(LEFT_AT::remove);
                 onChange.run();
             }
+        });
+
+        // Defense in depth (Eden audit H-1, 1.3.169): a match end Duels_LD never reports (before 1.17.1 no tournament
+        // series did) used to keep its players "in a match" until a restart. A disconnect keeps the entry, since Duels
+        // pauses the fight for a reconnect, but a player back after STALE_AFTER_MILLIS is out of it.
+        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
+            UUID uuid = handler.getPlayer().getUUID();
+            if (IN_MATCH.containsKey(uuid)) {
+                LEFT_AT.put(uuid, System.currentTimeMillis());
+            }
+        });
+        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
+            UUID uuid = handler.getPlayer().getUUID();
+            server.execute(() -> {
+                Long left = LEFT_AT.remove(uuid);
+                if (left != null && System.currentTimeMillis() - left > STALE_AFTER_MILLIS
+                        && IN_MATCH.remove(uuid) != null) {
+                    EdenLD.LOGGER.info("[Duels] {} was away {} min and is no longer counted as in a match.",
+                            handler.getPlayer().getGameProfile().getName(),
+                            (System.currentTimeMillis() - left) / 60_000L);
+                    onChange.run();
+                }
+            });
+        });
+        // The map is static: an integrated server's next world must not inherit it.
+        ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+            IN_MATCH.clear();
+            LEFT_AT.clear();
         });
     }
 
