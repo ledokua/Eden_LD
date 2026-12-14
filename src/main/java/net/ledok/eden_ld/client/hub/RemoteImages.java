@@ -4,7 +4,6 @@ import com.mojang.blaze3d.platform.NativeImage;
 import net.ledok.eden_ld.EdenLD;
 import net.ledok.eden_ld.chat.emoji.GifStrip;
 import net.ledok.eden_ld.client.chat.MediaLoader;
-import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.resources.ResourceLocation;
@@ -108,24 +107,28 @@ public final class RemoteImages {
         }
         int ticket = generation;
         image.location = ResourceLocation.fromNamespaceAndPath(EdenLD.MOD_ID, "remote/" + next++);
-        Util.backgroundExecutor().execute(() -> {
-            GifStrip.Frames decoded = null;
+        MediaLoader.executor().execute(() -> {
+            NativeImage converted = null;
             try {
-                decoded = MediaLoader.loadImage(url, 1, MAX_SIDE);
+                GifStrip.Frames decoded = MediaLoader.loadImage(url, 1, MAX_SIDE);
+                // Audit L-24: converted on the loader thread.
+                converted = decoded.images().isEmpty() ? null : MediaLoader.toNative(decoded.images().get(0));
             } catch (IOException | RuntimeException e) {
                 EdenLD.LOGGER.info("[Profile] Can't show {}: {}", url, e.toString());
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
-            GifStrip.Frames result = decoded;
+            NativeImage first = converted;
             Minecraft.getInstance().execute(() -> {
                 if (ticket != generation || !CACHE.containsValue(image)) {
+                    if (first != null) {
+                        first.close();
+                    }
                     return;
                 }
-                if (result == null || result.images().isEmpty()) {
+                if (first == null) {
                     image.status = Status.FAILED;
                 } else {
-                    NativeImage first = MediaLoader.toNative(result.images().get(0));
                     image.width = first.getWidth();
                     image.height = first.getHeight();
                     image.texture = new DynamicTexture(first);

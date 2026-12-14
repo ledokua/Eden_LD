@@ -41,13 +41,25 @@ public final class Hazards {
     /** The effect tick being dealt now ("poison", "bleed"), for damage reduction ({@link #tick()}). */
     private static final ThreadLocal<String> TICK = new ThreadLocal<>();
 
+    /**
+     * Damage type and dimension ids as config strings, built once each (audit L-22: {@code toString()} made a new
+     * string several times per hurt). Bounded by the registered damage types and dimensions.
+     */
+    private static final java.util.Map<ResourceLocation, String> IDS = new java.util.concurrent.ConcurrentHashMap<>();
+
     private Hazards() {
+    }
+
+    private static String id(ResourceLocation location) {
+        return IDS.computeIfAbsent(location, ResourceLocation::toString);
     }
 
     public static void initialize() {
         ServerLifecycleEvents.END_DATA_PACK_RELOAD.register((server, resources, success) -> {
             EdenLD.CONFIG.reloadHazards();
             EdenLD.CONFIG.reloadCombat();
+            // After the reload, so clients get the new roll gap and push values (audit M-11).
+            net.ledok.eden_ld.combat.Stamina.combatReloaded(server);
         });
     }
 
@@ -58,7 +70,7 @@ public final class Hazards {
             return amount;
         }
         ResourceKey<DamageType> type = source.typeHolder().unwrapKey().orElse(null);
-        EdenConfig.Hazards.Rule rule = type == null ? null : config.damage_types.get(type.location().toString());
+        EdenConfig.Hazards.Rule rule = type == null ? null : config.damage_types.get(id(type.location()));
         if (rule == null || vanillaHere(target, source)) {
             return amount;
         }
@@ -82,11 +94,11 @@ public final class Hazards {
         EdenConfig.Hazards config = EdenLD.CONFIG.hazards;
         EdenConfig.Hazards.VanillaIn vanilla = config.vanilla_in_dimensions;
         if (vanilla == null || vanilla.dimensions == null || vanilla.damage_types == null
-                || !vanilla.dimensions.contains(target.level().dimension().location().toString())) {
+                || !vanilla.dimensions.contains(id(target.level().dimension().location()))) {
             return false;
         }
         ResourceKey<DamageType> type = source.typeHolder().unwrapKey().orElse(null);
-        return type != null && vanilla.damage_types.contains(type.location().toString());
+        return type != null && vanilla.damage_types.contains(id(type.location()));
     }
 
     /**
@@ -106,7 +118,7 @@ public final class Hazards {
             return null;
         }
         ResourceKey<DamageType> type = source.typeHolder().unwrapKey().orElse(null);
-        return type == null ? null : config.damage_types.get(type.location().toString());
+        return type == null ? null : config.damage_types.get(id(type.location()));
     }
 
     /** A poison tick's damage (vanilla: 1); it never takes the last point of health. */

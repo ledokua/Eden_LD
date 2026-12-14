@@ -42,12 +42,12 @@ public abstract class PlayerRendererMixin {
             int packedLight, float partialTick) {
         // A guild tag the player chose to show goes first ("[TAG] Name").
         Component tag = net.ledok.eden_ld.client.hub.PlayerNames.guildTag(player.getUUID());
-        boolean tagged = !tag.getString().isEmpty();
+        boolean tagged = !eden_ld$blank(tag);
         Component shown = eden_ld$partymate(player) ? name.copy().withStyle(style -> style.withColor(ChatFormatting.AQUA))
                 : name;
         boolean pvp = ClientPvp.showsIcon(player.getUUID());
         Component icon = net.ledok.eden_ld.client.hub.PlayerNames.roleIcon(player.getUUID());
-        boolean iconed = !icon.getString().isEmpty();
+        boolean iconed = !eden_ld$blank(icon);
         if (!tagged && !pvp && !iconed) {
             return shown;
         }
@@ -63,6 +63,19 @@ public abstract class PlayerRendererMixin {
             line.append(PVP_ICON);
         }
         return line;
+    }
+
+    /**
+     * Whether the component shows nothing. Audit L-24: most players have no tag or icon ({@code Component.empty()}),
+     * answered without building the string every frame for every nameplate.
+     */
+    @Unique
+    private static boolean eden_ld$blank(Component component) {
+        if (component.getContents() == net.minecraft.network.chat.contents.PlainTextContents.EMPTY
+                && component.getSiblings().isEmpty()) {
+            return true;
+        }
+        return component.getString().isEmpty();
     }
 
     /** In the viewer's own party (never the viewer). */

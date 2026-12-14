@@ -365,13 +365,15 @@ Server, `EdenModerationApi` (server thread):
 EdenModerationApi.registerSection("duels_ld:tournaments", "duels_ld.tournament.admin");
 
 // A confirmed staff action into Eden's staff log (Moderation → Staff log, eden_ld_staff_audit/).
-EdenModerationApi.audit(server, staffOrNull, "tournament.start", targetUuidOrNull, "t1 r2s1: started by hand");
+EdenModerationApi.audit("duels_ld", server, staffOrNull, "tournament.start", targetUuidOrNull, "t1 r2s1: started by hand");
 ```
 
 - A staff member with a registered node sees the section; the node alone opens the window (the hub's Moderation tab
   appears). Your payload handlers still check rights themselves.
 - `audit`: `staff` null = the console. The part of `action` before the first dot is the Staff log's section filter;
   `tournament` is one (labelled Tournaments / Турніри). Other heads show as written but can't be picked in the filter.
+- Since 1.3.170 the action is stored as `<modid>:<action>` (the section filter reads the part after the namespace). The
+  old overload without the mod id still works but is deprecated: Eden then guesses the mod id from the calling class.
 
 Client, `net.ledok.eden_ld.api.client.EdenModerationSections` (client thread; needs VectorLib for the node type):
 
@@ -422,7 +424,9 @@ if (EdenMailApi.available()) {
 - Title and body are lang keys your mod ships; each reader's game translates them.
 - Kind REWARD (the reward icon and filter in the Mail tab). Counts may exceed a stack.
 - More items than the per-mail limit go out as several mails, with the coins in the first.
-- `-1` means not sent: no Economy_LD, database down, or nobody reached. The future completes off the server thread.
+- An id above 0 means every part arrived (the first mail's id). `-1` means nothing was sent: no Economy_LD, database
+  down, or nobody reached. `EdenMailApi.PARTIAL` (`-2`, since 1.3.170) means some parts arrived and a later one failed:
+  don't resend the whole reward. The future completes off the server thread.
 - The Mail tab and its badge update for an online player. A chat line is yours to send.
 - Test: `/eden mail reward-test <player>` mails a copy of your held item and 10 LC.
 
@@ -455,6 +459,11 @@ an empty Optional means the fetch has not landed (or failed); do not treat it as
 profile" during the first seconds after join. Friend `online()`/`playing()` values are a snapshot
 from that join-time fetch — stale within minutes; features that show live status must re-fetch
 the profile instead of trusting the cache.
+
+`minestar.json` `mode` (1.3.127) decides where friends and profiles come from: `auto` (the platform when the Minestar
+mod is installed, else this server), `platform` or `local` (this server only, even with the mod). `ProfileCache` holds
+platform profiles; in local mode `MinestarHook`'s calls below (`fetchProfile`, the friend calls) answer from this
+server's own records instead (`MinestarHook.platform()` / `local()` tell which).
 
 Friend data without the Minestar types (safe to call without the jar on your classpath —
 `MinestarHook` has no Minestar imports):
@@ -678,6 +687,11 @@ Other mods change stamina and rolls through these player attributes (all synced 
 - `eden_ld:roll_weight` (1.3.168+, base 1, 0–10): multiplies the armor weight that picks the dodge type (heavy piece
   3, medium 2, other 1; 10+ heavy, 7–9 medium, else fast). `add_multiplied_total −1` (×0) always gives the fast roll;
   the type follows within 0.5 s.
+
+The per-type numbers (cost, regen, exhaustion delay, distance, i-frames, gap and push spread) and the stamina switches
+are `combat.json` settings (`stamina_enabled`, `roll_gap_ticks`, `stamina_regen_pause_ticks`, `roll_fast`,
+`roll_medium`, `roll_heavy`), described in the README under Configuration → *Stamina and rolls*; they are re-read on
+`/reload` and sent to clients.
 
 ## Stability
 

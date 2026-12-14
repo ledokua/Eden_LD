@@ -96,8 +96,12 @@ public final class LookRules {
     }
 
     public static void initialize() {
-        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.LookRuleSave.TYPE,
-                (payload, context) -> context.server().execute(() -> save(context.player(), Kind.of(payload.theme()), payload.rule())));
+        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.LookRuleSave.TYPE, (payload, context) -> {
+            // Audit M-2: staff saves (checked in save) share the hub-request bucket, saying "slow down" when over it.
+            if (net.ledok.eden_ld.hub.HubRateLimit.HUB_REQUEST.allow(context.player())) {
+                context.server().execute(() -> save(context.player(), Kind.of(payload.theme()), payload.rule()));
+            }
+        });
         // Features review finding 11: buys are rate limited (each one is an economy call), shared with gifts.
         ServerPlayNetworking.registerGlobalReceiver(HubPayloads.LookBuy.TYPE,
                 (payload, context) -> context.server().execute(() -> {

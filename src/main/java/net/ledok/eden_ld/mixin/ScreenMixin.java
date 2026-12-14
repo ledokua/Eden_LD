@@ -14,9 +14,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
  * In chat (and the hub's party and guild chat), clicking a [GIF] or [Sticker] link opens Eden's
- * viewer instead of the "open link?" prompt. In the new chat look a line's [Local] tag switches
- * channel right here instead of running {@code /ch local} (ChatTabActions.answerIn). Xaero's Minimap [Add] on a shared
- * waypoint is a slash-less "command" ({@code xaero_waypoint_add:…}) that vanilla 1.21.1 refuses to run from a click;
+ * viewer instead of the "open link?" prompt (a host other than the known GIF sites asks first, audit M-14).
+ * In the new chat look a line's [Local] tag switches channel right here instead of running {@code /ch local}
+ * (ChatTabActions.answerIn). Xaero's Minimap [Add] on a shared waypoint is a slash-less "command" ({@code xaero_waypoint_add:…}) that vanilla 1.21.1 refuses to run from a click;
  * it goes to Xaero's send-chat hook instead, which adds the waypoint (and sends nothing).
  */
 @Mixin(Screen.class)
@@ -44,7 +44,12 @@ public abstract class ScreenMixin {
             return;
         }
         if (click.getAction() == ClickEvent.Action.OPEN_URL && ChatLinks.isViewable(click.getValue())) {
-            GifViewer.open(click.getValue());
+            // Audit M-14: known GIF hosts open at once; any other host asks first (loading it sends them our address).
+            if (ChatLinks.isTrustedMedia(click.getValue())) {
+                GifViewer.open(click.getValue());
+            } else {
+                GifViewer.confirmOpen((Screen) (Object) this, click.getValue());
+            }
             cir.setReturnValue(true);
         } else if (click.getAction() == ClickEvent.Action.RUN_COMMAND && (Object) this instanceof ChatScreen
                 && !Screen.hasShiftDown() && ChatTabActions.answerIn(click.getValue())) {

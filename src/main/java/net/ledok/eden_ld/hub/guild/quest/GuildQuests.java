@@ -76,8 +76,12 @@ public final class GuildQuests {
                 }
             }
         });
-        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.GuildQuestsRequest.TYPE,
-                (payload, context) -> send(context.player()));
+        // Audit M-2: a read-only request; the shared request bucket drops a flood silently.
+        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.GuildQuestsRequest.TYPE, (payload, context) -> {
+            if (net.ledok.eden_ld.hub.HubRateLimit.HUB_REQUEST.tryAcquire(context.player())) {
+                send(context.player());
+            }
+        });
     }
 
     public static void markDirty(Guild guild) {
@@ -325,7 +329,7 @@ public final class GuildQuests {
      * The members this finished quest may still pay: each player is paid each guild quest at most once per day (daily
      * quests) or week (weekly ones), and at most a full board's worth, whatever guild they are in. Without it, one
      * player founding a new guild (free) got a fresh board each time and farmed its rewards without limit (review
-     * finding 3, 1.3.130). Counts them as paid.
+     * finding 3, 1.3.130). Doesn't count them as paid: {@link #markPaid} does (audit L-13).
      */
     private static List<UUID> payable(MinecraftServer server, Guild guild, GuildQuestDefinition quest) {
         boolean daily = quest.period() == GuildQuestDefinition.Period.DAILY;
@@ -347,14 +351,36 @@ public final class GuildQuests {
                 continue;
             }
             payable.add(member);
-            ids.add(net.minecraft.nbt.StringTag.valueOf(id));
+        }
+        return payable;
+    }
+
+    /**
+     * Counts {@code members} as paid for this quest in the period {@code current} (the day or week it was finished in,
+     * so a mail answered after a reset still lands in the right period). Audit L-13: with item rewards this runs only
+     * once the member mail is stored; before, members were marked paid first and a failed mail lost their items.
+     */
+    private static void markPaid(MinecraftServer server, GuildQuestDefinition quest, long current, List<UUID> members) {
+        boolean daily = quest.period() == GuildQuestDefinition.Period.DAILY;
+        String periodKey = daily ? "day" : "week";
+        String listKey = daily ? "daily" : "weekly";
+        String id = quest.id().toString();
+        net.ledok.eden_ld.hub.HubData data = net.ledok.eden_ld.hub.HubData.get(server);
+        for (UUID member : members) {
             CompoundTag tag = data.player(member);
             CompoundTag write = tag.getCompound(PAID);
+            ListTag ids = write.getLong(periodKey) == current ? write.getList(listKey, Tag.TAG_STRING) : new ListTag();
+            boolean already = false;
+            for (int i = 0; i < ids.size(); i++) {
+                already |= ids.getString(i).equals(id);
+            }
+            if (!already) {
+                ids.add(net.minecraft.nbt.StringTag.valueOf(id));
+            }
             write.putLong(periodKey, current);
             write.put(listKey, ids);
             tag.put(PAID, write);
         }
-        return payable;
     }
 
     /** A finished quest: XP, bank LC, member mail, and the news to whoever is online. */
@@ -388,9 +414,24 @@ public final class GuildQuests {
             }
             GuildBankServer.pushToViewers(server, guild);
         }
+        long period = quest.period() == GuildQuestDefinition.Period.DAILY ? DailyQuests.today() : thisWeek();
         if (!rewards.items().isEmpty() && MailHub.LOADED) {
             long expiresAt = (System.currentTimeMillis() + millisUntilReset(quest.period())) / 1000L;
-            Economy.mail(guild, quest.period(), rewards.items(), expiresAt, payable);
+            // Audit L-13: paid once the mail is stored. A failed mail leaves them unpaid for this quest (they may be
+            // paid for it again this period) and logs who missed the items, for staff to resend.
+            String guildName = guild.name;
+            Economy.mail(guild, quest.period(), rewards.items(), expiresAt, payable, sent ->
+                    net.ledok.eden_ld.util.OnServerThread.run(server, () -> {
+                        if (sent) {
+                            markPaid(server, quest, period, payable);
+                        } else {
+                            EdenLD.LOGGER.error("[Guild quests] {}'s reward mail for {} failed; these members didn't "
+                                    + "get its items ({}), staff, resend them: {}", guildName, quest.id(),
+                                    rewards.items(), payable);
+                        }
+                    }));
+        } else {
+            markPaid(server, quest, period, payable);
         }
         for (UUID member : guild.members.keySet()) {
             ServerPlayer online = server.getPlayerList().getPlayer(member);
@@ -534,8 +575,9 @@ public final class GuildQuests {
 
     /** The only class touching Economy_LD types. */
     private static final class Economy {
+        /** {@code onResult(true)} once the mail is stored, {@code false} when it failed or reached nobody; any thread. */
         static void mail(Guild guild, GuildQuestDefinition.Period period, List<ItemStack> items, long expiresAt,
-                         List<UUID> to) {
+                         List<UUID> to, java.util.function.Consumer<Boolean> onResult) {
             String kind = period == GuildQuestDefinition.Period.DAILY ? "daily" : "weekly";
             var builder = net.ledok.economy_ld.mail.MailDraft.builder(net.ledok.economy_ld.mail.MailKind.REWARD,
                             net.ledok.economy_ld.mail.MailContent.translated("mail.eden_ld.guild_quest." + kind + ".title",
@@ -547,9 +589,20 @@ public final class GuildQuests {
             for (ItemStack stack : items) {
                 builder.item(new net.ledok.economy_ld.mail.MailAttachment(stack.copyWithCount(1), stack.getCount()));
             }
-            net.ledok.economy_ld.mail.EconomyMail.send(builder.build()).exceptionally(error -> {
-                EdenLD.LOGGER.error("[Guild quests] Couldn't mail rewards to {}.", guild.name, error);
-                return null;
+            String name = guild.name;
+            java.util.concurrent.CompletableFuture<Long> sent;
+            try {
+                sent = net.ledok.economy_ld.mail.EconomyMail.send(builder.build());
+            } catch (RuntimeException e) {
+                EdenLD.LOGGER.error("[Guild quests] Couldn't mail rewards to {}.", name, e);
+                onResult.accept(false);
+                return;
+            }
+            sent.whenComplete((id, error) -> {
+                if (error != null) {
+                    EdenLD.LOGGER.error("[Guild quests] Couldn't mail rewards to {}.", name, error);
+                }
+                onResult.accept(error == null && id != null && id >= 0);
             });
         }
     }

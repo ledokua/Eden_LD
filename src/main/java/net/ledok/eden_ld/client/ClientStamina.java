@@ -39,9 +39,15 @@ public final class ClientStamina {
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             active = false;
             tuning = java.util.List.of();
+            lastRoll = Long.MIN_VALUE / 2;
             RollPush.clear();
         });
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            // Audit L-23: a paused singleplayer game stops the server's tick count too; counting on here would let the
+            // client think the roll gap is over when the server doesn't, and regenerate stamina the server doesn't.
+            if (client.isPaused()) {
+                return;
+            }
             tick++;
             Player player = client.player;
             if (!active || player == null) {
@@ -61,7 +67,11 @@ public final class ClientStamina {
         return active;
     }
 
-    /** Whether a roll is allowed now: stamina above 0, not exhausted, the gap since the last roll over. */
+    /**
+     * Whether a roll is allowed now: stamina above 0, not exhausted, the gap since the last roll over. The client asks
+     * for the full gap on its own tick count; the server allows a few ticks less on its count (audit L-23), so a roll
+     * the client lets through isn't refused for timing when the two counts drift by a tick or two.
+     */
     public static boolean canRoll() {
         return value > 0 && exhaustedTicks <= 0 && tick - lastRoll >= gapTicks();
     }

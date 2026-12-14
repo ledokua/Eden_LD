@@ -42,8 +42,12 @@ public final class NewsBoard extends SavedData {
     }
 
     public static void initialize() {
-        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.NewsSave.TYPE,
-                (payload, context) -> context.server().execute(() -> save(context.player(), payload)));
+        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.NewsSave.TYPE, (payload, context) -> {
+            // Audit M-2: staff saves (checked in save) share the hub-request bucket, saying "slow down" when over it.
+            if (net.ledok.eden_ld.hub.HubRateLimit.HUB_REQUEST.allow(context.player())) {
+                context.server().execute(() -> save(context.player(), payload));
+            }
+        });
     }
 
     /** As staff edit it (raw, placeholders unfilled). */

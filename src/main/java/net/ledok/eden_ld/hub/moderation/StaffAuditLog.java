@@ -370,8 +370,12 @@ public final class StaffAuditLog {
         if (isView(action)) {
             return "view";
         }
-        int dot = action.indexOf('.');
-        String head = dot < 0 ? action : action.substring(0, dot);
+        // Other mods' actions come namespaced (audit L-9, EdenModerationApi.audit): "duels_ld:tournament.start" is in
+        // the tournament section, but stays distinct from Eden's own actions in the log and in reportId.
+        int colon = action.indexOf(':');
+        String local = colon < 0 ? action : action.substring(colon + 1);
+        int dot = local.indexOf('.');
+        String head = dot < 0 ? local : local.substring(0, dot);
         return switch (head) {
             case "unlock", "lock" -> "unlocks";
             default -> head;
@@ -423,7 +427,14 @@ public final class StaffAuditLog {
             if (!Files.isRegularFile(file)) {
                 continue;
             }
-            try (java.io.BufferedReader in = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+            // A replacing decoder (audit L-17): Files.newBufferedReader is strict and throws MalformedInputException
+            // on one torn multibyte character (a crash mid-append), which made the whole month unreadable. Replaced,
+            // that line reads with U+FFFD in place, or is skipped like any other broken line when it no longer parses.
+            java.nio.charset.CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPLACE)
+                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPLACE);
+            try (java.io.BufferedReader in = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(Files.newInputStream(file), decoder))) {
                 String line;
                 while ((line = in.readLine()) != null) {
                     Entry entry = parse(line);

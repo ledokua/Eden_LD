@@ -39,13 +39,26 @@ public final class DiscordNames {
     private static final long LIST_RETRY_MILLIS = 60_000L;
     private static final int MAX_MEMBERS_PER_LINE = 5;
 
+    /**
+     * Audit L-20: the name caches are bounded — an entry is asked for again after {@link #NAME_TTL_MILLIS}, and a cache
+     * past {@link #MAX_NAMES} drops expired entries, then its oldest half (any Discord line can name new ids).
+     */
+    private static final long NAME_TTL_MILLIS = 6 * 60 * 60_000L;
+    private static final int MAX_NAMES = 2000;
+
+    /** A cached name ("" while unknown) and when it was put. */
+    private record Named(String name, long at) {
+    }
+
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
-    private static final Map<String, String> CHANNELS = new ConcurrentHashMap<>();
-    private static final Map<String, String> ROLES = new ConcurrentHashMap<>();
-    /** Member display names; "" while unknown (asked once per server run). */
-    private static final Map<String, String> MEMBERS = new ConcurrentHashMap<>();
+    private static final Map<String, Named> CHANNELS = new ConcurrentHashMap<>();
+    private static final Map<String, Named> ROLES = new ConcurrentHashMap<>();
+    /** Member display names; "" while unknown (asked again after {@link #NAME_TTL_MILLIS}). */
+    private static final Map<String, Named> MEMBERS = new ConcurrentHashMap<>();
     private static volatile long listsReadAt;
-    private static volatile boolean listsLoading;
+    /** Audit L-20: claimed with compareAndSet, so two lines can't both start reading the lists. */
+    private static final java.util.concurrent.atomic.AtomicBoolean LISTS_LOADING =
+            new java.util.concurrent.atomic.AtomicBoolean();
 
     private DiscordNames() {
     }
@@ -66,8 +79,28 @@ public final class DiscordNames {
     /** The channel's name, if known. */
     @Nullable
     public static String channel(String id) {
-        String name = CHANNELS.get(id);
-        return name == null || name.isEmpty() ? null : name;
+        Named named = CHANNELS.get(id);
+        return named == null || named.name().isEmpty() ? null : named.name();
+    }
+
+    /** Whether the cache has the id (known or being asked for) and it hasn't expired. */
+    private static boolean cached(Map<String, Named> names, String id) {
+        Named named = names.get(id);
+        return named != null && System.currentTimeMillis() - named.at() < NAME_TTL_MILLIS;
+    }
+
+    /** Puts a name, keeping the cache within {@link #MAX_NAMES} (audit L-20). */
+    private static void put(Map<String, Named> names, String id, String name) {
+        long now = System.currentTimeMillis();
+        if (names.size() >= MAX_NAMES && !names.containsKey(id)) {
+            names.values().removeIf(named -> now - named.at() >= NAME_TTL_MILLIS);
+            if (names.size() >= MAX_NAMES) {
+                List<Map.Entry<String, Named>> entries = new ArrayList<>(names.entrySet());
+                entries.sort(java.util.Comparator.comparingLong(entry -> entry.getValue().at()));
+                entries.subList(0, entries.size() / 2).forEach(entry -> names.remove(entry.getKey()));
+            }
+        }
+        names.put(id, new Named(name, now));
     }
 
     /** Whether the link is a channel of this Discord server. */
@@ -92,14 +125,14 @@ public final class DiscordNames {
         while (matcher.find()) {
             String kind = matcher.group(1);
             String id = matcher.group(2);
-            if (kind.equals("#") && !CHANNELS.containsKey(id)) {
+            if (kind.equals("#") && !cached(CHANNELS, id)) {
                 // Threads and forum posts aren't in the channel list: asked for one by one.
                 if (channels.size() < MAX_MEMBERS_PER_LINE && !channels.contains(id)) {
                     channels.add(id);
                 }
-            } else if (kind.equals("@&") && !ROLES.containsKey(id)) {
+            } else if (kind.equals("@&") && !cached(ROLES, id)) {
                 listsStale |= now - listsReadAt >= LIST_RETRY_MILLIS;
-            } else if (kind.startsWith("@") && !kind.equals("@&") && !MEMBERS.containsKey(id)
+            } else if (kind.startsWith("@") && !kind.equals("@&") && !cached(MEMBERS, id)
                     && members.size() < MAX_MEMBERS_PER_LINE && !members.contains(id)) {
                 members.add(id);
             }
@@ -108,20 +141,20 @@ public final class DiscordNames {
         Matcher links = CHANNEL_LINK.matcher(line);
         while (links.find()) {
             String id = links.group(2);
-            if (ownGuild(links.group(1)) && !CHANNELS.containsKey(id) && channels.size() < MAX_MEMBERS_PER_LINE
+            if (ownGuild(links.group(1)) && !cached(CHANNELS, id) && channels.size() < MAX_MEMBERS_PER_LINE
                     && !channels.contains(id)) {
                 channels.add(id);
             }
         }
         for (String channel : channels) {
-            CHANNELS.put(channel, "");
+            put(CHANNELS, channel, name(CHANNELS, channel, ""));
             waits.add(CompletableFuture.runAsync(() -> readChannel(channel)));
         }
-        if (listsStale && !listsLoading) {
+        if (listsStale) {
             waits.add(readLists());
         }
         for (String member : members) {
-            MEMBERS.put(member, "");
+            put(MEMBERS, member, name(MEMBERS, member, ""));
             waits.add(CompletableFuture.runAsync(() -> readMember(member)));
         }
         if (waits.isEmpty()) {
@@ -154,9 +187,9 @@ public final class DiscordNames {
         return out.toString();
     }
 
-    private static String name(Map<String, String> names, String id, String fallback) {
-        String name = names.get(id);
-        return name == null || name.isEmpty() ? fallback : name;
+    private static String name(Map<String, Named> names, String id, String fallback) {
+        Named named = names.get(id);
+        return named == null || named.name().isEmpty() ? fallback : named.name();
     }
 
     /** Server start: the channel and role lists, so the first lines already read well. */
@@ -167,24 +200,26 @@ public final class DiscordNames {
     }
 
     private static CompletableFuture<Void> readLists() {
-        listsLoading = true;
+        if (!LISTS_LOADING.compareAndSet(false, true)) {
+            return CompletableFuture.completedFuture(null);
+        }
         listsReadAt = System.currentTimeMillis();
         return CompletableFuture.runAsync(() -> {
             try {
                 JsonArray channels = get(API + guild() + "/channels").getAsJsonArray();
                 for (JsonElement element : channels) {
                     JsonObject channel = element.getAsJsonObject();
-                    CHANNELS.put(channel.get("id").getAsString(), channel.get("name").getAsString());
+                    put(CHANNELS, channel.get("id").getAsString(), channel.get("name").getAsString());
                 }
                 JsonArray roles = get(API + guild() + "/roles").getAsJsonArray();
                 for (JsonElement element : roles) {
                     JsonObject role = element.getAsJsonObject();
-                    ROLES.put(role.get("id").getAsString(), role.get("name").getAsString());
+                    put(ROLES, role.get("id").getAsString(), role.get("name").getAsString());
                 }
             } catch (Exception e) {
                 EdenLD.LOGGER.warn("[Chat] Couldn't read Discord's channel and role names: {}", e.getMessage());
             } finally {
-                listsLoading = false;
+                LISTS_LOADING.set(false);
             }
         });
     }
@@ -194,7 +229,7 @@ public final class DiscordNames {
         try {
             String name = text(get("https://discord.com/api/v10/channels/" + id).getAsJsonObject(), "name");
             if (name != null) {
-                CHANNELS.put(id, name);
+                put(CHANNELS, id, name);
             }
         } catch (Exception e) {
             // Not visible to the bot, or deleted: "#channel".
@@ -213,7 +248,7 @@ public final class DiscordNames {
                 name = text(user, "username");
             }
             if (name != null) {
-                MEMBERS.put(id, name);
+                put(MEMBERS, id, name);
             }
         } catch (Exception e) {
             // Left as "@user" (someone who left the server, or Discord didn't answer); not asked again this run.

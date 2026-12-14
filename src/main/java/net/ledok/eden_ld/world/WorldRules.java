@@ -24,7 +24,6 @@ import net.minecraft.world.Difficulty;
 import net.minecraft.world.level.GameRules;
 import org.jetbrains.annotations.Nullable;
 
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
@@ -446,23 +445,29 @@ public final class WorldRules {
         }
     }
 
+    /**
+     * Reads the file into a new object and only then swaps it in (audit M-7): a typo followed by {@code /reload} used to
+     * reset every dimension to the server's settings (spawn's PvP-off protection gone) until the next good read; now
+     * the rules read last stay in force. An empty file is an error too (a truncated write), not "no settings".
+     */
     private static void load() {
-        broken = false;
-        file = new JsonObject();
         if (!Files.isRegularFile(FILE)) {
+            file = new JsonObject();
+            broken = false;
             return;
         }
         try {
-            JsonElement read = JsonParser.parseString(Files.readString(FILE, StandardCharsets.UTF_8));
-            if (read instanceof JsonObject object) {
-                file = object;
-            } else if (!read.isJsonNull()) {
+            JsonElement read = JsonParser.parseString(net.ledok.eden_ld.config.ConfigFiles.readNonBlank(FILE));
+            if (!(read instanceof JsonObject object)) {
                 throw new IllegalStateException("not a JSON object");
             }
+            file = object;
+            broken = false;
         } catch (Exception e) {
             broken = true;
-            EdenLD.LOGGER.error("[World] Can't read {}: dimensions follow the server's settings, and changes "
-                    + "aren't saved until it's fixed and read again (/reload).", FILE, e);
+            EdenLD.LOGGER.error("[World] Can't read {}: dimensions keep the settings read before ({} dimension(s); "
+                    + "none at a start), and changes aren't saved until it's fixed and read again (/reload).", FILE,
+                    file.size(), e);
         }
     }
 
@@ -471,8 +476,8 @@ public final class WorldRules {
             return;
         }
         try {
-            Files.createDirectories(FILE.getParent());
-            Files.writeString(FILE, GSON.toJson(file) + "\n", StandardCharsets.UTF_8);
+            // Whole or not at all (audit M-7): a crash mid-write left an empty or cut file, read as "no settings".
+            net.ledok.eden_ld.config.ConfigFiles.write(FILE, GSON.toJson(file) + "\n");
         } catch (Exception e) {
             EdenLD.LOGGER.error("[World] Couldn't save {}; the change holds until the server stops.", FILE, e);
         }

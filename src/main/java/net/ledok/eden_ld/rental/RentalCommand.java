@@ -51,6 +51,11 @@ public final class RentalCommand {
                             // Review finding 5: on a dead player, end gives everything back at the respawn.
                             boolean dead = !player.isAlive() && RentalStash.record(player) != null;
                             boolean ended = RentalStash.end(player);
+                            if (ended) {
+                                // Audit L-7: as the Moderation page's end button.
+                                net.ledok.eden_ld.hub.moderation.StaffAudit.record(context.getSource(), "rental.end",
+                                        player.getUUID(), "/eden rental end");
+                            }
                             context.getSource().sendSuccess(() -> Component.translatable(!ended
                                     ? "message.eden_ld.rental.none" : dead
                                     ? "message.eden_ld.rental.ended_on_respawn" : "message.eden_ld.rental.ended",
@@ -67,6 +72,9 @@ public final class RentalCommand {
                                         player.getDisplayName(), kit.toString()));
                                 return 0;
                             }
+                            // Audit L-7: hands out a kit's items (taken back at the end, but real while it runs).
+                            net.ledok.eden_ld.hub.moderation.StaffAudit.record(context.getSource(), "rental.begin",
+                                    player.getUUID(), kit.toString());
                             context.getSource().sendSuccess(() -> Component.translatable("message.eden_ld.rental.begun",
                                     player.getDisplayName(), kit.toString()), true);
                             return 1;
@@ -82,6 +90,8 @@ public final class RentalCommand {
                                         "message.eden_ld.rental.not_begun", player.getDisplayName(), "own-copy"));
                                 return 0;
                             }
+                            net.ledok.eden_ld.hub.moderation.StaffAudit.record(context.getSource(), "rental.own_copy",
+                                    player.getUUID(), "/eden rental own-copy");
                             context.getSource().sendSuccess(() -> Component.translatable("message.eden_ld.rental.begun",
                                     player.getDisplayName(), "own-copy"), true);
                             return 1;

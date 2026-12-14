@@ -62,6 +62,11 @@ public final class DirectMessages {
      * top of the chat's own rate limit.
      */
     private static final long RENAME_COOLDOWN_MS = 2_000;
+    /**
+     * Audit L-18: DMs a player opened that nobody wrote in yet, at most (each made a conversation in the target's list
+     * without their consent; now the target doesn't see one before its first line, and this bounds the store).
+     */
+    private static final int MAX_EMPTY_DMS = 5;
     /** When each online player last opened a DM and renamed a group ({@link Util#getMillis}; server thread). */
     private static final Map<UUID, Long> LAST_OPEN = new HashMap<>();
     private static final Map<UUID, Long> LAST_RENAME = new HashMap<>();
@@ -118,9 +123,31 @@ public final class DirectMessages {
             return;
         }
         for (Conversation conv : store.of(id)) {
+            if (hiddenFrom(conv, id)) {
+                continue;
+            }
             ServerPlayNetworking.send(player, data(server, conv, id, false, true));
             known.add(conv.id);
         }
+    }
+
+    /**
+     * Audit L-18: a DM nobody wrote in yet shows only to the player who opened it; the other one gets it with its
+     * first line ({@link #deliver} sends a conversation the client doesn't know whole).
+     */
+    private static boolean hiddenFrom(Conversation conv, UUID viewer) {
+        return !conv.group && conv.lines.isEmpty() && !conv.owner.equals(viewer);
+    }
+
+    /** How many DMs {@code player} opened that nobody wrote in yet (audit L-18). */
+    private static int emptyDmsOf(ConversationStore store, UUID player) {
+        int empty = 0;
+        for (Conversation conv : store.of(player)) {
+            if (!conv.group && conv.lines.isEmpty() && conv.owner.equals(player)) {
+                empty++;
+            }
+        }
+        return empty;
     }
 
     // ---------------------------------------------------------------- what clients get
@@ -300,6 +327,11 @@ public final class DirectMessages {
             return;
         }
         boolean created = conv == null;
+        if (created && emptyDmsOf(store, player.getUUID()) >= MAX_EMPTY_DMS) {
+            error(player, Component.translatableWithFallback("message.eden_ld.dm.too_many_empty",
+                    "You have %s conversations nobody wrote in yet: write in one of them first.", MAX_EMPTY_DMS));
+            return;
+        }
         if (created) {
             conv = newDm(store, player, target, targetName);
         }

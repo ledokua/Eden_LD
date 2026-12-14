@@ -41,6 +41,10 @@ public final class BusyBlockedCommands {
         CommandNode<CommandSourceStack> root = server.getCommands().getDispatcher().getRoot();
         int blocked = 0;
         for (String name : EdenLD.CONFIG.commands.busy_blocked) {
+            // Audit M-13: a trailing comma in the list is a null; blanks name no command.
+            if (name == null || name.isBlank()) {
+                continue;
+            }
             String literal = name.startsWith("/") ? name.substring(1) : name;
             CommandNode<CommandSourceStack> node = root.getChild(literal);
             if (node == null) {

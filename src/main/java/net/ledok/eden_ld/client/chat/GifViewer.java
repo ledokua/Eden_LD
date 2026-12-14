@@ -2,21 +2,21 @@ package net.ledok.eden_ld.client.chat;
 
 import com.mojang.blaze3d.platform.NativeImage;
 import net.ledok.eden_ld.EdenLD;
+import net.ledok.eden_ld.chat.ChatLinks;
 import net.ledok.eden_ld.chat.emoji.GifStrip;
 import net.minecraft.Util;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.ConfirmLinkScreen;
+import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 
-import java.awt.image.BufferedImage;
 import java.io.IOException;
-import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -71,15 +71,20 @@ public final class GifViewer {
     public static void open(String link) {
         close();
         url = link;
-        sticker = net.ledok.eden_ld.chat.ChatLinks.isSticker(link);
+        sticker = ChatLinks.isSticker(link);
         status = Status.LOADING;
         int ticket = ++generation;
         MediaLoader.Ticket download = new MediaLoader.Ticket();
         loading = download;
-        Util.backgroundExecutor().execute(() -> {
+        MediaLoader.executor().execute(() -> {
             GifStrip.Frames decoded = null;
+            List<NativeImage> converted = null;
             try {
                 decoded = MediaLoader.load(link, MAX_FRAMES, MAX_SIDE, download);
+                if (!download.cancelled() && !decoded.images().isEmpty()) {
+                    // Audit L-24: up to MAX_FRAMES frames converted here, not on the render thread.
+                    converted = MediaLoader.toNatives(decoded);
+                }
             } catch (IOException | RuntimeException e) {
                 if (!download.cancelled()) {
                     EdenLD.LOGGER.info("[GIF] Can't preview {}: {}", link, e.toString());
@@ -88,14 +93,34 @@ public final class GifViewer {
                 Thread.currentThread().interrupt();
             } finally {
                 // Whatever happened (an Error included), the viewer leaves "Loading…" (review finding 63).
-                GifStrip.Frames result = decoded;
+                List<Integer> frameDelays = decoded == null ? List.of() : decoded.delays();
+                List<NativeImage> result = converted;
                 Minecraft.getInstance().execute(() -> {
                     if (ticket == generation) {
-                        ready(result);
+                        ready(result, frameDelays);
+                    } else if (result != null) {
+                        result.forEach(NativeImage::close);
                     }
                 });
             }
         });
+    }
+
+    /**
+     * Audit M-14: a GIF link whose host isn't one of the known GIF sites ({@link ChatLinks#isTrustedMedia}) asks first,
+     * like vanilla's open-link prompt: loading it sends the player's address to that host. {@code parent} comes back
+     * either way.
+     */
+    public static void confirmOpen(Screen parent, String link) {
+        Minecraft minecraft = Minecraft.getInstance();
+        String host = ChatLinks.hostOf(link);
+        minecraft.setScreen(new ConfirmScreen(yes -> {
+            minecraft.setScreen(parent);
+            if (yes) {
+                open(link);
+            }
+        }, Component.translatable("chat.eden_ld.gif.confirm.title"),
+                Component.translatable("chat.eden_ld.gif.confirm.message", host == null ? "?" : host, link)));
     }
 
     /** Closes the viewer and frees its images. */
@@ -118,18 +143,14 @@ public final class GifViewer {
 
     // ---------------------------------------------------------------- render thread
 
-    private static void ready(@Nullable GifStrip.Frames decoded) {
+    private static void ready(@Nullable List<NativeImage> images, List<Integer> frameDelays) {
         loading = null;
-        if (decoded == null || decoded.images().isEmpty()) {
+        if (images == null || images.isEmpty()) {
             status = Status.FAILED;
             return;
         }
-        List<NativeImage> images = new ArrayList<>();
-        for (BufferedImage frame : decoded.images()) {
-            images.add(MediaLoader.toNative(frame));
-        }
         frames = images;
-        delays = decoded.delays();
+        delays = frameDelays;
         loop = Math.max(1, delays.stream().mapToInt(Integer::intValue).sum());
         started = Util.getMillis();
         NativeImage first = images.get(0);

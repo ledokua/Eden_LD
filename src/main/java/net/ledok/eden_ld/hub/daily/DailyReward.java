@@ -50,7 +50,7 @@ public record DailyReward(List<ItemStack> items, int xp, long lc, List<String> c
         if (xp > 0) {
             player.giveExperiencePoints(xp);
         }
-        EconomyCompat.give(player, lc);
+        giveLc(player, lc);
         MinecraftServer server = player.getServer();
         if (server != null) {
             for (String command : commands) {
@@ -63,5 +63,41 @@ public record DailyReward(List<ItemStack> items, int xp, long lc, List<String> c
                 }
             }
         }
+    }
+
+    /**
+     * Audit L-4: the LC used to be fire-and-forget, so a failed Economy_LD give left the slot claimed and the LC only
+     * in the log. Now a failed give mails the coins instead (Eden reward mail, claimable from the hub's Mail tab); when
+     * mail can't take them either, the log line names the player and the amount for staff. Without Economy_LD the LC
+     * isn't shown ({@link #view}) and nothing is owed, as before.
+     */
+    private static void giveLc(ServerPlayer player, long lc) {
+        if (lc <= 0 || !EconomyCompat.available()) {
+            return;
+        }
+        java.util.UUID uuid = player.getUUID();
+        String name = player.getGameProfile().getName();
+        EconomyCompat.give(player, lc, given -> {
+            if (given) {
+                return;
+            }
+            if (!net.ledok.eden_ld.api.hub.EdenMailApi.available()) {
+                EdenLD.LOGGER.error("[Dailies] {} LC for {} ({}) could not be given nor mailed; staff, give them by hand.",
+                        lc, name, uuid);
+                return;
+            }
+            net.ledok.eden_ld.api.hub.EdenMailApi.sendReward(new net.ledok.eden_ld.api.hub.EdenMailApi.Reward(uuid, "",
+                            "mail.eden_ld.dailies_lc.title", "mail.eden_ld.dailies_lc.body",
+                            List.of(String.valueOf(lc)), List.of(), lc, 0, "eden_ld:dailies-lc"))
+                    .thenAccept(id -> {
+                        if (id == null || id < 0) {
+                            EdenLD.LOGGER.error("[Dailies] {} LC for {} ({}) could not be given nor mailed; staff, give "
+                                    + "them by hand.", lc, name, uuid);
+                        } else {
+                            EdenLD.LOGGER.warn("[Dailies] Giving {} LC to {} failed; mailed them instead (mail #{}).",
+                                    lc, name, id);
+                        }
+                    });
+        });
     }
 }

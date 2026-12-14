@@ -72,7 +72,14 @@ public final class PunishStaff {
             return;
         }
         ServerPlayNetworking.registerGlobalReceiver(HubPayloads.PunishPageRequest.TYPE,
-                (payload, context) -> context.server().execute(() -> page(context.player(), payload.target())));
+                (payload, context) -> context.server().execute(() -> {
+                    // Each request starts BanHammer reads off-thread (audit M-2): staff only (page() checks), but not
+                    // one per packet. Server-side refreshes (refreshViewers, tick) call page() directly, unthrottled.
+                    if (allowed(context.player()) != 0
+                            && net.ledok.eden_ld.hub.HubRateLimit.HUB_REQUEST.tryAcquire(context.player())) {
+                        page(context.player(), payload.target());
+                    }
+                }));
         ServerPlayNetworking.registerGlobalReceiver(HubPayloads.PunishAction.TYPE,
                 (payload, context) -> context.server().execute(() -> act(context.player(), payload)));
         ServerPlayNetworking.registerGlobalReceiver(HubPayloads.PunishLogRequest.TYPE,
@@ -810,6 +817,10 @@ public final class PunishStaff {
 
     private static void log(ServerPlayer admin) {
         if ((staff(admin) & HomeData.STAFF_PUNISH_LOG) == 0) {
+            return;
+        }
+        // An off-thread BanHammer read per request (audit M-2): dropped silently past the shared request bucket.
+        if (!net.ledok.eden_ld.hub.HubRateLimit.HUB_REQUEST.tryAcquire(admin)) {
             return;
         }
         MinecraftServer server = admin.server;

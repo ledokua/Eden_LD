@@ -29,8 +29,12 @@ import java.util.concurrent.ConcurrentHashMap;
  *   <li>each online player's mutes are read off-thread at join, again while a muted player keeps trying (at most
  *       every {@value #RECHECK_MS} ms — BanHammer has no unmute event), and every {@value #REFRESH_MS} ms while a
  *       player chats, which also corrects a read that failed (BanHammer reports database errors as "no punishments");
- *   <li>a single empty read never lifts a known mute: the next read has to agree;</li>
- *   <li>a read that started before a punish event never overwrites what the event set.</li>
+ *   <li>empty reads lift a known mute only when at least {@value #LIFT_READS} of them in a row, spanning
+ *       {@value #LIFT_MS} ms, agree (audit L-8: two reads could both hit one database outage); a staff «Change»
+ *       ({@link #recheck}) is taken as is;</li>
+ *   <li>a read that started before a punish event never overwrites what the event set;</li>
+ *   <li>until the first read after joining lands, the player counts as muted for Eden's channels (audit L-8), for at
+ *       most {@value #UNKNOWN_MS} ms (a read that never lands must not lock them out).</li>
  * </ul>
  */
 public final class ChatGuard {
@@ -39,19 +43,32 @@ public final class ChatGuard {
     public static final int MAX_LENGTH = 256;
     private static final long RECHECK_MS = 10_000;
     private static final long REFRESH_MS = 60_000;
+    /** Empty reads in a row, and the time they must span, before a known mute is lifted (audit L-8). */
+    private static final int LIFT_READS = 3;
+    private static final long LIFT_MS = 60_000;
+    /** How long after joining a player whose mutes were never read counts as muted at most (audit L-8). */
+    private static final long UNKNOWN_MS = 10_000;
 
     /**
      * An online player's mute: when it ends (epoch millis, 0 = not muted), when it was last read ({@link Util#getMillis}),
-     * a counter bumped by every punish event (a read started before one is dropped), and whether one empty read
-     * already disagreed with a known mute.
+     * a counter bumped by every punish event (a read started before one is dropped), how many empty reads in a row
+     * disagreed with a known mute and since when ({@link Util#getMillis}), whether any read or event landed yet, and
+     * when the entry was made (join).
      */
-    private record Mute(long until, long read, int events, boolean doubted) {
+    private record Mute(long until, long read, int events, int doubts, long doubtSince, boolean known, long since) {
+
+        /** Never read yet, and joined less than {@link #UNKNOWN_MS} ago. */
+        boolean unknown() {
+            return !known && Util.getMillis() - since < UNKNOWN_MS;
+        }
     }
 
     private static final Map<UUID, Mute> MUTES = new ConcurrentHashMap<>();
     private static final Set<UUID> READING = ConcurrentHashMap.newKeySet();
     /** Asked for a read while one was running: one more read when it's done. */
     private static final Set<UUID> AGAIN = ConcurrentHashMap.newKeySet();
+    /** The next read of these players is taken as is (a staff «Change» just rewrote their mutes: audit L-8). */
+    private static final Set<UUID> TRUSTED = ConcurrentHashMap.newKeySet();
     /** Per-player token buckets: tokens left and when they were last topped up (server thread only). */
     private static final Map<UUID, double[]> BUCKETS = new ConcurrentHashMap<>();
 
@@ -62,7 +79,7 @@ public final class ChatGuard {
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> net.ledok.eden_ld.util.OnServerThread.run(server, () -> {
             UUID id = handler.getPlayer().getUUID();
             if (BanHammerCompat.LOADED) {
-                MUTES.put(id, new Mute(0, 0, 0, false));
+                MUTES.put(id, new Mute(0, 0, 0, 0, 0, false, Util.getMillis()));
                 read(id);
             }
         }));
@@ -71,8 +88,11 @@ public final class ChatGuard {
         net.ledok.eden_ld.hub.HubServer.onLeft((server, id) -> {
             MUTES.remove(id);
             BUCKETS.remove(id);
+            TRUSTED.remove(id);
         });
         BanHammerCompat.onMute(ChatGuard::muted);
+        // Audit L-20: a punished (muted, banned) player's recent Global lines no longer replay to players joining.
+        BanHammerCompat.onPunishment(ChatHistory::forget);
         net.fabricmc.fabric.api.message.v1.ServerMessageEvents.ALLOW_COMMAND_MESSAGE.register(
                 (message, source, params) -> allowCommandMessage(message.signedContent(), source.getPlayer()));
     }
@@ -103,6 +123,11 @@ public final class ChatGuard {
         // Role icons in a line are sorted out per sender where it's styled (ChatStyle.content: only their own role's).
         if (!allowedChatText(text)) {
             return Component.translatable("message.eden_ld.chat.illegal_characters");
+        }
+        Mute known = MUTES.get(sender.getUUID());
+        if (known != null && known.unknown()) {
+            // Audit L-8: their mutes are still being read (just joined); "wait a moment" rather than "muted".
+            return Component.translatable("message.eden_ld.chat.rate_limited");
         }
         if (mutedNow(sender.getUUID())) {
             return Component.translatable("message.eden_ld.chat.muted");
@@ -137,6 +162,10 @@ public final class ChatGuard {
         if (mute == null) {
             return false;
         }
+        if (mute.unknown()) {
+            // Audit L-8: not read yet since joining (the read is running): muted until it lands.
+            return true;
+        }
         boolean muted = mute.until() > System.currentTimeMillis();
         long age = Util.getMillis() - mute.read();
         if (age > (muted ? RECHECK_MS : REFRESH_MS)) {
@@ -150,13 +179,16 @@ public final class ChatGuard {
      * would otherwise be held at the longer one by {@link #muted}'s max until the next due read). Online players only.
      */
     public static void recheck(UUID id) {
+        if (MUTES.containsKey(id)) {
+            TRUSTED.add(id);
+        }
         read(id);
     }
 
     /** BanHammer just muted the player until {@code until}: taken as is, no database read. */
     private static void muted(UUID id, long until) {
         MUTES.computeIfPresent(id, (key, old) ->
-                new Mute(Math.max(old.until(), until), Util.getMillis(), old.events() + 1, false));
+                new Mute(Math.max(old.until(), until), Util.getMillis(), old.events() + 1, 0, 0, true, old.since()));
     }
 
     /** Reads the player's mutes off the server thread (one read at a time per player; online players only). */
@@ -174,6 +206,7 @@ public final class ChatGuard {
             AGAIN.remove(id);
         }
         int events = start.events();
+        boolean trusted = TRUSTED.remove(id);
         CompletableFuture.runAsync(() -> {
             long until = BanHammerCompat.mutedUntil(id);
             MUTES.computeIfPresent(id, (key, old) -> {
@@ -182,17 +215,18 @@ public final class ChatGuard {
                     return old;
                 }
                 long now = System.currentTimeMillis();
-                if (until <= now && old.until() > now) {
-                    // An empty read against a known mute: an unmute, or a database error. It lifts the mute only when
-                    // a read at least RECHECK_MS later agrees (two quick reads could both hit the same outage).
-                    if (!old.doubted()) {
-                        return new Mute(old.until(), Util.getMillis(), events, true);
-                    }
-                    if (Util.getMillis() - old.read() < RECHECK_MS) {
-                        return old;
+                long millis = Util.getMillis();
+                if (!trusted && until <= now && old.until() > now) {
+                    // An empty read against a known mute: an unmute, or a database error (BanHammer reports those as
+                    // "no punishments"). Audit L-8: it lifts the mute only once LIFT_READS empty reads in a row,
+                    // spanning LIFT_MS, agree — two reads could both hit the same outage.
+                    int doubts = old.doubts() + 1;
+                    long doubtSince = old.doubts() == 0 ? millis : old.doubtSince();
+                    if (doubts < LIFT_READS || millis - doubtSince < LIFT_MS) {
+                        return new Mute(old.until(), millis, events, doubts, doubtSince, true, old.since());
                     }
                 }
-                return new Mute(until, Util.getMillis(), events, false);
+                return new Mute(until, millis, events, 0, 0, true, old.since());
             });
         }, Util.ioPool()).whenComplete((ok, error) -> {
             if (error != null) {

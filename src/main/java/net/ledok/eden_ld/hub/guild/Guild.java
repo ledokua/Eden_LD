@@ -175,7 +175,15 @@ public final class Guild {
         return tag;
     }
 
+    /**
+     * Reads one guild. Audit M-6: only a missing id fails the whole entry (the manager then keeps it as it is); a
+     * nested entry without its uuid (a member, an application, a chat line) is skipped with a warning, and other
+     * missing uuids fall back to the nil uuid, instead of {@code getUUID} throwing and dropping the guild.
+     */
     static Guild load(CompoundTag tag, net.minecraft.core.HolderLookup.Provider registries) {
+        if (!tag.hasUUID("id")) {
+            throw new IllegalArgumentException("guild entry without an id");
+        }
         Guild guild = new Guild(tag.getUUID("id"), tag.getString("name"), tag.getString("tag"),
                 tag.getInt("color"), tag.getLong("created"));
         guild.motd = tag.getString("motd");
@@ -183,7 +191,9 @@ public final class Guild {
         guild.quests = tag.getCompound("quests");
         if (tag.contains("opac", Tag.TAG_COMPOUND)) {
             CompoundTag opac = tag.getCompound("opac");
-            guild.opacOwner = opac.getUUID("owner");
+            if (opac.hasUUID("owner")) {
+                guild.opacOwner = opac.getUUID("owner");
+            }
             guild.opacBonus = opac.getInt("bonus");
         }
         try {
@@ -197,6 +207,10 @@ public final class Guild {
         ListTag memberList = tag.getList("members", Tag.TAG_COMPOUND);
         for (int i = 0; i < memberList.size(); i++) {
             CompoundTag member = memberList.getCompound(i);
+            if (!member.hasUUID("uuid")) {
+                skipped(guild, "member", member);
+                continue;
+            }
             UUID uuid = member.getUUID("uuid");
             guild.members.put(uuid, GuildRank.of(member.getInt("rank")));
             guild.memberNames.put(uuid, member.getString("name"));
@@ -205,6 +219,10 @@ public final class Guild {
         ListTag applicationList = tag.getList("applications", Tag.TAG_COMPOUND);
         for (int i = 0; i < applicationList.size(); i++) {
             CompoundTag application = applicationList.getCompound(i);
+            if (!application.hasUUID("uuid")) {
+                skipped(guild, "application", application);
+                continue;
+            }
             UUID uuid = application.getUUID("uuid");
             guild.applications.put(uuid, application.getLong("time"));
             guild.applicantNames.put(uuid, application.getString("name"));
@@ -212,20 +230,31 @@ public final class Guild {
         ListTag chatList = tag.getList("chat", Tag.TAG_COMPOUND);
         for (int i = 0; i < chatList.size(); i++) {
             CompoundTag entry = chatList.getCompound(i);
-            guild.chat.add(new ChatLine(entry.getUUID("sender"), entry.getString("name"),
+            guild.chat.add(new ChatLine(uuidOrNil(entry, "sender"), entry.getString("name"),
                     chatText(entry.getString("text"), registries), entry.getLong("time")));
         }
         ListTag staffList = tag.getList("staff_log", Tag.TAG_COMPOUND);
         for (int i = 0; i < staffList.size(); i++) {
             CompoundTag e = staffList.getCompound(i);
-            guild.staffLog.add(new StaffEntry(e.getLong("time"), e.getUUID("staff"), e.getString("name"),
+            guild.staffLog.add(new StaffEntry(e.getLong("time"), uuidOrNil(e, "staff"), e.getString("name"),
                     e.getString("action"), e.getString("reason"), e.getString("details")));
         }
         if (tag.contains("bank_freeze", Tag.TAG_COMPOUND)) {
             CompoundTag f = tag.getCompound("bank_freeze");
-            guild.freeze = new BankFreeze(f.getUUID("by"), f.getString("name"), f.getString("reason"), f.getLong("since"));
+            // A freeze stays a freeze even if who set it is unreadable (audit M-6).
+            guild.freeze = new BankFreeze(uuidOrNil(f, "by"), f.getString("name"), f.getString("reason"), f.getLong("since"));
         }
         return guild;
+    }
+
+    /** The uuid stored under {@code key}, or the nil uuid when it's missing or malformed (audit M-6). */
+    private static UUID uuidOrNil(CompoundTag tag, String key) {
+        return tag.hasUUID(key) ? tag.getUUID(key) : ChatLine.SYSTEM;
+    }
+
+    private static void skipped(Guild guild, String what, CompoundTag entry) {
+        net.ledok.eden_ld.EdenLD.LOGGER.warn("[Guilds] Guild [{}] {}: skipping a {} entry without a uuid: {}",
+                guild.tag, guild.name, what, entry);
     }
 
     /** A stored chat line's text (component JSON); unreadable text stays as it is. */

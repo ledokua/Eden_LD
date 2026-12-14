@@ -494,6 +494,10 @@ public final class DailyQuests {
         if (server == null) {
             return null;
         }
+        // Audit L-12: items given to a dying player are lost with the death drop (and the slot stays claimed).
+        if (!player.isAlive()) {
+            return Component.translatable("message.eden_ld.dailies.not_alive");
+        }
         CompoundTag tag = today(server, player.getUUID());
         ListTag slots = tag.getList("slots", Tag.TAG_COMPOUND);
         if (index < 0 || index >= slots.size()) {
@@ -520,6 +524,9 @@ public final class DailyQuests {
         MinecraftServer server = player.getServer();
         if (server == null) {
             return null;
+        }
+        if (!player.isAlive()) {
+            return Component.translatable("message.eden_ld.dailies.not_alive");
         }
         State state = state(server, player.getUUID());
         if (state.bonusClaimed() || state.bonusTotal() == 0 || state.claimedCount() < state.bonusTotal()) {
@@ -588,6 +595,8 @@ public final class DailyQuests {
             return;
         }
         if (!REROLLING.add(player.getUUID())) {
+            // Audit L-4: a second reroll while the first one's payment is in flight; say so instead of nothing.
+            onDone.accept(Component.translatable("message.eden_ld.dailies.reroll_busy"));
             return;
         }
         long day = today();

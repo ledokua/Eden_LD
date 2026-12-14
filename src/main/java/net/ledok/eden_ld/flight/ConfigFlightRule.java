@@ -17,18 +17,28 @@ import net.minecraft.world.entity.player.Player;
  */
 public class ConfigFlightRule implements FlightRule {
 
+    /**
+     * Dimension ids as config strings, built once per dimension (audit L-22: Fabric asks every tick for everyone
+     * gliding, and {@code toString()} made a new string each time).
+     */
+    private static final java.util.Map<net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level>, String> DIMENSIONS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static String dimension(net.minecraft.world.level.Level level) {
+        return DIMENSIONS.computeIfAbsent(level.dimension(), key -> key.location().toString());
+    }
+
     @Override
     public FlightVerdict testFlight(LivingEntity entity) {
-        String dimension = entity.level().dimension().location().toString();
-        return EdenLD.CONFIG.flight.flight_disabled_dimensions.contains(dimension)
+        var disabled = EdenLD.CONFIG.flight.flight_disabled_dimensions;
+        return !disabled.isEmpty() && disabled.contains(dimension(entity.level()))
                 ? FlightVerdict.DENY
                 : FlightVerdict.PASS;
     }
 
     @Override
     public FlightVerdict testBoost(Player player) {
-        String dimension = player.level().dimension().location().toString();
-        if (!EdenLD.CONFIG.flight.boost_disabled_dimensions.contains(dimension)) {
+        if (!EdenLD.CONFIG.flight.boost_disabled_dimensions.contains(dimension(player.level()))) {
             return FlightVerdict.PASS;
         }
         if (EdenLD.CONFIG.flight.boost_armor_threshold_enabled

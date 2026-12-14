@@ -33,8 +33,12 @@ public class HubData extends SavedData {
     }
 
     /**
-     * Writes hub.dat now instead of at the next autosave (written off the server thread like any save): for state that
-     * must survive a crash in between, such as a website purchase already delivered.
+     * Writes hub.dat now instead of at the next autosave, and returns once it is on disk: for state that must survive a
+     * crash in between, such as a website purchase already delivered. The save itself is only queued for the
+     * {@link net.ledok.eden_ld.world.AsyncSavedData} writer, which may be seconds behind during an autosave, so this
+     * waits for the file (audit M-5): at most for the file the writer is on, then this one is written here.
+     * {@code awaitFile}'s lock is reentrant, so this can't deadlock even if it ran on the writer thread; off the server
+     * thread {@code save} writes the file itself (after any older queued snapshot), and the wait finds nothing left.
      */
     public static void saveNow(MinecraftServer server) {
         HubData data = get(server);
@@ -42,6 +46,7 @@ public class HubData extends SavedData {
         java.io.File file = server.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT)
                 .resolve("data").resolve(EdenLD.MOD_ID + "/hub.dat").toFile();
         data.save(file, server.registryAccess());
+        net.ledok.eden_ld.world.AsyncSavedData.awaitFile(file);
     }
 
     /** Read-only peek that never creates or dirties. */

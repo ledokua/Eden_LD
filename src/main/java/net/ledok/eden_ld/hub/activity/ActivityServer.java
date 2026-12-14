@@ -48,34 +48,63 @@ public final class ActivityServer {
         ArenasHook.initialize();
         DatapackActivities.initialize();
         Activities.register(DatapackActivities.INSTANCE);
+        // Audit M-2: requests share the silent hub-request bucket; the buttons (open, leaderboard, create, join) take
+        // from the same bucket but say "slow down" when refused.
         ServerPlayNetworking.registerGlobalReceiver(HubPayloads.ActivitiesRequest.TYPE, (payload, context) -> {
+            if (!net.ledok.eden_ld.hub.HubRateLimit.HUB_REQUEST.tryAcquire(context.player())) {
+                return;
+            }
             send(context.player());
             sendLobbies(context.player(), true);
         });
-        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.ActivityOpen.TYPE,
-                (payload, context) -> open(context.player(), payload.id()));
-        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.ActivityLeaderboard.TYPE,
-                (payload, context) -> openLeaderboard(context.player(), payload.id()));
+        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.ActivityOpen.TYPE, (payload, context) -> {
+            if (net.ledok.eden_ld.hub.HubRateLimit.HUB_REQUEST.allow(context.player())) {
+                open(context.player(), payload.id());
+            }
+        });
+        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.ActivityLeaderboard.TYPE, (payload, context) -> {
+            if (net.ledok.eden_ld.hub.HubRateLimit.HUB_REQUEST.allow(context.player())) {
+                openLeaderboard(context.player(), payload.id());
+            }
+        });
         ServerPlayNetworking.registerGlobalReceiver(HubPayloads.OwnLobbyRequest.TYPE, (payload, context) -> {
+            if (!net.ledok.eden_ld.hub.HubRateLimit.HUB_REQUEST.tryAcquire(context.player())) {
+                return;
+            }
             sendOwnLobby(context.player());
             sendLobbies(context.player(), false);
         });
         ServerPlayNetworking.registerGlobalReceiver(HubPayloads.OwnLobbyOpen.TYPE, (payload, context) -> {
             ServerPlayer player = context.player();
+            if (!net.ledok.eden_ld.hub.HubRateLimit.HUB_REQUEST.allow(player)) {
+                return;
+            }
             if (!Activities.openOwnLobby(player)) {
                 ServerPlayNetworking.send(player, new HubPayloads.HubNotice(
                         net.minecraft.network.chat.Component.translatable("message.eden_ld.activities.no_lobby"), false));
                 sendOwnLobby(player);
             }
         });
-        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.ActivityInfoRequest.TYPE,
-                (payload, context) -> sendInfo(context.player(), payload));
-        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.LobbyCreate.TYPE,
-                (payload, context) -> createLobby(context.player(), payload));
-        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.LobbyJoin.TYPE,
-                (payload, context) -> joinLobby(context.player(), payload.activity(), payload.lobby()));
-        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.ActivitiesSeen.TYPE,
-                (payload, context) -> seen(context.player()));
+        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.ActivityInfoRequest.TYPE, (payload, context) -> {
+            if (net.ledok.eden_ld.hub.HubRateLimit.HUB_REQUEST.tryAcquire(context.player())) {
+                sendInfo(context.player(), payload);
+            }
+        });
+        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.LobbyCreate.TYPE, (payload, context) -> {
+            if (net.ledok.eden_ld.hub.HubRateLimit.HUB_REQUEST.allow(context.player())) {
+                createLobby(context.player(), payload);
+            }
+        });
+        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.LobbyJoin.TYPE, (payload, context) -> {
+            if (net.ledok.eden_ld.hub.HubRateLimit.HUB_REQUEST.allow(context.player())) {
+                joinLobby(context.player(), payload.activity(), payload.lobby());
+            }
+        });
+        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.ActivitiesSeen.TYPE, (payload, context) -> {
+            if (net.ledok.eden_ld.hub.HubRateLimit.HUB_REQUEST.tryAcquire(context.player())) {
+                seen(context.player());
+            }
+        });
         // After the join sync settles (see HubServer): the badge and Home card for unseen unlocks.
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> server.execute(() -> {
             ServerPlayer player = handler.getPlayer();

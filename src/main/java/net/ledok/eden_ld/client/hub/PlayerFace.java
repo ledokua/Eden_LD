@@ -30,6 +30,12 @@ final class PlayerFace {
 
     /** One lookup per uuid per session; completed futures double as the cache. */
     private static final Map<UUID, CompletableFuture<ResourceLocation>> SKINS = new ConcurrentHashMap<>();
+    /**
+     * Audit L-24: when a lookup ended on the default skin (no profile, or an error), by uuid. Such an entry is dropped
+     * after {@link #RETRY_FAILED_MS}, so a skin server that was down doesn't leave default faces for the whole session.
+     */
+    private static final Map<UUID, Long> FAILED_AT = new ConcurrentHashMap<>();
+    private static final long RETRY_FAILED_MS = 5 * 60 * 1000L;
 
     private PlayerFace() {
     }
@@ -62,6 +68,7 @@ final class PlayerFace {
                 return info.getSkin().texture();
             }
         }
+        expireFailed(uuid);
         CompletableFuture<ResourceLocation> known = SKINS.get(uuid);
         return known != null && known.isDone() && !known.isCompletedExceptionally()
                 ? known.join()
@@ -69,6 +76,7 @@ final class PlayerFace {
     }
 
     private static CompletableFuture<ResourceLocation> lookup(UUID uuid) {
+        expireFailed(uuid);
         return SKINS.computeIfAbsent(uuid, id -> {
             Minecraft mc = Minecraft.getInstance();
             ResourceLocation fallback = DefaultPlayerSkin.get(id).texture();
@@ -76,7 +84,22 @@ final class PlayerFace {
                     .thenCompose((Optional<GameProfile> profile) -> profile.isPresent()
                             ? mc.getSkinManager().getOrLoad(profile.get()).thenApply(PlayerSkin::texture)
                             : CompletableFuture.completedFuture(fallback))
-                    .exceptionally(error -> fallback);
+                    .exceptionally(error -> fallback)
+                    .thenApply(skin -> {
+                        if (skin.equals(fallback)) {
+                            FAILED_AT.put(id, System.currentTimeMillis());
+                        }
+                        return skin;
+                    });
         });
+    }
+
+    /** Forgets a lookup that failed more than {@link #RETRY_FAILED_MS} ago, so the next face asks again. */
+    private static void expireFailed(UUID uuid) {
+        Long failed = FAILED_AT.get(uuid);
+        if (failed != null && System.currentTimeMillis() - failed > RETRY_FAILED_MS) {
+            FAILED_AT.remove(uuid);
+            SKINS.remove(uuid);
+        }
     }
 }

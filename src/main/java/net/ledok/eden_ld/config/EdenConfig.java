@@ -2,14 +2,16 @@ package net.ledok.eden_ld.config;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
+import com.google.gson.JsonParser;
 import net.fabricmc.loader.api.FabricLoader;
 import net.ledok.eden_ld.EdenLD;
 
 import java.io.IOException;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -437,6 +439,12 @@ public class EdenConfig {
          * when the server starts and on /reload.
          */
         public List<String> busy_blocked = new ArrayList<>(List.of("pay", "withdraw", "kit", "kits"));
+
+        /** Blank names (audit M-13) name no command: dropped, as nulls are, before the lists are applied or kept. */
+        void dropBlank() {
+            if (op_only != null) op_only.removeIf(name -> name == null || name.isBlank());
+            if (busy_blocked != null) busy_blocked.removeIf(name -> name == null || name.isBlank());
+        }
     }
 
     /** Villager AI costs (opening-day spark profile: their point-of-interest search was 13% of the server thread). */
@@ -450,7 +458,6 @@ public class EdenConfig {
         public int poi_search_interval_ticks = 100;
     }
 
-    /** Hopper costs (Observable: a hopper feeding an Extended Drawers access point took 328 µs every tick). */
     /** Rental builds (Arenas_LD runs and ranked Duels_LD with a rented kit, {@code rental/RentalStash}, the picker). */
     public static class Rental {
         /**
@@ -516,6 +523,7 @@ public class EdenConfig {
         public List<String> title_attributes = new ArrayList<>();
     }
 
+    /** Hopper costs (Observable: a hopper feeding an Extended Drawers access point took 328 µs every tick). */
     public static class Hoppers {
         /**
          * When a hopper can't push into (or pull from) another mod's storage with 128+ slots (storage networks such as
@@ -757,12 +765,6 @@ public class EdenConfig {
     }
 
     /**
-     * Hazards scale with health (docs/PLAN-hazards.md): fire, lava, poison, falls… deal at least their
-     * vanilla damage, else a share of the target's health × the target's multiplier. Armor doesn't
-     * reduce them; Protection enchantments and effects (Fire Resistance, Resistance…) still do.
-     * Re-read on /reload.
-     */
-    /**
      * The tutorial ({@code docs/PLAN-tutorial.md}): first-time players are put into its room, alone in their own phase
      * and busy (locked out of teleports, guilds, rewards and spending) until the guide runs {@code /eden tutorial
      * finish}. Re-read on /reload.
@@ -795,10 +797,6 @@ public class EdenConfig {
          */
         public List<String> always_visible = new ArrayList<>(List.of("npcs_ld:npc"));
         /**
-         * Blocks in the tutorial each player gets their own copy of (items, progress, a lit furnace): ids, or a
-         * namespace ending in ':'. Only blocks with a block entity; keep waystones, shops and the like off this list.
-         */
-        /**
          * The hub tabs' tours: what the tab shows → the NPCs_LD dialog the help window's ▶ starts. Keys are tab names
          * (home, guild, waystones, activities, mail…; {@code guild} is for players without a guild) or tab/sub-tab:
          * {@code guild/members|recruiting|quests|level|bank} for guild members, {@code activities/duels} (Ranked PvP),
@@ -829,6 +827,10 @@ public class EdenConfig {
             tours.put("settings", "config:hub/settings");
             return tours;
         }
+        /**
+         * Blocks in the tutorial each player gets their own copy of (items, progress, a lit furnace): ids, or a
+         * namespace ending in ':'. Only blocks with a block entity; keep waystones, shops and the like off this list.
+         */
         public List<String> private_blocks = new ArrayList<>(List.of("potions_ld:alchemy_table", "minecraft:chest",
                 "minecraft:trapped_chest", "minecraft:barrel", "minecraft:furnace", "minecraft:smoker",
                 "minecraft:blast_furnace", "minecraft:brewing_stand"));
@@ -855,6 +857,12 @@ public class EdenConfig {
         }
     }
 
+    /**
+     * Hazards scale with health (docs/PLAN-hazards.md): fire, lava, poison, falls… deal at least their
+     * vanilla damage, else a share of the target's health × the target's multiplier. Armor doesn't
+     * reduce them; Protection enchantments and effects (Fire Resistance, Resistance…) still do.
+     * Re-read on /reload.
+     */
     public static class Hazards {
         public boolean enabled = true;
         /** Multipliers on the health share: players, other living things, and bosses (#falleneden:bosses, else #c:bosses). */
@@ -1021,7 +1029,8 @@ public class EdenConfig {
         }
     }
 
-    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+    /** No HTML escaping (audit L-25): it rewrote {@code &}, {@code <}, {@code >}, {@code '} in hand-edited files at every start. */
+    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
     /**
      * Everything Eden_LD reads lives in {@code config/eden_ld/}: one file per section of this
      * class, named after it ({@code chat.json}, {@code hub.json}, {@code tab_list.json}, …), next
@@ -1063,10 +1072,7 @@ public class EdenConfig {
                 continue;
             }
             try {
-                Object section = GSON.fromJson(Files.readString(file), field.getType());
-                if (section != null) {
-                    field.set(config, section);
-                }
+                field.set(config, read(file, field.getType(), field.get(config)));
             } catch (Exception e) {
                 config.unreadable.add(field.getName());
                 EdenLD.LOGGER.error("[Config] Can't read {}, using its defaults until it is fixed; the file is left "
@@ -1119,7 +1125,7 @@ public class EdenConfig {
     private static Commands lastGoodCommands() {
         Path file = FOLDER.resolve(COMMANDS_LAST_GOOD);
         try {
-            Commands section = Files.exists(file) ? GSON.fromJson(Files.readString(file), Commands.class) : null;
+            Commands section = Files.exists(file) ? read(file, Commands.class, new Commands()) : null;
             if (section != null) {
                 if (section.op_only == null) section.op_only = new ArrayList<>();
                 if (section.busy_blocked == null) section.busy_blocked = new ArrayList<>();
@@ -1153,7 +1159,7 @@ public class EdenConfig {
             return;
         }
         try {
-            Commands section = GSON.fromJson(Files.readString(file), Commands.class);
+            Commands section = read(file, Commands.class, new Commands());
             if (section != null) {
                 if (section.op_only == null) {
                     section.op_only = new ArrayList<>();
@@ -1170,7 +1176,6 @@ public class EdenConfig {
         }
     }
 
-    /** Re-reads {@code hazards.json} (the values follow /reload). */
     /** Re-reads {@code tutorial.json} (on /reload). */
     public void reloadTutorial() {
         Path file = FOLDER.resolve("tutorial.json");
@@ -1178,7 +1183,7 @@ public class EdenConfig {
             return;
         }
         try {
-            Tutorial section = GSON.fromJson(Files.readString(file), Tutorial.class);
+            Tutorial section = read(file, Tutorial.class, new Tutorial());
             if (section != null) {
                 section.fillMissing();
                 tutorial = section;
@@ -1196,7 +1201,7 @@ public class EdenConfig {
             return;
         }
         try {
-            Combat section = GSON.fromJson(Files.readString(file), Combat.class);
+            Combat section = read(file, Combat.class, new Combat());
             if (section != null) {
                 Combat defaults = new Combat();
                 if (section.stealth_effects == null) section.stealth_effects = defaults.stealth_effects;
@@ -1220,13 +1225,14 @@ public class EdenConfig {
         }
     }
 
+    /** Re-reads {@code hazards.json} (the values follow /reload). */
     public void reloadHazards() {
         Path file = FOLDER.resolve("hazards.json");
         if (!Files.exists(file)) {
             return;
         }
         try {
-            Hazards section = GSON.fromJson(Files.readString(file), Hazards.class);
+            Hazards section = read(file, Hazards.class, new Hazards());
             if (section != null) {
                 section.fillMissing();
                 hazards = section;
@@ -1244,7 +1250,7 @@ public class EdenConfig {
             return;
         }
         try {
-            SystemOnly section = GSON.fromJson(Files.readString(file), SystemOnly.class);
+            SystemOnly section = read(file, SystemOnly.class, new SystemOnly());
             if (section != null) {
                 section.fillMissing();
                 chat_system_only = section;
@@ -1313,12 +1319,120 @@ public class EdenConfig {
      * half-written config (which the next start couldn't parse).
      */
     private static void write(Path file, String json) throws IOException {
-        Path temp = file.resolveSibling(file.getFileName() + ".tmp");
-        Files.writeString(temp, json);
-        try {
-            Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        } catch (AtomicMoveNotSupportedException e) {
-            Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
+        ConfigFiles.write(file, json);
+    }
+
+    /**
+     * One section's file, read the way every load and /reload reads it:
+     * <ul>
+     *   <li>a blank file is unreadable (audit M-7: Gson made it null, so the section silently took its defaults and
+     *       they were written over the file, and over {@code commands.json.last-good});</li>
+     *   <li>the file's JSON is laid over {@code defaults} (audit M-12): Gson builds a nested settings object with its
+     *       own constructor, so a {@code roll_fast} block written before 1.3.166 got {@code gap_ticks 0} instead of the
+     *       new defaults. Keys missing from a nested settings object, and keys set to {@code null} (audit L-25: the
+     *       same null fix-ups for load and /reload), take the default's value; maps and lists come from the file as
+     *       they are;</li>
+     *   <li>null elements of every list and map (a trailing comma in {@code ["x", ]}) are dropped (audit M-13), so
+     *       they can't crash a startup or reload, or reach {@code commands.json.last-good}.</li>
+     * </ul>
+     */
+    private static <T> T read(Path file, Class<T> type, @org.jetbrains.annotations.Nullable Object defaults)
+            throws IOException, ReflectiveOperationException {
+        JsonElement json = JsonParser.parseString(ConfigFiles.readNonBlank(file));
+        if (!json.isJsonObject()) {
+            throw new JsonParseException(file.getFileName() + " is not a JSON object");
+        }
+        JsonObject merged = json.getAsJsonObject();
+        if (defaults != null) {
+            JsonElement tree = GSON.toJsonTree(defaults);
+            if (tree.isJsonObject()) {
+                overDefaults(merged, tree.getAsJsonObject(), type);
+            }
+        }
+        T section = GSON.fromJson(merged, type);
+        if (section == null) {
+            throw new JsonParseException(file.getFileName() + " has no settings");
+        }
+        dropNulls(section);
+        if (section instanceof Commands commands) {
+            commands.dropBlank();
+        }
+        return section;
+    }
+
+    /** Fills {@code file} in place from {@code defaults}: missing or null keys, and nested settings objects key by key. */
+    private static void overDefaults(JsonObject file, JsonObject defaults, Class<?> type) {
+        for (java.util.Map.Entry<String, JsonElement> entry : defaults.entrySet()) {
+            JsonElement mine = file.get(entry.getKey());
+            if (mine == null || mine.isJsonNull()) {
+                file.add(entry.getKey(), entry.getValue().deepCopy());
+                continue;
+            }
+            java.lang.reflect.Field field = settingsField(type, entry.getKey());
+            if (field != null && isSettingsClass(field.getType()) && mine.isJsonObject()
+                    && entry.getValue().isJsonObject()) {
+                overDefaults(mine.getAsJsonObject(), entry.getValue().getAsJsonObject(), field.getType());
+            }
+        }
+    }
+
+    /** A settings class of this file (not a map, list, string or number): its JSON is merged key by key. */
+    private static boolean isSettingsClass(Class<?> type) {
+        return !type.isPrimitive() && !type.isEnum() && type.getName().startsWith(EdenConfig.class.getName() + "$");
+    }
+
+    @org.jetbrains.annotations.Nullable
+    private static java.lang.reflect.Field settingsField(Class<?> type, String name) {
+        for (Class<?> c = type; c != null && c != Object.class; c = c.getSuperclass()) {
+            try {
+                java.lang.reflect.Field field = c.getDeclaredField(name);
+                int modifiers = field.getModifiers();
+                return java.lang.reflect.Modifier.isStatic(modifiers) || java.lang.reflect.Modifier.isTransient(modifiers)
+                        ? null : field;
+            } catch (NoSuchFieldException ignored) {
+            }
+        }
+        return null;
+    }
+
+    /** Drops null elements of every list and null values of every map in a settings object, nested ones too (M-13). */
+    private static void dropNulls(Object settings) throws IllegalAccessException {
+        for (Class<?> c = settings.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+            for (java.lang.reflect.Field field : c.getDeclaredFields()) {
+                int modifiers = field.getModifiers();
+                if (java.lang.reflect.Modifier.isStatic(modifiers) || java.lang.reflect.Modifier.isTransient(modifiers)
+                        || !java.lang.reflect.Modifier.isPublic(modifiers)) {
+                    continue;
+                }
+                Object value = field.get(settings);
+                if (value instanceof List<?> list) {
+                    if (list.stream().anyMatch(java.util.Objects::isNull)) {
+                        List<Object> kept = new ArrayList<>(list);
+                        kept.removeIf(java.util.Objects::isNull);
+                        field.set(settings, kept);
+                        list = kept;
+                    }
+                    for (Object element : list) {
+                        if (isSettingsClass(element.getClass())) {
+                            dropNulls(element);
+                        }
+                    }
+                } else if (value instanceof java.util.Map<?, ?> map) {
+                    if (map.entrySet().stream().anyMatch(e -> e.getKey() == null || e.getValue() == null)) {
+                        java.util.Map<Object, Object> kept = new java.util.LinkedHashMap<>(map);
+                        kept.entrySet().removeIf(e -> e.getKey() == null || e.getValue() == null);
+                        field.set(settings, kept);
+                        map = kept;
+                    }
+                    for (Object element : map.values()) {
+                        if (isSettingsClass(element.getClass())) {
+                            dropNulls(element);
+                        }
+                    }
+                } else if (value != null && isSettingsClass(value.getClass())) {
+                    dropNulls(value);
+                }
+            }
         }
     }
 

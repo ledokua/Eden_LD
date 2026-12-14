@@ -100,19 +100,91 @@ public final class EdenModerationApi {
 
     /**
      * Records a staff action in Eden's staff log (Moderation → Staff log, and {@code eden_ld_staff_audit/}).
-     * {@code staff} who did it (null: the console); {@code action} a section and a verb, e.g.
-     * {@code "tournament.start"}: the part before the first dot is the Staff log's section filter ({@code tournament}
-     * is one since 1.3.162; any other shows as written but can't be picked in the filter); {@code target} the player it was
-     * about (null when none); {@code detail} free text, e.g. {@code "t1 r2s1: winner Bob (forfeit)"}. Server thread;
-     * never touches the disk here.
+     * {@code modId} your mod's id: the action is stored as {@code "<modId>:<action>"} (audit L-9), so no mod's entry can
+     * pass for Eden's own ({@code punish.ban}, {@code report.save}) or another mod's. {@code staff} who did it (null: the
+     * console); {@code action} a section and a verb, e.g. {@code "tournament.start"}: the part before the first dot
+     * (after your namespace) is the Staff log's section filter ({@code tournament} is one since 1.3.162; any other shows
+     * as written but can't be picked in the filter); {@code target} the player it was about (null when none);
+     * {@code detail} free text, e.g. {@code "t1 r2s1: winner Bob (forfeit)"}. Server thread; never touches the disk
+     * here. Eden can't check that {@code staff} really did it: record only what your own rights checks let through.
+     *
+     * @since 1.3.170
      */
+    public static void audit(String modId, MinecraftServer server, @Nullable ServerPlayer staff, String action,
+                             @Nullable UUID target, String detail) {
+        record(server, staff, namespaced(modId, action), target, detail);
+    }
+
+    /**
+     * As {@link #audit(String, MinecraftServer, ServerPlayer, String, UUID, String)}, with the mod id found from the
+     * calling class (the mod whose jar or classes folder holds it; {@code "api"} when none matches).
+     *
+     * @deprecated pass your mod id (1.3.170); kept so older callers still work, their actions now namespaced.
+     */
+    @Deprecated
     public static void audit(MinecraftServer server, @Nullable ServerPlayer staff, String action, @Nullable UUID target,
                              String detail) {
+        Class<?> caller = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE).getCallerClass();
+        record(server, staff, namespaced(CALLERS.computeIfAbsent(caller.getName(), name -> modOf(caller)), action),
+                target, detail);
+    }
+
+    private static void record(MinecraftServer server, @Nullable ServerPlayer staff, String action,
+                               @Nullable UUID target, String detail) {
         if (staff != null) {
             net.ledok.eden_ld.hub.moderation.StaffAudit.record(staff, action, target, detail);
         } else {
             net.ledok.eden_ld.hub.moderation.StaffAudit.record(server.createCommandSourceStack(), action, target,
                     detail);
         }
+    }
+
+    /** The calling classes' mod ids, found once each. */
+    private static final java.util.Map<String, String> CALLERS = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.regex.Pattern MOD_ID = java.util.regex.Pattern.compile("[a-z0-9_.-]{1,64}");
+
+    /**
+     * {@code "<modId>:<action>"}; a blank or malformed id becomes {@code "api"}, and a namespace the caller put in
+     * {@code action} itself stays inside it ({@code "x:y"} from mod m is {@code "m:x:y"}, never {@code "x:y"}).
+     */
+    private static String namespaced(@Nullable String modId, @Nullable String action) {
+        String id = modId == null ? "" : modId.strip().toLowerCase(java.util.Locale.ROOT);
+        if (!MOD_ID.matcher(id).matches() || id.equals(net.ledok.eden_ld.EdenLD.MOD_ID)) {
+            // Eden's own actions are recorded without a namespace; an API caller can't claim them.
+            id = "api";
+        }
+        return id + ":" + (action == null ? "" : action);
+    }
+
+    /** The mod whose files hold {@code type}: its jar or classes folder, else a mod id in its package; else "api". */
+    private static String modOf(Class<?> type) {
+        java.nio.file.Path source = null;
+        try {
+            source = java.nio.file.Path.of(type.getProtectionDomain().getCodeSource().getLocation().toURI())
+                    .toAbsolutePath().normalize();
+        } catch (Exception e) {
+            // No code source (a hidden class, a custom loader): the package lookup below.
+        }
+        var mods = net.fabricmc.loader.api.FabricLoader.getInstance().getAllMods();
+        if (source != null) {
+            for (net.fabricmc.loader.api.ModContainer mod : mods) {
+                try {
+                    for (java.nio.file.Path path : mod.getOrigin().getPaths()) {
+                        if (source.equals(path.toAbsolutePath().normalize())) {
+                            return mod.getMetadata().getId();
+                        }
+                    }
+                } catch (RuntimeException e) {
+                    // A nested jar's origin has no paths of its own.
+                }
+            }
+        }
+        java.util.Set<String> segments = new java.util.HashSet<>(java.util.Arrays.asList(type.getName().split("\\.")));
+        for (net.fabricmc.loader.api.ModContainer mod : mods) {
+            if (segments.contains(mod.getMetadata().getId())) {
+                return mod.getMetadata().getId();
+            }
+        }
+        return "api";
     }
 }

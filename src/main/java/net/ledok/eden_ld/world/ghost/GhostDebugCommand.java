@@ -54,6 +54,11 @@ public final class GhostDebugCommand {
     /** Test players of {@code ghost fake}, by name (a respawn replaces the object). */
     private static final Map<String, ServerPlayer> FAKES = new LinkedHashMap<>();
 
+    static {
+        // Audit L-22: the fake players belong to the stopped server (and hold its levels); singleplayer reuses the JVM.
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPED.register(server -> FAKES.clear());
+    }
+
     private static final SuggestionProvider<CommandSourceStack> TARGETS = (context, builder) ->
             SharedSuggestionProvider.suggest(Stream.concat(
                     Stream.of(context.getSource().getServer().getPlayerList().getPlayerNamesArray()),

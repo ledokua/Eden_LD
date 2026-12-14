@@ -86,6 +86,14 @@ public final class RentalPicker {
 
     private static final Map<UUID, Open> OPEN = new ConcurrentHashMap<>();
     private static final Map<UUID, Spells> SPELLS = new ConcurrentHashMap<>();
+    /**
+     * The last pick each open picker accepted (audit M-2): the client resends its choice on every change, and an
+     * unchanged resend re-ran the spell store write and the caller's {@code onPick}.
+     */
+    private record LastPick(int requestId, Pick pick) {
+    }
+
+    private static final Map<UUID, LastPick> LAST_PICK = new ConcurrentHashMap<>();
     private static int nextId;
 
     private RentalPicker() {
@@ -93,16 +101,24 @@ public final class RentalPicker {
 
     public static void initialize() {
         RentalPickerPayloads.register();
-        ServerPlayNetworking.registerGlobalReceiver(RentalPickerChoice.TYPE,
-                (payload, context) -> onChoice(context.player(), payload));
+        ServerPlayNetworking.registerGlobalReceiver(RentalPickerChoice.TYPE, (payload, context) -> {
+            // Audit M-2: choices had no rate limit (each one validates and may run the caller's onPick).
+            if (net.ledok.eden_ld.hub.HubRateLimit.RENTAL_PICK.allow(context.player())) {
+                onChoice(context.player(), payload);
+            }
+        });
         ServerPlayNetworking.registerGlobalReceiver(RentalPickerClosed.TYPE,
                 (payload, context) -> onClosed(context.player(), payload.requestId()));
         ServerPlayNetworking.registerGlobalReceiver(RentalPickerBans.TYPE,
                 (payload, context) -> onBans(context.player(), payload));
         // A player who leaves has no picker any more; the caller sees that through its own disconnect handling.
-        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> OPEN.remove(handler.getPlayer().getUUID()));
+        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
+            OPEN.remove(handler.getPlayer().getUUID());
+            LAST_PICK.remove(handler.getPlayer().getUUID());
+        });
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
             OPEN.clear();
+            LAST_PICK.clear();
             SPELLS.clear();
         });
         ServerTickEvents.END_SERVER_TICK.register(server -> {
@@ -297,6 +313,11 @@ public final class RentalPicker {
         if (pick == null) {
             return;
         }
+        LastPick last = LAST_PICK.get(player.getUUID());
+        if (last != null && last.requestId() == open.id() && last.pick().equals(pick)) {
+            return; // the same pick again for the same picker: already stored and handed to the caller
+        }
+        LAST_PICK.put(player.getUUID(), new LastPick(open.id(), pick));
         if (!pick.spells().isEmpty()) {
             RentalSpells.Store.get(player.server).put(player.getUUID(), RentalPresets.presetName(pick.kitId()), pick.spells());
         }

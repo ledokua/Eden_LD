@@ -227,7 +227,8 @@ public final class TabList {
             if (i > 0) {
                 out.append("\n");
             }
-            String line = lines.get(i);
+            // A null line (audit M-13: a trailing comma in a hand-edited list) is an empty line, not a crash each tick.
+            String line = lines.get(i) == null ? "" : lines.get(i);
             for (Map.Entry<String, String> value : values.entrySet()) {
                 line = line.replace(value.getKey(), value.getValue());
             }

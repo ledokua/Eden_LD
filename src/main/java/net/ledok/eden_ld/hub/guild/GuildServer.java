@@ -160,7 +160,8 @@ public final class GuildServer {
                 new HubPayloads.ChatEntry(line.sender(), line.name(), line.text()));
         for (UUID member : guild.members.keySet()) {
             ServerPlayer online = server.getPlayerList().getPlayer(member);
-            if (online != null) {
+            // Audit L-19: a member who ignores the sender doesn't get the live line ("their chat won't reach you").
+            if (online != null && !net.ledok.eden_ld.hub.IgnoreList.ignores(server, member, line.sender())) {
                 ServerPlayNetworking.send(online, payload);
             }
         }

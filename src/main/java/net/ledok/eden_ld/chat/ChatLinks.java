@@ -17,9 +17,17 @@ import java.util.regex.Pattern;
 public final class ChatLinks {
 
     public static final Pattern URL = Pattern.compile("(https?://[^\\s<>\"]+)");
+    /** Audit M-14: only https links open in the viewer; a plain http GIF link is an ordinary link (vanilla's prompt). */
     private static final Pattern GIF = Pattern.compile(
-            "https?://(?:[a-z0-9-]+\\.)?(?:tenor\\.com|giphy\\.com|klipy\\.com)/.*|https?://\\S+\\.gif(?:[?#]\\S*)?",
+            "https://(?:[a-z0-9-]+\\.)?(?:tenor\\.com|giphy\\.com|klipy\\.com)/.*|https://\\S+\\.gif(?:[?#]\\S*)?",
             Pattern.CASE_INSENSITIVE);
+    /**
+     * Audit M-14: hosts whose GIFs and stickers load on a click without asking (the GIF sites Discord's picker posts
+     * and Discord's CDN), each with its subdomains where marked by a leading dot. Any other host gets a prompt first.
+     */
+    private static final java.util.List<String> TRUSTED_MEDIA_HOSTS = java.util.List.of(
+            "tenor.com", ".tenor.com", "giphy.com", ".giphy.com", "klipy.com", ".klipy.com",
+            "cdn.discordapp.com", "media.discordapp.net", "media.discordapp.com", "cdn.discordapp.net");
 
     /**
      * A Discord sticker posted as its image (FakeNitro style): {@code [name](https://media.discordapp.net/stickers/<id>.png?...)}
@@ -47,6 +55,40 @@ public final class ChatLinks {
 
     public static boolean isSticker(@org.jetbrains.annotations.Nullable String url) {
         return url != null && STICKER_LINK.matcher(url).matches();
+    }
+
+    /** The link's host in lower case, or null when it isn't a parseable link with one. */
+    @org.jetbrains.annotations.Nullable
+    public static String hostOf(@org.jetbrains.annotations.Nullable String url) {
+        if (url == null) {
+            return null;
+        }
+        try {
+            String host = new java.net.URI(url).getHost();
+            return host == null || host.isEmpty() ? null : host.toLowerCase(java.util.Locale.ROOT);
+        } catch (java.net.URISyntaxException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Audit M-14: an https link on a known GIF host ({@link #TRUSTED_MEDIA_HOSTS}): the viewer opens it without a
+     * prompt. The host is parsed, so {@code https://tenor.com@other.host/…} counts as {@code other.host}.
+     */
+    public static boolean isTrustedMedia(@org.jetbrains.annotations.Nullable String url) {
+        if (url == null || !url.regionMatches(true, 0, "https://", 0, 8)) {
+            return false;
+        }
+        String host = hostOf(url);
+        if (host == null) {
+            return false;
+        }
+        for (String trusted : TRUSTED_MEDIA_HOSTS) {
+            if (trusted.startsWith(".") ? host.endsWith(trusted) : host.equals(trusted)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** What the chat's viewer can show: GIFs and stickers. */

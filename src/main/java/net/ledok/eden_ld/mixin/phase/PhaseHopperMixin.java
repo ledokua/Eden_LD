@@ -11,6 +11,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -26,8 +27,19 @@ public abstract class PhaseHopperMixin {
             return;
         }
         UUID phase = PhaseContext.current();
-        if (items.stream().anyMatch(item -> !Objects.equals(Phases.of(item), phase))) {
-            cir.setReturnValue(items.stream().filter(item -> Objects.equals(Phases.of(item), phase)).toList());
+        // Audit L-22: a plain scan first (no stream per pickup); a filtered copy only when some item is of another phase.
+        for (int i = 0, size = items.size(); i < size; i++) {
+            if (!Objects.equals(Phases.of(items.get(i)), phase)) {
+                List<ItemEntity> same = new ArrayList<>(size - 1);
+                for (int j = 0; j < size; j++) {
+                    ItemEntity item = items.get(j);
+                    if (Objects.equals(Phases.of(item), phase)) {
+                        same.add(item);
+                    }
+                }
+                cir.setReturnValue(same);
+                return;
+            }
         }
     }
 }

@@ -10,7 +10,6 @@ import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 
-import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -167,21 +166,28 @@ public final class StickerImages {
     private static void load(Image image, ChatLinks.Sticker sticker) {
         int ticket = generation;
         image.location = ResourceLocation.fromNamespaceAndPath(EdenLD.MOD_ID, "sticker/" + sticker.id() + "_" + sticker.ext());
-        Util.backgroundExecutor().execute(() -> {
+        MediaLoader.executor().execute(() -> {
             GifStrip.Frames decoded = null;
+            List<NativeImage> converted = null;
             try {
                 decoded = MediaLoader.load(sticker.url(), MAX_FRAMES, MAX_SIDE);
+                // Audit L-24: frames converted on the loader thread, not the render thread.
+                converted = decoded.images().isEmpty() ? null : MediaLoader.toNatives(decoded);
             } catch (IOException | RuntimeException e) {
                 EdenLD.LOGGER.info("[Sticker] Can't show {}: {}", sticker.name(), e.toString());
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
-            GifStrip.Frames result = decoded;
+            List<Integer> frameDelays = decoded == null ? List.of() : decoded.delays();
+            List<NativeImage> result = converted;
             Minecraft.getInstance().execute(() -> {
                 if (ticket != generation || !CACHE.containsValue(image)) {
+                    if (result != null) {
+                        result.forEach(NativeImage::close);
+                    }
                     return;
                 }
-                ready(image, result);
+                ready(image, result, frameDelays);
                 // Just arrived for someone waiting on it: in use, so this pass doesn't free it straight away (a long
                 // download left lastUsed behind IN_USE_MS; review of 1.3.133).
                 image.lastUsed = Util.getMillis();
@@ -194,17 +200,13 @@ public final class StickerImages {
         });
     }
 
-    private static void ready(Image image, @Nullable GifStrip.Frames decoded) {
-        if (decoded == null || decoded.images().isEmpty()) {
+    private static void ready(Image image, @Nullable List<NativeImage> frames, List<Integer> delays) {
+        if (frames == null || frames.isEmpty()) {
             image.status = Status.FAILED;
             return;
         }
-        List<NativeImage> frames = new ArrayList<>();
-        for (BufferedImage frame : decoded.images()) {
-            frames.add(MediaLoader.toNative(frame));
-        }
         image.frames = frames;
-        image.delays = decoded.delays();
+        image.delays = delays;
         image.loop = Math.max(1, image.delays.stream().mapToInt(Integer::intValue).sum());
         image.started = Util.getMillis();
         NativeImage first = frames.get(0);

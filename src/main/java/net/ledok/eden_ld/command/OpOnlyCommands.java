@@ -19,6 +19,10 @@ import java.util.function.Predicate;
 public final class OpOnlyCommands {
 
     private static final Field REQUIREMENT = requirementField();
+    /** Most names {@link #set} keeps (audit L-6; the Moderation window sends at most this many too). */
+    public static final int MAX_NAMES = 200;
+    /** Longest command name {@link #set} keeps (audit L-6). */
+    public static final int MAX_NAME_LENGTH = 64;
 
     private OpOnlyCommands() {
     }
@@ -38,9 +42,34 @@ public final class OpOnlyCommands {
     /**
      * Replaces the op-only list (the Moderation window): saved to {@code commands.json} and applied
      * at once — commands taken off the list get their own requirement back — then everyone online
-     * gets their command list again.
+     * gets their command list again. Names are checked first (audit L-6): Eden's own roots ({@code eden},
+     * {@code eden_ld…}: locking them would take the staff tools away from non-op staff), blank, over
+     * {@link #MAX_NAME_LENGTH} characters or with spaces are left out, and at most {@link #MAX_NAMES} are kept.
+     *
+     * @return the names actually saved
      */
-    public static void set(MinecraftServer server, java.util.List<String> names) {
+    public static java.util.List<String> set(MinecraftServer server, java.util.List<String> requested) {
+        java.util.List<String> names = new java.util.ArrayList<>();
+        for (String raw : requested) {
+            String name = raw == null ? "" : raw.trim();
+            if (name.startsWith("/")) {
+                name = name.substring(1);
+            }
+            if (names.size() >= MAX_NAMES) {
+                EdenLD.LOGGER.warn("[Commands] op_only: more than {} names; the rest are left out.", MAX_NAMES);
+                break;
+            }
+            if (name.isEmpty() || name.length() > MAX_NAME_LENGTH || name.chars().anyMatch(Character::isWhitespace)
+                    || isEdenRoot(name) || names.contains(name)) {
+                if (!name.isEmpty() && !names.contains(name)) {
+                    EdenLD.LOGGER.warn("[Commands] op_only: \"{}\" left out (Eden's own command, too long, or not "
+                            + "a command name).", name.length() > MAX_NAME_LENGTH
+                            ? name.substring(0, MAX_NAME_LENGTH) + "…" : name);
+                }
+                continue;
+            }
+            names.add(name);
+        }
         EdenLD.CONFIG.commands.op_only = new java.util.ArrayList<>(names);
         EdenLD.CONFIG.saveCommands();
         if (REQUIREMENT != null) {
@@ -59,6 +88,13 @@ public final class OpOnlyCommands {
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             server.getCommands().sendCommands(player);
         }
+        return names;
+    }
+
+    /** Eden's own command roots, which the op-only list must not lock (audit L-6). */
+    private static boolean isEdenRoot(String name) {
+        String lower = name.toLowerCase(java.util.Locale.ROOT);
+        return lower.equals("eden") || lower.startsWith("eden_ld") || lower.startsWith(EdenLD.MOD_ID + ":");
     }
 
     private static void apply(MinecraftServer server) {
@@ -68,6 +104,10 @@ public final class OpOnlyCommands {
         CommandNode<CommandSourceStack> root = server.getCommands().getDispatcher().getRoot();
         int restricted = 0;
         for (String name : EdenLD.CONFIG.commands.op_only) {
+            // A hand-edited list can hold nulls or blanks (audit M-13: a trailing comma); they name no command.
+            if (name == null || name.isBlank()) {
+                continue;
+            }
             String literal = name.startsWith("/") ? name.substring(1) : name;
             CommandNode<CommandSourceStack> node = root.getChild(literal);
             if (node == null) {

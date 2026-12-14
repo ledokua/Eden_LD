@@ -47,6 +47,11 @@ public final class ReportDesk {
     public static final String PLAYER_TAB = "reports";
     /** Who may file from the hub and {@code /report}: on unless LuckPerms sets it false. */
     public static final String SUBMIT_PERMISSION = "eden_ld.report.submit";
+    /**
+     * May see and handle cases about themselves (audit M-9): without it a staff member who is a complaint's target is
+     * never told about it, doesn't see it in lists or counts, and can't open or change it. Unset means no (ops too).
+     */
+    public static final String SELF_PERMISSION = "eden_ld.admin.reports.self";
 
     /** The kinds players file themselves. */
     public static final String BUG = "eden_ld:bug", COMPLAINT = "eden_ld:complaint", IDEA = "eden_ld:idea",
@@ -141,6 +146,7 @@ public final class ReportDesk {
     }
 
     public static void initialize() {
+        ChatRecall.initialize();
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) ->
                 net.ledok.eden_ld.util.OnServerThread.run(server, () -> {
                     UUID uuid = handler.getPlayer().getUUID();
@@ -237,20 +243,21 @@ public final class ReportDesk {
             String name = staff.getGameProfile().getName();
             List<Long> ids = new ArrayList<>();
             changes.forEach((id, by) -> {
-                if (by.size() > 1 || !by.contains(name)) {
+                if ((by.size() > 1 || !by.contains(name)) && !hiddenFrom(staff, store.byId(id))) {
                     ids.add(id);
                 }
             });
             ListTag toasts = new ListTag();
             for (long id : fresh) {
                 Report report = store.byId(id);
-                if (report != null && !report.reporter.equals(staff.getUUID())) {
+                if (report != null && !report.reporter.equals(staff.getUUID()) && !hiddenFrom(staff, report)) {
                     CompoundTag line = new CompoundTag();
                     line.putLong("id", report.id);
                     line.putString("category", report.category);
                     line.putString("reference", report.reference);
                     line.putString("reporter", report.reporterName);
-                    if (StaffDuty.notified(staff, anyOnDuty.getOrDefault(id, false), true)) {
+                    // Never a toast to the complained-about staff member, even with the override node (audit M-9).
+                    if (!party(staff, report) && StaffDuty.notified(staff, anyOnDuty.getOrDefault(id, false), true)) {
                         toasts.add(line);
                     }
                     if (!ids.contains(id)) {
@@ -258,7 +265,7 @@ public final class ReportDesk {
                     }
                 }
             }
-            CompoundTag tag = counts(counts);
+            CompoundTag tag = counts(countsFor(staff, store, counts));
             tag.putLongArray("ids", ids.stream().mapToLong(Long::longValue).toArray());
             if (!toasts.isEmpty()) {
                 tag.put("fresh", toasts);
@@ -272,7 +279,8 @@ public final class ReportDesk {
         if (!ServerPlayNetworking.canSend(player, HubPayloads.AdminData.TYPE) || !mayHandle(player)) {
             return;
         }
-        CompoundTag tag = counts(Reports.get(player.server).counts());
+        Reports store = Reports.get(player.server);
+        CompoundTag tag = counts(countsFor(player, store, store.counts()));
         tag.putLongArray("ids", new long[0]);
         ServerPlayNetworking.send(player, new HubPayloads.AdminData(DIRTY_AREA, net.minecraft.Util.NIL_UUID, tag));
     }
@@ -291,6 +299,40 @@ public final class ReportDesk {
     /** May see and handle reports. */
     public static boolean mayHandle(ServerPlayer player) {
         return LuckPermsCompat.hasPermission(player, EdenPermissions.REPORTS);
+    }
+
+    /**
+     * The case is about {@code staff} (they are its complaint's target: by uuid, or by name for old complaints that
+     * kept only the name) and they lack {@link #SELF_PERMISSION} (audit M-9): it is left out of their notifications,
+     * lists and counts, and refused when they try to open or change it.
+     */
+    static boolean hiddenFrom(ServerPlayer staff, @Nullable Report report) {
+        if (report == null) {
+            return false;
+        }
+        boolean aboutThem = staff.getUUID().equals(report.target) || (report.target == null
+                && !report.targetName.isEmpty() && report.targetName.equalsIgnoreCase(staff.getGameProfile().getName()));
+        return aboutThem && !LuckPermsCompat.hasPermissionOr(staff, SELF_PERMISSION, false);
+    }
+
+    /** A notification about {@code report} skips its reporter and its target (audit M-9: "target never told"). */
+    private static boolean party(ServerPlayer staff, Report report) {
+        return staff.getUUID().equals(report.reporter) || staff.getUUID().equals(report.target);
+    }
+
+    /** {@link Reports#counts} as {@code staff} sees them: cases {@link #hiddenFrom hidden} from them not counted. */
+    private static int[] countsFor(ServerPlayer staff, Reports store, int[] counts) {
+        int open = counts[0];
+        int waiting = counts[1];
+        for (Report report : store.all()) {
+            if (!report.handled() && hiddenFrom(staff, report)) {
+                open--;
+                if (ReportRules.waiting(report)) {
+                    waiting--;
+                }
+            }
+        }
+        return new int[]{Math.max(0, open), Math.max(0, waiting)};
     }
 
     /** May file from the hub and {@code /report}: everyone, unless LuckPerms takes it away. */
@@ -344,7 +386,8 @@ public final class ReportDesk {
         // online, only they get the line.
         boolean anyOnDuty = StaffDuty.anyOnDuty(server, report, false);
         for (ServerPlayer staff : server.getPlayerList().getPlayers()) {
-            if (mayHandle(staff) && StaffDuty.notified(staff, anyOnDuty, false)) {
+            // Never the reporter or the complained-about player (audit M-9): the line names the target.
+            if (mayHandle(staff) && !party(staff, report) && StaffDuty.notified(staff, anyOnDuty, false)) {
                 staff.sendSystemMessage(line);
             }
         }
@@ -475,7 +518,8 @@ public final class ReportDesk {
         if (!mayHandle(player)) {
             return;
         }
-        int open = Reports.get(player.server).openCount();
+        Reports store = Reports.get(player.server);
+        int open = countsFor(player, store, store.counts())[0];
         if (open > 0) {
             player.sendSystemMessage(Component.translatable(open == 1 ? "message.eden_ld.reports.open_one"
                             : "message.eden_ld.reports.open_many", open)
@@ -567,7 +611,7 @@ public final class ReportDesk {
         // On-duty staff first (1.3.140); the report's assignee always hears about replies in their thread.
         boolean anyOnDuty = StaffDuty.anyOnDuty(player.server, report, false);
         for (ServerPlayer staff : player.server.getPlayerList().getPlayers()) {
-            if (mayHandle(staff) && (StaffDuty.notified(staff, anyOnDuty, false)
+            if (mayHandle(staff) && !party(staff, report) && (StaffDuty.notified(staff, anyOnDuty, false)
                     || (!report.assignee.isEmpty() && report.assignee.equals(staff.getGameProfile().getName())))) {
                 staff.sendSystemMessage(line);
             }
@@ -664,6 +708,9 @@ public final class ReportDesk {
         String me = admin.getGameProfile().getName();
         List<Report> all = store.all();
         Report partial = only == null ? null : store.byId(only);
+        if (hiddenFrom(admin, partial)) {
+            partial = null;
+        }
         ListTag rows = new ListTag();
         int total = 0;
         int open = 0;
@@ -673,6 +720,10 @@ public final class ReportDesk {
         // One pass (at most a few thousand reports, no I/O): the counts and the matching rows together.
         for (int i = all.size() - 1; i >= 0; i--) {
             Report report = all.get(i);
+            if (hiddenFrom(admin, report)) {
+                // A case about this staff member (audit M-9): not listed, not counted.
+                continue;
+            }
             if (!report.handled()) {
                 open++;
                 if (ReportRules.waiting(report)) {
@@ -720,28 +771,28 @@ public final class ReportDesk {
             tag.putBoolean("partial", true);
             tag.putBoolean("in_view", ReportRules.matches(view.filter(), view.kind(), view.query(), me, partial));
             tag.put("row", row(partial));
-            tag.put("detail", withPreview(uuid, store, partial,
-                    detail(server, store, partial, EdenPermissions.mayTeleport(admin))));
+            tag.put("detail", withPreview(admin, store, partial,
+                    detail(admin, server, store, partial, EdenPermissions.mayTeleport(admin))));
             return tag;
         }
         Report selected = view.selected() >= 0 ? store.byId(view.selected()) : null;
-        if (selected == null) {
+        if (selected == null || hiddenFrom(admin, selected)) {
             selected = first;
         }
         tag.put("rows", rows);
         if (selected != null) {
-            tag.put("detail", withPreview(uuid, store, selected,
-                    detail(server, store, selected, EdenPermissions.mayTeleport(admin))));
+            tag.put("detail", withPreview(admin, store, selected,
+                    detail(admin, server, store, selected, EdenPermissions.mayTeleport(admin))));
         }
         return tag;
     }
 
     /** The report this staff member looked up to merge {@code report} into, when it still can be ({@link #MERGE_PREVIEW}). */
-    private static CompoundTag withPreview(UUID admin, Reports store, Report report, CompoundTag detail) {
-        long[] preview = MERGE_PREVIEW.get(admin);
+    private static CompoundTag withPreview(ServerPlayer admin, Reports store, Report report, CompoundTag detail) {
+        long[] preview = MERGE_PREVIEW.get(admin.getUUID());
         if (preview != null && preview[0] == report.id) {
             Report into = ReportRules.mergeRoot(store.byId(preview[1]), store::byId);
-            if (into != null && ReportRules.mergeRefusal(report, into) == null) {
+            if (into != null && !hiddenFrom(admin, into) && ReportRules.mergeRefusal(report, into) == null) {
                 detail.put("merge_preview", candidate(report, into, "found"));
             }
         }
@@ -754,7 +805,8 @@ public final class ReportDesk {
      * names it, so the window opens on the case. False when there is no such report.
      */
     public static boolean pick(ServerPlayer admin, long id) {
-        if (Reports.get(admin.server).byId(id) == null) {
+        Report report = Reports.get(admin.server).byId(id);
+        if (report == null || hiddenFrom(admin, report)) {
             return false;
         }
         View view = VIEWS.getOrDefault(admin.getUUID(), DEFAULT_VIEW);
@@ -774,13 +826,14 @@ public final class ReportDesk {
         if (level == null) {
             return Component.translatable("message.eden_ld.reports.no_position");
         }
+        // Audited before it happens (audit L-9): a teleport that throws is still on record.
+        StaffAudit.record(admin, "tp.report", target ? report.target : report.reporter,
+                "#" + report.id + " " + (target ? "target" : "reporter") + " @ " + at.dimension() + " "
+                        + at.pos().getX() + " " + at.pos().getY() + " " + at.pos().getZ());
         admin.teleportTo(level, at.pos().getX() + 0.5, at.pos().getY(), at.pos().getZ() + 0.5, admin.getYRot(),
                 admin.getXRot());
         EdenLD.LOGGER.info("[Reports] {} teleported to #{}'s {}", admin.getGameProfile().getName(), report.id,
                 target ? "target" : "reporter");
-        StaffAudit.record(admin, "tp.report", target ? report.target : report.reporter,
-                "#" + report.id + " " + (target ? "target" : "reporter") + " @ " + at.dimension() + " "
-                        + at.pos().getX() + " " + at.pos().getY() + " " + at.pos().getZ());
         return null;
     }
 
@@ -870,7 +923,8 @@ public final class ReportDesk {
     }
 
     /** {@code teleport}: whether the viewer has {@link EdenPermissions#TELEPORT}; without it the TP buttons are hidden. */
-    private static CompoundTag detail(MinecraftServer server, Reports store, Report report, boolean teleport) {
+    private static CompoundTag detail(ServerPlayer viewer, MinecraftServer server, Reports store, Report report,
+                                      boolean teleport) {
         CompoundTag tag = row(report);
         tag.putUUID("reporter_uuid", report.reporter);
         tag.putString("text", report.text);
@@ -938,7 +992,8 @@ public final class ReportDesk {
         }
         ListTag candidates = new ListTag();
         for (Report other : ReportRules.mergeCandidates(store.all(), report)) {
-            if (ReportRules.mergeRefusal(report, other) == null) {
+            // Not a case about the viewer (audit M-9): a candidate names its target and reporter.
+            if (!hiddenFrom(viewer, other) && ReportRules.mergeRefusal(report, other) == null) {
                 candidates.add(candidate(report, other, ReportRules.sameTarget(report, other)));
             }
         }
@@ -1016,7 +1071,8 @@ public final class ReportDesk {
             return -1;
         }
         Report report = Reports.get(admin.server).byId(id);
-        return report != null && (punished.equals(report.target) || punished.equals(report.reporter)) ? id : -1;
+        return report != null && !hiddenFrom(admin, report)
+                && (punished.equals(report.target) || punished.equals(report.reporter)) ? id : -1;
     }
 
     /**
@@ -1101,7 +1157,8 @@ public final class ReportDesk {
         }
         Reports store = Reports.get(admin.server);
         Report report = store.byId(args.getLong("id"));
-        if (report == null) {
+        // A case about this staff member is refused as if it didn't exist (audit M-9), without the override node.
+        if (report == null || hiddenFrom(admin, report)) {
             return Component.translatable("message.eden_ld.reports.gone");
         }
         VIEWS.put(uuid, new View(view.filter(), view.kind(), view.query(), report.id));
@@ -1120,15 +1177,17 @@ public final class ReportDesk {
             return null;
         }
         // Fields the client didn't send stay as they are (1.3.93's Save sends only the status).
+        // Each change below is audited before it is made and before any mail goes out (audit L-9), so a failure halfway
+        // never leaves a change or a mail without its staff log line.
         String note = args.contains("note") && !action.equals("message")
                 ? ReportRules.clip(args.getString("note"), ReportRules.MAX_NOTE) : null;
         return switch (action) {
             case "save" -> {
                 String reply = args.contains("reply") ? ReportRules.clip(args.getString("reply"), ReportRules.MAX_REPLY) : null;
                 int status = args.contains("status") ? args.getInt("status") : report.status;
+                StaffAudit.record(admin, "report.save", report.reporter, "#" + report.id + " status "
+                        + Report.validStatus(status) + (reply == null || reply.isEmpty() ? "" : " reply: " + reply));
                 update(admin.server, store, report, status, reply, note, name);
-                StaffAudit.record(admin, "report.save", report.reporter, "#" + report.id + " status " + report.status
-                        + (reply == null || reply.isEmpty() ? "" : " reply: " + reply));
                 yield Component.translatable("message.eden_ld.reports.saved", report.id);
             }
             case "message" -> message(admin, store, report, args, name);
@@ -1139,24 +1198,24 @@ public final class ReportDesk {
                 if (!report.openPromise()) {
                     yield Component.translatable("message.eden_ld.reports.no_promise");
                 }
+                StaffAudit.record(admin, "report.promise.done", report.reporter, "#" + report.id + ": " + report.promise.text);
                 long now = System.currentTimeMillis();
                 store.promiseDone(report, now);
                 store.addBookkeeping(report, new Report.Message(now, name, Report.SYSTEM, "promise_done"), MAX_BOOKKEEPING);
                 touched(store, report, name);
-                StaffAudit.record(admin, "report.promise.done", report.reporter, "#" + report.id + ": " + report.promise.text);
                 yield null;
             }
             case "promise_remove" -> {
                 if (report.promise == null) {
                     yield Component.translatable("message.eden_ld.reports.no_promise");
                 }
-                String was = report.promise.text;
+                StaffAudit.record(admin, "report.promise.remove", report.reporter, "#" + report.id + ": "
+                        + report.promise.text);
                 long now = System.currentTimeMillis();
                 store.setPromise(report, null);
                 store.addBookkeeping(report, new Report.Message(now, name, Report.SYSTEM, "promise_removed"),
                         MAX_BOOKKEEPING);
                 touched(store, report, name);
-                StaffAudit.record(admin, "report.promise.remove", report.reporter, "#" + report.id + ": " + was);
                 yield null;
             }
             // «Нагородити» (1.3.139): the window started a mail draft to the reporter; sent, it is linked here.
@@ -1168,23 +1227,24 @@ public final class ReportDesk {
                 yield null;
             }
             case "assign" -> {
-                store.setAssignee(report, report.assignee.equals(name) ? "" : name);
-                touched(store, report, name);
-                StaffAudit.record(admin, report.assignee.isEmpty() ? "report.unassign" : "report.assign", report.reporter,
+                String assignee = report.assignee.equals(name) ? "" : name;
+                StaffAudit.record(admin, assignee.isEmpty() ? "report.unassign" : "report.assign", report.reporter,
                         "#" + report.id);
+                store.setAssignee(report, assignee);
+                touched(store, report, name);
                 yield null;
             }
             // Its own node since 1.3.138 (plan 2a decision 4), checked here: the Reports node alone no longer teleports.
             case "tp" -> EdenPermissions.mayTeleport(admin) ? teleport(admin, report, args.getBoolean("target"))
                     : Component.translatable("message.eden_ld.moderation.not_allowed");
             case "handle" -> {
-                update(admin.server, store, report, Report.ACCEPTED, null, note, name);
                 StaffAudit.record(admin, "report.handle", report.reporter, "#" + report.id);
+                update(admin.server, store, report, Report.ACCEPTED, null, note, name);
                 yield Component.translatable("message.eden_ld.reports.handled", report.id);
             }
             case "reopen" -> {
-                update(admin.server, store, report, Report.REVIEWING, null, note, name);
                 StaffAudit.record(admin, "report.reopen", report.reporter, "#" + report.id);
+                update(admin.server, store, report, Report.REVIEWING, null, note, name);
                 yield Component.translatable("message.eden_ld.reports.reopened", report.id);
             }
             case "editor" -> {
@@ -1204,9 +1264,9 @@ public final class ReportDesk {
             }
             default -> {
                 if (note != null && !note.equals(report.note)) {
+                    StaffAudit.record(admin, "report.note", report.reporter, "#" + report.id + ": " + note);
                     store.setNote(report, note);
                     touched(store, report, name);
-                    StaffAudit.record(admin, "report.note", report.reporter, "#" + report.id + ": " + note);
                 }
                 yield Component.translatable("message.eden_ld.reports.note_saved", report.id);
             }
@@ -1226,8 +1286,9 @@ public final class ReportDesk {
         if (text.isEmpty()) {
             if (withStatus) {
                 // Send and save with nothing typed: just the status, as Save.
+                StaffAudit.record(admin, "report.save", report.reporter, "#" + report.id + " status "
+                        + Report.validStatus(args.getInt("status")));
                 update(admin.server, store, report, args.getInt("status"), null, null, name);
-                StaffAudit.record(admin, "report.save", report.reporter, "#" + report.id + " status " + report.status);
                 return Component.translatable("message.eden_ld.reports.saved", report.id);
             }
             KEPT.add(admin.getUUID());
@@ -1238,23 +1299,26 @@ public final class ReportDesk {
             return Component.translatable("message.eden_ld.reports.thread_full");
         }
         long now = System.currentTimeMillis();
+        if (noteOnly) {
+            StaffAudit.record(admin, "report.note", report.reporter, "#" + report.id
+                    + (withStatus ? " status " + Report.validStatus(args.getInt("status")) : "") + ": " + text);
+        }
         store.addMessage(report, new Report.Message(now, name, noteOnly ? Report.NOTE : Report.STAFF, text));
         if (noteOnly) {
             if (withStatus && store.setStatus(report, args.getInt("status"), name, now)) {
                 mailStatus(report, "");
             }
-            StaffAudit.record(admin, "report.note", report.reporter, "#" + report.id
-                    + (withStatus ? " status " + report.status : "") + ": " + text);
             touched(store, report, name);
             return withStatus ? Component.translatable("message.eden_ld.reports.saved", report.id) : null;
         }
         int status = withStatus ? args.getInt("status") : report.status == Report.NEW ? Report.REVIEWING : report.status;
         boolean statusChanged = store.setStatus(report, status, name, now);
+        // Before the mail (audit L-9); the message and status are in memory only so far.
+        StaffAudit.record(admin, "report.reply", report.reporter, "#" + report.id
+                + (statusChanged ? " status " + report.status : "") + ": " + text);
         touched(store, report, name);
         EdenLD.LOGGER.info("[Reports] {} replied to #{}{}: {}", name, report.id,
                 statusChanged ? " (status " + report.status + ")" : "", text);
-        StaffAudit.record(admin, "report.reply", report.reporter, "#" + report.id
-                + (statusChanged ? " status " + report.status : "") + ": " + text);
         if (statusChanged && withStatus) {
             mailStatus(report, text);
         } else {
@@ -1286,6 +1350,9 @@ public final class ReportDesk {
         MERGE_PREVIEW.remove(admin.getUUID());
         Report found = store.byId(typed);
         Report into = found == null ? null : ReportRules.mergeRoot(found, store::byId);
+        if (hiddenFrom(admin, into)) {
+            into = null;
+        }
         String why = ReportRules.mergeRefusal(report, into);
         if (why != null) {
             return mergeRefused(why, report, into, typed);
@@ -1307,6 +1374,9 @@ public final class ReportDesk {
         long typed = args.getLong("into");
         Report found = store.byId(typed);
         Report into = found == null ? null : ReportRules.mergeRoot(found, store::byId);
+        if (hiddenFrom(admin, into)) {
+            into = null;
+        }
         String why = ReportRules.mergeRefusal(report, into);
         if (why != null) {
             return mergeRefused(why, report, into, typed);
@@ -1321,6 +1391,7 @@ public final class ReportDesk {
             return Component.translatableWithFallback("message.eden_ld.reports.stale",
                     "#%s was changed by %s: reloaded. Check it and try again.", into.id, by);
         }
+        StaffAudit.record(admin, "report.merge", report.reporter, "#" + report.id + " into #" + into.id);
         long now = System.currentTimeMillis();
         // The merged one: the reporter's neutral line, staff's link, closed.
         store.addMessage(report, new Report.Message(now, name, Report.SYSTEM, "merged"));
@@ -1340,7 +1411,6 @@ public final class ReportDesk {
         View view = VIEWS.getOrDefault(uuid, DEFAULT_VIEW);
         VIEWS.put(uuid, new View(view.filter(), view.kind(), view.query(), into.id));
         EdenLD.LOGGER.info("[Reports] {} merged #{} into #{}", name, report.id, into.id);
-        StaffAudit.record(admin, "report.merge", report.reporter, "#" + report.id + " into #" + into.id);
         net.ledok.eden_ld.hub.mail.MailHub.reportMergedMail(report.reporter, report.id, excerpt(report.text));
         changed.accept(report.reporter);
         return Component.translatable("message.eden_ld.reports.merged", report.id, into.id);
@@ -1378,7 +1448,7 @@ public final class ReportDesk {
                 continue;
             }
             Report report = store.byId(ids[i]);
-            if (report == null || report.handled() || i >= revs.length
+            if (report == null || report.handled() || hiddenFrom(admin, report) || i >= revs.length
                     || ReportRules.staleBy(report, true, revs[i], name) != null) {
                 skipped.add(ids[i]);
                 continue;
@@ -1388,6 +1458,10 @@ public final class ReportDesk {
                 promised.add(report.id);
                 continue;
             }
+            // Per report too, with its reporter, so their player page and the Staff log by player show it; before the
+            // change and its mail (audit L-9).
+            StaffAudit.record(admin, "report.bulk_close", report.reporter, "#" + report.id + " status " + status
+                    + (reply.isEmpty() ? "" : ": " + reply));
             if (!reply.isEmpty()) {
                 store.addMessage(report, new Report.Message(now, name, Report.STAFF, reply));
             }
@@ -1395,9 +1469,6 @@ public final class ReportDesk {
             touched(store, report, name);
             mailStatus(report, reply);
             closed.add(report.id);
-            // Per report too, with its reporter, so their player page and the Staff log by player show it.
-            StaffAudit.record(admin, "report.bulk_close", report.reporter, "#" + report.id + " status " + status
-                    + (reply.isEmpty() ? "" : ": " + reply));
         }
         EdenLD.LOGGER.info("[Reports] {} closed {} reports as status {} (skipped {}, promised {}){}", name, closed, status,
                 skipped, promised, reply.isEmpty() ? "" : ": " + reply);
@@ -1437,11 +1508,13 @@ public final class ReportDesk {
             return Component.translatable("message.eden_ld.reports.promise_bad_date");
         }
         boolean edit = report.openPromise();
+        if (edit && report.promise.text.equals(text) && report.promise.due == due) {
+            return null;
+        }
+        StaffAudit.record(admin, edit ? "report.promise.edit" : "report.promise.set", report.reporter, "#" + report.id
+                + " due " + java.time.Instant.ofEpochMilli(due) + (text.isEmpty() ? "" : ": " + text));
         if (edit) {
             Report.Promise promise = report.promise;
-            if (promise.text.equals(text) && promise.due == due) {
-                return null;
-            }
             promise.text = text;
             promise.due = due;
             store.setPromise(report, promise);
@@ -1451,8 +1524,6 @@ public final class ReportDesk {
         store.addBookkeeping(report, new Report.Message(now, name, Report.SYSTEM,
                 (edit ? "promise_edited|" : "promise_set|") + due), MAX_BOOKKEEPING);
         touched(store, report, name);
-        StaffAudit.record(admin, edit ? "report.promise.edit" : "report.promise.set", report.reporter, "#" + report.id
-                + " due " + java.time.Instant.ofEpochMilli(due) + (text.isEmpty() ? "" : ": " + text));
         return null;
     }
 
@@ -1474,6 +1545,8 @@ public final class ReportDesk {
         long now = System.currentTimeMillis();
         String name = admin.getGameProfile().getName();
         boolean promised = report.openPromise() && report.promise.mailId == 0;
+        StaffAudit.record(admin, "report.mail", report.reporter, "#" + report.id + " mail #" + mailId
+                + (promised ? " (keeps the promise)" : ""));
         store.addMail(report, new Report.LinkedMail(mailId, now, name));
         store.addBookkeeping(report, new Report.Message(now, name, Report.SYSTEM, "mail_sent|" + mailId), MAX_BOOKKEEPING);
         if (promised) {
@@ -1482,8 +1555,6 @@ public final class ReportDesk {
         }
         touched(store, report, name);
         EdenLD.LOGGER.info("[Reports] {} sent mail #{} for #{}", name, mailId, report.id);
-        StaffAudit.record(admin, "report.mail", report.reporter, "#" + report.id + " mail #" + mailId
-                + (promised ? " (keeps the promise)" : ""));
     }
 
     /**

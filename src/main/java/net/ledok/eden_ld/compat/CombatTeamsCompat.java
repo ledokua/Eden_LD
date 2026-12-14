@@ -86,16 +86,53 @@ public final class CombatTeamsCompat {
         if (a == null || t == null || a.equals(t)) {
             return null;
         }
-        // A run or duel team (Arenas dungeons and raids, Duels' sides): pets and summons have no team of their own.
-        boolean runTeam = sameTeamNoFriendlyFire(attacker, a, t);
         if (attacker.level().isClientSide()) {
+            if (!ClientSides.isPlayer(attacker, a) || !ClientSides.isPlayer(target, t)) {
+                return null;
+            }
+            boolean runTeam = sameTeamNoFriendlyFire(attacker, a, t);
             return net.ledok.eden_ld.client.hub.ClientPvp.relation(a, t, runTeam);
         }
         MinecraftServer server = attacker.getServer();
-        if (server == null) {
+        if (server == null || !isPlayerSide(server, attacker, a) || !isPlayerSide(server, target, t)) {
             return null;
         }
+        // A run or duel team (Arenas dungeons and raids, Duels' sides): pets and summons have no team of their own.
+        boolean runTeam = sameTeamNoFriendlyFire(attacker, a, t);
         return Relation.of(net.ledok.eden_ld.combat.PlayerPvp.relation(server, target, a, t, runTeam));
+    }
+
+    /**
+     * Whether {@code side} (the entity's own uuid or its owner's) stands for a player (audit M-3): the entity is one, or
+     * the owner is online, has Eden hub data or is in the server's user cache (pets of offline owners still count as
+     * their owner's). A modded entity owned by a mob (mob-cast summons, run minions) is no player's side: vanilla rules
+     * apply to it, as {@code CombatTag} already treats it, instead of the "flag off" answer that made it ignore players.
+     */
+    private static boolean isPlayerSide(MinecraftServer server, Entity entity, UUID side) {
+        if (entity instanceof Player) {
+            return true;
+        }
+        if (server.getPlayerList().getPlayer(side) != null
+                || !net.ledok.eden_ld.hub.HubData.get(server).peek(side).isEmpty()) {
+            return true;
+        }
+        net.minecraft.server.players.GameProfileCache cache = server.getProfileCache();
+        return cache != null && cache.get(side).isPresent();
+    }
+
+    /**
+     * The client's side of {@link #isPlayerSide}: the owner is in the tab list (the client knows nothing of offline
+     * players). Its own class so dedicated servers never load the client types.
+     */
+    private static final class ClientSides {
+        static boolean isPlayer(Entity entity, UUID side) {
+            if (entity instanceof Player) {
+                return true;
+            }
+            net.minecraft.client.multiplayer.ClientPacketListener connection =
+                    net.minecraft.client.Minecraft.getInstance().getConnection();
+            return connection != null && connection.getPlayerInfo(side) != null;
+        }
     }
 
     /** Whether nothing lands between the two (an ignored pair): Spell Engine's action gate, potions. */

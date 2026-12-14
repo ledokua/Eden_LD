@@ -24,6 +24,12 @@ import java.util.function.Consumer;
  * emojis via Nitro, or ones not listed yet). Each keeps a character of its own (U+F8000 on) across
  * restarts — players can favorite them — in {@code config/eden_ld/emoji/guests.json}. When the
  * store is full, the guest seen longest ago makes room.
+ * <p>
+ * Audit L-20: characters are handed out round-robin from the one after the last given ({@code _next} in the file), so
+ * an evicted guest's character is reused only after the other ~3,600 free ones — stored lines (chat history, guild,
+ * party and DM chat) that still hold it don't turn into the newcomer at once. Not a guarantee: after that many new
+ * guests an old line can still show another emoji. Audit M-7: the file is written whole (temp file, then a move), and
+ * an unreadable one is set aside rather than overwritten.
  */
 final class GuestEmojis {
 
@@ -37,6 +43,8 @@ final class GuestEmojis {
 
     private final Path file;
     private final Map<String, Guest> byId = new LinkedHashMap<>();
+    /** Where the next free character is looked for (offset from {@link #FIRST_CODEPOINT}). */
+    private int next;
 
     GuestEmojis(Path file) {
         this.file = file;
@@ -44,22 +52,45 @@ final class GuestEmojis {
 
     synchronized void load() {
         byId.clear();
+        next = 0;
         if (!Files.exists(file)) {
             return;
         }
         try {
-            JsonObject root = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+            String text = Files.readString(file);
+            if (text.isBlank()) {
+                throw new IOException("the file is empty");
+            }
+            JsonObject root = JsonParser.parseString(text).getAsJsonObject();
+            Map<String, Guest> read = new LinkedHashMap<>();
+            int highest = -1;
             for (Map.Entry<String, JsonElement> entry : root.entrySet()) {
+                if (entry.getKey().startsWith("_")) {
+                    continue;
+                }
                 JsonObject guest = entry.getValue().getAsJsonObject();
                 int codepoint = guest.get("codepoint").getAsInt();
                 if (codepoint < FIRST_CODEPOINT || codepoint > LAST_CODEPOINT) {
                     continue;
                 }
-                byId.put(entry.getKey(), new Guest(entry.getKey(), guest.get("name").getAsString(),
+                read.put(entry.getKey(), new Guest(entry.getKey(), guest.get("name").getAsString(),
                         guest.get("animated").getAsBoolean(), codepoint, guest.get("seen").getAsLong()));
+                highest = Math.max(highest, codepoint - FIRST_CODEPOINT);
             }
+            byId.putAll(read);
+            int size = LAST_CODEPOINT - FIRST_CODEPOINT + 1;
+            next = root.has("_next") && root.get("_next").isJsonPrimitive()
+                    ? Math.floorMod(root.get("_next").getAsInt(), size) : (highest + 1) % size;
         } catch (IOException | RuntimeException e) {
-            EdenLD.LOGGER.error("[Emoji] Can't read {}.", file, e);
+            // Audit M-7: set aside, so the next save (holding only new guests) doesn't replace what might be repaired.
+            Path aside = file.resolveSibling(file.getFileName() + ".broken-" + System.currentTimeMillis());
+            EdenLD.LOGGER.error("[Emoji] Can't read {}; moved to {} and starting without guests.", file, aside, e);
+            byId.clear();
+            try {
+                Files.move(file, aside);
+            } catch (IOException moveError) {
+                EdenLD.LOGGER.error("[Emoji] Can't move {} aside.", file, moveError);
+            }
         }
     }
 
@@ -93,12 +124,21 @@ final class GuestEmojis {
                         evicted.accept(oldest);
                     });
         }
-        BitSet used = new BitSet();
-        byId.values().forEach(guest -> used.set(guest.codepoint() - FIRST_CODEPOINT));
-        int free = used.nextClearBit(0);
-        if (byId.size() >= MAX_GUESTS || FIRST_CODEPOINT + free > LAST_CODEPOINT) {
+        if (byId.size() >= MAX_GUESTS) {
             return null;
         }
+        BitSet used = new BitSet();
+        byId.values().forEach(guest -> used.set(guest.codepoint() - FIRST_CODEPOINT));
+        // Round-robin from the last one given (audit L-20): a just-freed character waits for every other free one.
+        int size = LAST_CODEPOINT - FIRST_CODEPOINT + 1;
+        int free = used.nextClearBit(next);
+        if (free >= size) {
+            free = used.nextClearBit(0);
+        }
+        if (free >= size) {
+            return null;
+        }
+        next = (free + 1) % size;
         Guest guest = new Guest(id, name, animated, FIRST_CODEPOINT + free, now);
         byId.put(id, guest);
         return guest;
@@ -114,9 +154,10 @@ final class GuestEmojis {
             entry.addProperty("seen", guest.seen());
             root.add(guest.id(), entry);
         });
+        root.addProperty("_next", next);
         try {
-            Files.createDirectories(file.getParent());
-            Files.writeString(file, GSON.toJson(root));
+            // Audit M-7: written whole, so a crash or full disk mid-write leaves the old file.
+            net.ledok.eden_ld.hub.wardrobe.WardrobeFiles.write(file, GSON.toJson(root));
         } catch (IOException e) {
             EdenLD.LOGGER.error("[Emoji] Can't save {}.", file, e);
         }

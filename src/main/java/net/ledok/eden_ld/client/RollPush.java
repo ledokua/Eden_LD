@@ -4,7 +4,9 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.ledok.eden_ld.combat.Stamina;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 
 /**
  * Remnant-style rolls (1.3.166): Combat Roll pushes the player once, so a roll covers 90% of its way in 4 ticks. Here
@@ -17,6 +19,19 @@ public final class RollPush {
     /** The pushes still to come, one per tick (the first was given at once). */
     private static Vec3[] pending = new Vec3[0];
     private static int next;
+    /**
+     * The player and level the pushes are for, and where the player was last tick (audit L-23): a respawn or a level
+     * change makes a new player or level, a teleport moves the player farther than any push, and a mount takes over
+     * movement; each drops what is left.
+     */
+    @Nullable
+    private static LocalPlayer owner;
+    @Nullable
+    private static Level ownerLevel;
+    @Nullable
+    private static Vec3 lastPos;
+    /** A move this far (squared, blocks) in one tick is a teleport, not a roll. */
+    private static final double TELEPORT_DISTANCE_SQR = 8.0 * 8.0;
     /** The first spread push is logged once (to see on TEST that the hook into Combat Roll applies). */
     private static boolean logged;
 
@@ -25,22 +40,34 @@ public final class RollPush {
 
     public static void register() {
         ClientTickEvents.START_CLIENT_TICK.register(client -> {
-            LocalPlayer player = client.player;
             if (next >= pending.length) {
                 return;
             }
-            if (player == null || !player.isAlive()) {
+            // Audit L-23: a paused singleplayer game keeps the rest for when it goes on.
+            if (client.isPaused()) {
+                return;
+            }
+            LocalPlayer player = client.player;
+            if (player == null || !player.isAlive() || player != owner || client.level != ownerLevel
+                    || player.isPassenger() || player.isSpectator()
+                    || (lastPos != null && player.position().distanceToSqr(lastPos) > TELEPORT_DISTANCE_SQR)) {
                 clear();
                 return;
             }
-            player.push(pending[next].x, pending[next].y, pending[next].z);
+            Vec3 push = pending[next];
+            pending[next] = null;
             next++;
+            player.push(push.x, push.y, push.z);
+            lastPos = player.position();
         });
     }
 
     public static void clear() {
         pending = new Vec3[0];
         next = 0;
+        owner = null;
+        ownerLevel = null;
+        lastPos = null;
     }
 
     /**
@@ -50,11 +77,14 @@ public final class RollPush {
     public static Vec3 spread(double x, double y, double z) {
         Stamina.Tuning.Entry entry = ClientStamina.active() ? ClientStamina.tuningNow() : null;
         int ticks = entry == null ? 1 : Math.max(1, Math.min(20, entry.pushTicks()));
-        if (ticks == 1) {
+        LocalPlayer player = Minecraft.getInstance().player;
+        if (ticks == 1 || player == null || !Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(z)) {
             clear();
             return new Vec3(x, y, z);
         }
-        double decay = Math.max(0.05, Math.min(1.0, entry.pushDecay()));
+        // Audit L-23: a NaN or infinite decay from the server would turn every share into NaN; push evenly instead.
+        double rawDecay = entry.pushDecay();
+        double decay = Double.isFinite(rawDecay) ? Math.max(0.05, Math.min(1.0, rawDecay)) : 1.0;
         if (!logged) {
             logged = true;
             net.ledok.eden_ld.EdenLD.LOGGER.info("[Roll] Combat Roll's push is spread over {} ticks (decay {}).", ticks,
@@ -66,12 +96,21 @@ public final class RollPush {
             weights[i] = Math.pow(decay, i);
             total += weights[i];
         }
-        pending = new Vec3[ticks - 1];
-        for (int i = 1; i < ticks; i++) {
-            double share = weights[i] / total;
-            pending[i - 1] = new Vec3(x * share, y * share, z * share);
+        // Audit L-23: a roll still spreading keeps its remaining parts (added to the same ticks of the new roll's), so
+        // a quick second roll no longer cuts the first one short.
+        boolean carry = player == owner && Minecraft.getInstance().level == ownerLevel;
+        int left = carry ? pending.length - next : 0;
+        Vec3[] merged = new Vec3[Math.max(ticks - 1, left)];
+        for (int i = 0; i < merged.length; i++) {
+            Vec3 part = i + 1 < ticks ? new Vec3(x * weights[i + 1] / total, y * weights[i + 1] / total,
+                    z * weights[i + 1] / total) : Vec3.ZERO;
+            merged[i] = i < left ? part.add(pending[next + i]) : part;
         }
+        pending = merged;
         next = 0;
+        owner = player;
+        ownerLevel = Minecraft.getInstance().level;
+        lastPos = player.position();
         double first = weights[0] / total;
         return new Vec3(x * first, y * first, z * first);
     }

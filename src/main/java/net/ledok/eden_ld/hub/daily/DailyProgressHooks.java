@@ -156,6 +156,10 @@ public final class DailyProgressHooks {
         private static final java.util.Map<java.util.UUID, java.util.List<Log>> FELLING = new java.util.HashMap<>();
 
         static void register() {
+            // Audit L-4: a fell that never reached AFTER_FELL (an error in between) left its log list behind for good.
+            net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.DISCONNECT.register((handler, server) ->
+                    FELLING.remove(handler.getPlayer().getUUID()));
+            ServerLifecycleEvents.SERVER_STOPPED.register(server -> FELLING.clear());
             ht.treechop.api.TreeChopEvents.BEFORE_FELL.register((level, player, pos, fellData) -> {
                 java.util.List<Log> logs = new java.util.ArrayList<>();
                 for (net.minecraft.core.BlockPos log : fellData.getTree().getLogBlocksOrEmpty()) {

@@ -306,7 +306,10 @@ public final class PollOverlay {
         Component hint = interactive ? Component.empty() : Component.literal("\n").append(
                 Component.translatable("gui.eden_ld.poll.hide_hint", KEY_FIRST.getTranslatedKeyMessage()));
         if (!poll.ended()) {
-            return Component.translatable("gui.eden_ld.poll.voted", poll.answers().get(poll.myVote())).append(hint);
+            // Audit L-24: a vote index past the answers (malformed data) must not throw in a render hook.
+            int vote = poll.myVote();
+            Object answer = vote >= 0 && vote < poll.answers().size() ? poll.answers().get(vote) : "?";
+            return Component.translatable("gui.eden_ld.poll.voted", answer).append(hint);
         }
         int best = -1;
         boolean tie = false;
@@ -318,7 +321,7 @@ public final class PollOverlay {
                 tie = true;
             }
         }
-        if (best < 0 || poll.counts().get(best) == 0) {
+        if (best < 0 || poll.counts().get(best) == 0 || best >= poll.answers().size()) {
             return Component.translatable("gui.eden_ld.poll.ended_none").append(hint);
         }
         return (tie ? Component.translatable("gui.eden_ld.poll.ended_tie")

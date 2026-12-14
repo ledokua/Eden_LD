@@ -64,6 +64,9 @@ public final class Stamina {
 
     public enum DodgeType { FAST, MEDIUM, HEAVY }
 
+    /** Ticks a roll may come early against the dodge type's gap (the client's tick counter isn't the server's). */
+    private static final int GAP_SLACK_TICKS = 2;
+
     private static final class State {
         double value = -1;
         long exhaustedUntil;
@@ -105,11 +108,10 @@ public final class Stamina {
         if (!FabricLoader.getInstance().isModLoaded("combat_roll")) {
             return;
         }
-        // The dodge types' gap and push curve go to the client (1.3.166), which rolls on its own: on join and /reload.
+        // The dodge types' gap and push curve go to the client (1.3.166), which rolls on its own: on join and /reload
+        // (the reload send is Hazards' listener, after combat.json is read again: audit M-11, see combatReloaded).
         net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.JOIN.register((handler, sender, server) ->
                 net.ledok.eden_ld.util.OnServerThread.later(server, () -> sendTuning(handler.getPlayer())));
-        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.END_DATA_PACK_RELOAD.register(
-                (server, resources, success) -> server.getPlayerList().getPlayers().forEach(Stamina::sendTuning));
         StaminaRolls.register();
         ServerTickEvents.END_SERVER_TICK.register(Stamina::tick);
         // Review finding 60: the respawned player is a new entity whose attributes only copied base values, while the
@@ -270,9 +272,10 @@ public final class Stamina {
             state.value = max(player);
         }
         EdenConfig.Combat config = EdenLD.CONFIG.combat;
-        // A tick of slack for the client's timing.
+        // Slack for the client's timing: it measures the gap on its own tick counter, so a laggy roll arrives late or
+        // bunched; one tick refused rolls the client had already made (audit L-23: two ticks).
         if (state.value <= 0 || now < state.exhaustedUntil
-                || now - state.lastRoll < numbers(state.type).gap(config.roll_gap_ticks) - 1) {
+                || now - state.lastRoll < numbers(state.type).gap(config.roll_gap_ticks) - GAP_SLACK_TICKS) {
             sync(player, state, now, true);
             return 0;
         }
@@ -322,6 +325,17 @@ public final class Stamina {
         }
     }
 
+    /**
+     * {@code combat.json} was read again ({@code /reload}, {@code Hazards}' reload listener): everyone gets the new
+     * tuning. Audit M-11: this used to be Stamina's own listener, which Fabric ran before Hazards' (registration order),
+     * so clients got the old gap and push values.
+     */
+    public static void combatReloaded(net.minecraft.server.MinecraftServer server) {
+        if (FabricLoader.getInstance().isModLoaded("combat_roll")) {
+            server.getPlayerList().getPlayers().forEach(Stamina::sendTuning);
+        }
+    }
+
     /** Sends the dodge types' tuning to a client that knows it (1.3.166). */
     public static void sendTuning(ServerPlayer player) {
         if (!net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.canSend(player, Tuning.TYPE)) {
@@ -345,6 +359,9 @@ public final class Stamina {
         public record Entry(int gapTicks, int pushTicks, float pushDecay) {
         }
 
+        /** More than the dodge types will ever be; a longer list is refused. */
+        private static final int MAX_ENTRIES = 16;
+
         public static final Type<Tuning> TYPE = new Type<>(ResourceLocation.fromNamespaceAndPath(EdenLD.MOD_ID, "roll_tuning"));
         public static final StreamCodec<RegistryFriendlyByteBuf, Tuning> CODEC = StreamCodec.of(
                 (buf, p) -> {
@@ -357,6 +374,10 @@ public final class Stamina {
                 },
                 buf -> {
                     int count = buf.readVarInt();
+                    // Audit L-23: one entry per dodge type; a count off the wire must not size the list unchecked.
+                    if (count < 0 || count > MAX_ENTRIES) {
+                        throw new io.netty.handler.codec.DecoderException("Bad roll tuning length " + count);
+                    }
                     java.util.List<Entry> entries = new java.util.ArrayList<>(count);
                     for (int i = 0; i < count; i++) {
                         entries.add(new Entry(buf.readVarInt(), buf.readVarInt(), buf.readFloat()));

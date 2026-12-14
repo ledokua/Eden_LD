@@ -94,6 +94,9 @@ public final class StaffAudit {
         ServerLifecycleEvents.SERVER_STARTING.register(StaffAudit::start);
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> flushAndWait());
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
+            // Once more (audit L-9): entries recorded after SERVER_STOPPING (other mods' stop handlers, the last
+            // disconnects) would otherwise wait in the queue with no folder and be lost when the JVM exits.
+            flushAndWait();
             folder = null;
             // An integrated server started again reads its files back into a fresh ring.
             RING.clear();

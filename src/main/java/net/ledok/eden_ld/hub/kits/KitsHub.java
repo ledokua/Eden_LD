@@ -34,10 +34,17 @@ public final class KitsHub {
         if (!KitsCompat.LOADED) {
             return;
         }
-        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.KitsRequest.TYPE,
-                (payload, context) -> context.server().execute(() -> send(context.player())));
-        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.KitClaim.TYPE,
-                (payload, context) -> context.server().execute(() -> claim(context.player(), payload.kit())));
+        // Audit M-2: the list shares the silent hub-request bucket, claims have their own.
+        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.KitsRequest.TYPE, (payload, context) -> {
+            if (net.ledok.eden_ld.hub.HubRateLimit.HUB_REQUEST.tryAcquire(context.player())) {
+                context.server().execute(() -> send(context.player()));
+            }
+        });
+        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.KitClaim.TYPE, (payload, context) -> {
+            if (net.ledok.eden_ld.hub.HubRateLimit.KIT_ACTION.allow(context.player())) {
+                context.server().execute(() -> claim(context.player(), payload.kit()));
+            }
+        });
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> server.execute(() -> send(handler.getPlayer())));
         // After BusyBlockedCommands (initialized first): /reload rebuilds the commands, so both wrap again.
         ServerLifecycleEvents.SERVER_STARTED.register(KitsHub::wrapKitsCommand);

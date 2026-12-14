@@ -92,6 +92,10 @@ public final class LocalSocial extends SavedData {
         return EdenData.get(server, FACTORY, "local_social");
     }
 
+    /** Audit L-5: online players whose periodic profile refresh is due (server thread only). */
+    private static final java.util.ArrayDeque<UUID> REFRESH_QUEUE = new java.util.ArrayDeque<>();
+    private static final int REFRESH_PER_TICK = 2;
+
     /** Join and leave keep names, last-seen, level and playtime; profiles refresh as the platform's do. */
     static void initialize() {
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> server.execute(() -> {
@@ -110,10 +114,22 @@ public final class LocalSocial extends SavedData {
             int minutes = EdenLD.CONFIG.profile.refresh_minutes;
             if (minutes > 0 && server.getTickCount() % (minutes * 60 * 20) == 0) {
                 for (ServerPlayer online : server.getPlayerList().getPlayers()) {
-                    profileUpdated(server, online.getUUID());
+                    if (!REFRESH_QUEUE.contains(online.getUUID())) {
+                        REFRESH_QUEUE.add(online.getUUID());
+                    }
+                }
+            }
+            // Audit L-5: a few players a tick, not every listener (a group scan each) for everyone in one tick.
+            for (int done = 0; done < REFRESH_PER_TICK && !REFRESH_QUEUE.isEmpty(); ) {
+                UUID next = REFRESH_QUEUE.poll();
+                if (server.getPlayerList().getPlayer(next) != null) {
+                    profileUpdated(server, next);
+                    done++;
                 }
             }
         });
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPED.register(
+                server -> REFRESH_QUEUE.clear());
         EdenLD.LOGGER.info("[Minestar] Local mode: friends and profiles are kept on this server.");
     }
 

@@ -50,6 +50,10 @@ public final class IgnoreList {
         ServerPlayNetworking.registerGlobalReceiver(HubPayloads.IgnoreAction.TYPE, (payload, context) -> {
             ServerPlayer player = context.player();
             MinecraftServer server = context.server();
+            // Audit H-2: every change resyncs party and guild data, so a flood of ignore/unignore pairs was cut here.
+            if (!HubRateLimit.IGNORE_ACTION.allow(player)) {
+                return;
+            }
             if (payload.ignore()) {
                 ServerPlayer online = server.getPlayerList().getPlayer(payload.target());
                 String name = online != null ? online.getGameProfile().getName() : knownName(server, payload.target());
@@ -158,7 +162,8 @@ public final class IgnoreList {
         if (changed) {
             send(player);
             HubServer.syncParties(server);
-            net.ledok.eden_ld.hub.guild.GuildServer.syncAll(server);
+            // Coalesced to once per tick (audit H-2), like the guild actions (review finding 38).
+            net.ledok.eden_ld.hub.guild.GuildServer.scheduleSync(false);
         }
         return changed;
     }

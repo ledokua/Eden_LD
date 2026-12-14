@@ -6,6 +6,7 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.ledok.eden_ld.EdenLD;
 import net.ledok.eden_ld.compat.LuckPermsCompat;
 import net.ledok.eden_ld.hub.HubPayloads;
+import net.ledok.eden_ld.hub.HubRateLimit;
 import net.ledok.eden_ld.hub.HubServer;
 import net.ledok.eden_ld.hub.HubSettings;
 import net.ledok.eden_ld.hub.guild.Guild;
@@ -122,9 +123,13 @@ public final class ChatChannels {
         net.ledok.eden_ld.chat.emoji.EmojiRegistry.initialize();
         ChatGuard.initialize();
         ServerMessageEvents.ALLOW_CHAT_MESSAGE.register(ChatChannels::onChat);
-        ServerMessageEvents.ALLOW_GAME_MESSAGE.register((server, message, overlay) -> onGameMessage(server, message));
-        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.ChatChannelSelect.TYPE,
-                (payload, context) -> select(context.player(), Channel.of(payload.channel())));
+        ServerMessageEvents.ALLOW_GAME_MESSAGE.register(ChatChannels::onGameMessage);
+        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.ChatChannelSelect.TYPE, (payload, context) -> {
+            // Audit M-2: each switch writes the player's settings and pushes the state back.
+            if (HubRateLimit.CHAT_SETTING.allow(context.player())) {
+                select(context.player(), Channel.of(payload.channel()));
+            }
+        });
         ServerPlayNetworking.registerGlobalReceiver(HubPayloads.ChatOneShot.TYPE,
                 (payload, context) -> ONE_SHOT.put(context.player().getUUID(),
                         new OneShot(Channel.of(payload.channel()), System.currentTimeMillis())));
@@ -384,6 +389,9 @@ public final class ChatChannels {
             // The sender's role icon hover in each reader's language (RoleIcons): one bound per language.
             Map<String, ChatType.Bound> bounds = new java.util.HashMap<>();
             for (ServerPlayer recipient : recipients) {
+                if (ignoredBy(server, recipient, sender)) {
+                    continue;
+                }
                 ChatType.Bound forReader = bounds.computeIfAbsent(RoleIcons.locale(recipient), locale ->
                         ChatType.bind(CHAT_TYPE, server.registryAccess(), RoleIcons.localize(senderLine, locale)));
                 recipient.sendChatMessage(outgoing, sender.shouldFilterMessageTo(recipient), forReader);
@@ -391,9 +399,9 @@ public final class ChatChannels {
             if (channel == Channel.GLOBAL) {
                 // Other mods' chat listeners — Minestar's Discord bridge among them — see GLOBAL only,
                 // as Discord should read it: no "!g", and :name: emojis as <:name:id>.
-                String forDiscord = net.ledok.eden_ld.chat.emoji.EmojiRegistry.toDiscord(
+                String forDiscord = noMassPing(net.ledok.eden_ld.chat.emoji.EmojiRegistry.toDiscord(
                         ChatFormat.toDiscord(ChatStyle.expandShortcuts(sender, RoleIcons.stripForeign(text, sender)),
-                                ChatStyle.formatOptions()));
+                                ChatStyle.formatOptions())));
                 PlayerChatMessage relayed = forDiscord.equals(signed.signedContent()) ? shown
                         : PlayerChatMessage.unsigned(sender.getUUID(), forDiscord);
                 ServerMessageEvents.CHAT_MESSAGE.invoker().onChatMessage(relayed, sender, plainBound);
@@ -404,13 +412,16 @@ public final class ChatChannels {
             // recipient's copy was rebuilt on its own).
             Map<String, Component> localized = RoleIcons.holdsIcon(line) ? new java.util.HashMap<>() : null;
             for (ServerPlayer recipient : recipients) {
+                if (ignoredBy(server, recipient, sender)) {
+                    continue;
+                }
                 recipient.sendSystemMessage(localized == null ? line : localized.computeIfAbsent(
                         RoleIcons.locale(recipient), locale -> RoleIcons.localize(line, locale)));
             }
         }
         if (channel == Channel.GLOBAL) {
             // For players joining later: the recent Global chat (Settings may hide it, like any Global line).
-            ChatHistory.add(Component.empty().append(senderLine).append(content.component()));
+            ChatHistory.add(Component.empty().append(senderLine).append(content.component()), sender.getUUID());
         }
         // The console reads role icons as "[Role]" (RoleIcons.plain), not a private-use character.
         server.logChatMessage(content.component(), plainBound,
@@ -468,6 +479,26 @@ public final class ChatChannels {
         return false;
     }
 
+    /**
+     * Audit L-19: whether {@code recipient} ignores {@code sender} and their client can't hide the line itself. Eden
+     * clients hide ignored players' marked lines on their own (stopping to ignore brings earlier lines back), so they
+     * still get it; unmodded clients would show it, so it isn't sent to them.
+     */
+    private static boolean ignoredBy(MinecraftServer server, ServerPlayer recipient, ServerPlayer sender) {
+        return recipient != sender && !ServerPlayNetworking.canSend(recipient, HubPayloads.ChatChannelState.TYPE)
+                && net.ledok.eden_ld.hub.IgnoreList.ignores(server, recipient.getUUID(), sender.getUUID());
+    }
+
+    private static final java.util.regex.Pattern MASS_PING = java.util.regex.Pattern.compile("@(everyone|here)");
+
+    /**
+     * Audit L-20: "@everyone" and "@here" reach Discord with a zero-width space after the "@", so whatever the bridge
+     * does with mentions, a game line never pings the whole Discord server.
+     */
+    private static String noMassPing(String text) {
+        return text.indexOf('@') < 0 ? text : MASS_PING.matcher(text).replaceAll("@\u200B$1");
+    }
+
     private static void addOnline(MinecraftServer server, Iterable<UUID> members, List<ServerPlayer> into) {
         for (UUID member : members) {
             ServerPlayer online = server.getPlayerList().getPlayer(member);
@@ -484,8 +515,9 @@ public final class ChatChannels {
      * and leaving in red (config) as Styled Chat had it. The name inside is already Eden's
      * display name (prefix and color).
      */
-    private static boolean onGameMessage(MinecraftServer server, Component message) {
-        if (announcing) {
+    private static boolean onGameMessage(MinecraftServer server, Component message, boolean overlay) {
+        if (announcing || overlay) {
+            // Audit L-20: action-bar lines are left alone (re-sending them as chat lost the overlay flag).
             return true;
         }
         // Discord lines from Minestar's bridge (plain text, legacy colors): emojis as images
@@ -497,13 +529,16 @@ public final class ChatChannels {
                 && message.getSiblings().isEmpty()) {
             if (isDiscordLine(message.getString())) {
                 if (!net.ledok.eden_ld.chat.emoji.EmojiRegistry.showDiscordLine(server, message.getString(),
-                        shown -> announceDiscord(server, shown))) {
+                        shown -> announceDiscord(server, withRootStyle(message, shown)))) {
                     announceDiscord(server, message);
                 }
                 return false;
             }
             return !net.ledok.eden_ld.chat.emoji.EmojiRegistry.showDiscordLine(server, message.getString(),
-                    shown -> broadcastTo(server, shown, player -> shown));
+                    shown -> {
+                        Component styled = withRootStyle(message, shown);
+                        broadcastTo(server, styled, player -> styled);
+                    });
         }
         if (!(message.getContents() instanceof TranslatableContents translatable)) {
             return true;
@@ -515,11 +550,11 @@ public final class ChatChannels {
                 : key.startsWith("chat.type.advancement.") ? ChatMarker.Kind.ADVANCEMENT : null;
         if (kind != null) {
             Object[] kindArgs = translatable.getArgs();
-            UUID subject = kindArgs.length > 0 && kindArgs[0] instanceof Component name ? entityId(name) : null;
+            UUID subject = kindArgs.length > 0 && kindArgs[0] instanceof Component name ? subjectOf(server, name) : null;
             // The subject rides in the mark too: players who ignore them don't see it.
             // A vanished player's death or advancement reaches only those who may see them (1.3.140).
-            broadcastTo(server, message, viewer -> subject != null
-                    && net.ledok.eden_ld.hub.moderation.Vanish.hiddenFrom(viewer, subject) ? null
+            broadcastTo(server, message, viewer -> (subject != null
+                    ? net.ledok.eden_ld.hub.moderation.Vanish.hiddenFrom(viewer, subject) : unknownHidden(viewer)) ? null
                     : ChatMarker.mark(message, kind, subject,
                     subject != null && sameParty(server, viewer.getUUID(), subject),
                     subject != null && sameGuild(server, viewer.getUUID(), subject)));
@@ -531,7 +566,7 @@ public final class ChatChannels {
             return true;
         }
         Object[] args = translatable.getArgs();
-        UUID player = args.length > 0 && args[0] instanceof Component name ? entityId(name) : null;
+        UUID player = args.length > 0 && args[0] instanceof Component name ? subjectOf(server, name) : null;
         if (player != null && LuckPermsCompat.metaBool(player, ChatStyle.META_SILENT_JOIN, false)) {
             return false;
         }
@@ -539,8 +574,8 @@ public final class ChatChannels {
                 ? Component.translatable(key, args).withStyle(ChatFormatting.RED) : message;
         // Marked so the Party and Guild tabs show only their members' (no subject: ignoring someone keeps their joins).
         // Vanish (1.3.140): a fake line on (un)vanishing only non-viewers get, a real one of a vanished player only viewers.
-        broadcastTo(server, line, viewer -> player != null
-                && !net.ledok.eden_ld.hub.moderation.Vanish.showsJoinLine(viewer, player) ? null
+        broadcastTo(server, line, viewer -> (player != null
+                ? !net.ledok.eden_ld.hub.moderation.Vanish.showsJoinLine(viewer, player) : unknownHidden(viewer)) ? null
                 : ChatMarker.mark(line, ChatMarker.Kind.JOIN, null,
                 player != null && sameParty(server, viewer.getUUID(), player),
                 player != null && sameGuild(server, viewer.getUUID(), player)));
@@ -627,6 +662,38 @@ public final class ChatChannels {
         } finally {
             announcing = false;
         }
+    }
+
+    /**
+     * Audit L-10: the player a line is about — by the name's entity hover card, else (another mod rebuilt the name
+     * without it) by the online player of that name; null when neither finds one.
+     */
+    @Nullable
+    private static UUID subjectOf(MinecraftServer server, Component name) {
+        UUID id = entityId(name);
+        if (id != null) {
+            return id;
+        }
+        ServerPlayer byName = server.getPlayerList().getPlayerByName(name.getString());
+        return byName == null ? null : byName.getUUID();
+    }
+
+    /**
+     * Audit L-10: a death, advancement or join line whose player isn't known can't be checked against vanish — while
+     * anyone is vanished it goes only to those who may see vanished players, never to everyone.
+     */
+    private static boolean unknownHidden(ServerPlayer viewer) {
+        return net.ledok.eden_ld.hub.moderation.Vanish.onlineCount() > 0
+                && !net.ledok.eden_ld.hub.moderation.Vanish.mayView(viewer);
+    }
+
+    /**
+     * Audit L-20: another mod's root literal, re-rendered from its text (emojis, links), keeps its own style — color,
+     * click and hover — as the parent of the rendered parts.
+     */
+    private static Component withRootStyle(Component original, Component rendered) {
+        return original.getStyle().isEmpty() ? rendered
+                : Component.empty().withStyle(original.getStyle()).append(rendered);
     }
 
     /** The player a display name belongs to: vanilla puts an entity hover card on the name. */

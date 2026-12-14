@@ -191,42 +191,81 @@ public final class MailHub {
             return net.ledok.economy_ld.manager.EconomyManager.getInstance().isRunning();
         }
 
+        /**
+         * Audit M-8: the parts go one after another and the chain stops at the first that fails, so nothing is ever sent
+         * twice. The result is the first part's id when every part arrived, -1 when nothing did (the first part failed,
+         * or building the mail threw), and {@link net.ledok.eden_ld.api.hub.EdenMailApi#PARTIAL} when some parts arrived
+         * and a later one failed (logged with what is missing; the caller must not resend the whole reward).
+         */
         static java.util.concurrent.CompletableFuture<Long> sendReward(
                 net.ledok.eden_ld.api.hub.EdenMailApi.Reward reward) {
-            var content = net.ledok.economy_ld.mail.MailContent.translated(reward.titleKey(), reward.bodyKey(),
-                    reward.args());
-            List<net.ledok.economy_ld.mail.MailAttachment> items = new ArrayList<>();
-            for (ItemStack stack : reward.items()) {
-                items.add(net.ledok.economy_ld.mail.MailAttachment.of(stack));
-            }
-            // More items than one mail holds: as many mails as needed, the coins in the first.
-            int per = Math.max(1, net.ledok.economy_ld.mail.EconomyMail.maxItems());
-            int days = reward.expiryDays() > 0 ? reward.expiryDays()
-                    : net.ledok.economy_ld.mail.EconomyMail.systemExpiryDays();
-            java.util.concurrent.CompletableFuture<Long> chain = java.util.concurrent.CompletableFuture.completedFuture(-1L);
-            int parts = Math.max(1, (items.size() + per - 1) / per);
-            for (int part = 0; part < parts; part++) {
-                List<net.ledok.economy_ld.mail.MailAttachment> slice =
-                        items.subList(Math.min(items.size(), part * per), Math.min(items.size(), (part + 1) * per));
-                var builder = net.ledok.economy_ld.mail.MailDraft.builder(net.ledok.economy_ld.mail.MailKind.REWARD,
-                                content)
-                        .items(List.copyOf(slice))
-                        .expiresInDays(days)
-                        .to(reward.to())
-                        .audienceNote(reward.note());
-                if (!reward.sender().isEmpty()) {
-                    builder.sender(reward.sender(), null);
+            List<net.ledok.economy_ld.mail.MailDraft> drafts = new ArrayList<>();
+            try {
+                var content = net.ledok.economy_ld.mail.MailContent.translated(reward.titleKey(), reward.bodyKey(),
+                        reward.args());
+                List<net.ledok.economy_ld.mail.MailAttachment> items = new ArrayList<>();
+                for (ItemStack stack : reward.items()) {
+                    items.add(net.ledok.economy_ld.mail.MailAttachment.of(stack));
                 }
-                if (part == 0 && reward.coins() > 0) {
-                    builder.coins(reward.coins());
+                // More items than one mail holds: as many mails as needed, the coins in the first.
+                int per = Math.max(1, net.ledok.economy_ld.mail.EconomyMail.maxItems());
+                int days = reward.expiryDays() > 0 ? reward.expiryDays()
+                        : net.ledok.economy_ld.mail.EconomyMail.systemExpiryDays();
+                int parts = Math.max(1, (items.size() + per - 1) / per);
+                for (int part = 0; part < parts; part++) {
+                    List<net.ledok.economy_ld.mail.MailAttachment> slice =
+                            items.subList(Math.min(items.size(), part * per), Math.min(items.size(), (part + 1) * per));
+                    var builder = net.ledok.economy_ld.mail.MailDraft.builder(net.ledok.economy_ld.mail.MailKind.REWARD,
+                                    content)
+                            .items(List.copyOf(slice))
+                            .expiresInDays(days)
+                            .to(reward.to())
+                            .audienceNote(reward.note());
+                    if (!reward.sender().isEmpty()) {
+                        builder.sender(reward.sender(), null);
+                    }
+                    if (part == 0 && reward.coins() > 0) {
+                        builder.coins(reward.coins());
+                    }
+                    drafts.add(builder.build());
                 }
-                var draft = builder.build();
-                chain = chain.thenCompose(previous -> net.ledok.economy_ld.mail.EconomyMail.send(draft));
+            } catch (RuntimeException e) {
+                // Audit M-8: a bad key or item used to escape as an exception instead of the documented -1.
+                EdenLD.LOGGER.error("[Mail] Couldn't build reward mail to {} ({}).", reward.to(), reward.note(), e);
+                return java.util.concurrent.CompletableFuture.completedFuture(-1L);
             }
-            return chain.exceptionally(error -> {
-                EdenLD.LOGGER.error("[Mail] Couldn't send reward mail to {} ({}).", reward.to(), reward.note(), error);
-                return -1L;
-            });
+            return sendParts(reward, drafts, 0, -1L);
+        }
+
+        /** Sends {@code drafts[index]} and, when it arrived, the rest; see {@link #sendReward}. */
+        private static java.util.concurrent.CompletableFuture<Long> sendParts(
+                net.ledok.eden_ld.api.hub.EdenMailApi.Reward reward, List<net.ledok.economy_ld.mail.MailDraft> drafts,
+                int index, long firstId) {
+            java.util.concurrent.CompletableFuture<Long> sent;
+            try {
+                sent = net.ledok.economy_ld.mail.EconomyMail.send(drafts.get(index));
+            } catch (RuntimeException e) {
+                sent = java.util.concurrent.CompletableFuture.failedFuture(e);
+            }
+            return sent.handle((id, error) -> {
+                if (error != null || id == null || id < 0) {
+                    if (index == 0) {
+                        EdenLD.LOGGER.error("[Mail] Couldn't send reward mail to {} ({}).", reward.to(), reward.note(),
+                                error);
+                        return java.util.concurrent.CompletableFuture.completedFuture(-1L);
+                    }
+                    EdenLD.LOGGER.error("[Mail] Reward mail to {} ({}) arrived only in part: parts 1–{} of {} sent "
+                                    + "(first mail #{}), the rest not; staff, send the missing items by hand.",
+                            reward.to(), reward.note(), index, drafts.size(), firstId, error);
+                    return java.util.concurrent.CompletableFuture.completedFuture(
+                            net.ledok.eden_ld.api.hub.EdenMailApi.PARTIAL);
+                }
+                long first = index == 0 ? id : firstId;
+                if (index + 1 >= drafts.size()) {
+                    return java.util.concurrent.CompletableFuture.completedFuture(first);
+                }
+                return sendParts(reward, drafts, index + 1, first);
+            }).thenCompose(next -> next);
         }
 
         private static MinecraftServer server;
@@ -235,8 +274,12 @@ public final class MailHub {
             WardrobeMailExtra.register();
             ServerLifecycleEvents.SERVER_STARTED.register(started -> server = started);
             ServerLifecycleEvents.SERVER_STOPPED.register(stopped -> server = null);
-            ServerPlayNetworking.registerGlobalReceiver(HubPayloads.MailAction.TYPE,
-                    (payload, context) -> context.server().execute(() -> handle(context.player(), payload)));
+            ServerPlayNetworking.registerGlobalReceiver(HubPayloads.MailAction.TYPE, (payload, context) -> {
+                // Audit M-2: each action queues Economy_LD database jobs (CLAIM_SHOP a website push).
+                if (net.ledok.eden_ld.hub.HubRateLimit.MAIL_ACTION.allow(context.player())) {
+                    context.server().execute(() -> handle(context.player(), payload));
+                }
+            });
             ServerPlayConnectionEvents.JOIN.register((handler, sender, joined) ->
                     net.ledok.eden_ld.util.OnServerThread.run(joined, () -> push(handler.player)));
             // The wallet bar's balance: a deposit or withdrawal (from the bar, a right-click or a command) resends it.

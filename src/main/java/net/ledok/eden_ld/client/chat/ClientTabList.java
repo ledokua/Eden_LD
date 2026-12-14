@@ -27,13 +27,25 @@ public final class ClientTabList {
         weights = Map.of();
     }
 
+    /** Audit L-24: the last comparator built, reused while the ranks and vanilla's comparator stay the same. */
+    private static Map<UUID, Integer> cachedRanks;
+    private static Comparator<PlayerInfo> cachedVanilla;
+    private static Comparator<PlayerInfo> cached;
+
     public static Comparator<PlayerInfo> comparator(Comparator<PlayerInfo> vanilla) {
         Map<UUID, Integer> ranks = weights;
         if (ranks.isEmpty()) {
             return vanilla;
         }
-        return Comparator.<PlayerInfo>comparingInt(info -> info.getGameMode() == GameType.SPECTATOR ? 1 : 0)
+        if (ranks == cachedRanks && vanilla == cachedVanilla && cached != null) {
+            return cached;
+        }
+        Comparator<PlayerInfo> built = Comparator.<PlayerInfo>comparingInt(info -> info.getGameMode() == GameType.SPECTATOR ? 1 : 0)
                 .thenComparingInt(info -> -ranks.getOrDefault(info.getProfile().getId(), 0))
                 .thenComparing(vanilla);
+        cachedRanks = ranks;
+        cachedVanilla = vanilla;
+        cached = built;
+        return built;
     }
 }

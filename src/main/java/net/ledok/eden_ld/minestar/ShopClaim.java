@@ -32,9 +32,9 @@ import static ua.com.minestar.Minestar.minestar;
  * <p>
  * Never twice (review findings 1 and 9, 1.3.130): one claim per player at a time, each with its own token, so a late
  * answer from a claim that timed out is dropped instead of delivering an old list. A delivered product is stored in
- * the player's hub data (saved at once) before its confirmation is sent, and stays there until a later platform list
- * no longer has it: while it does, a claim only retries the confirmation, never the commands, and the hub doesn't show
- * it as waiting.
+ * the player's hub data (saved at once) before its confirmation is sent, and stays there (the newest
+ * {@link #UNCONFIRMED_KEEP} per player; audit L-15): while the platform still lists it, a claim only retries the
+ * confirmation, never the commands, and the hub doesn't show it as waiting.
  */
 final class ShopClaim {
 
@@ -45,6 +45,14 @@ final class ShopClaim {
     private static final long CLAIM_TIMEOUT_MS = 60_000;
     /** Per-player hub data: purchases delivered whose confirmation may not have reached the platform yet. */
     private static final String UNCONFIRMED = "shop_unconfirmed";
+    /**
+     * Audit L-15: how many delivered ids a player keeps, oldest dropped first. They are no longer dropped when a list
+     * leaves them out (see {@link #fetched}), so this bounds the record instead; a purchase hundreds of purchases old
+     * is long confirmed.
+     */
+    private static final int UNCONFIRMED_KEEP = 256;
+    /** Audit L-15: a product's commands run at most this many times per claim (a bogus quantity stalled the tick). */
+    private static final int MAX_QUANTITY = 64;
 
     private ShopClaim() {
     }
@@ -219,9 +227,13 @@ final class ShopClaim {
         }
         Set<Long> listed = all.stream().map(ShopProduct::id).collect(Collectors.toSet());
         Set<Long> unconfirmed = unconfirmed(server, uuid);
-        // Only a confirmation takes a product off the platform's list: one no longer listed was confirmed.
-        boolean changed = unconfirmed.retainAll(listed);
+        // Audit L-15: a delivered id the list leaves out is no longer forgotten. Dropping it ("not listed = confirmed")
+        // trusted every answer to be complete: a partial or stale list that skipped it, followed by one that has it
+        // again (its confirmation never landed), delivered it a second time. Kept, it can only block a re-delivery;
+        // the record is bounded by UNCONFIRMED_KEEP instead. Nor is an id dropped when its confirmation succeeds: a
+        // platform still listing it for a moment after the delete would get it delivered again.
         Set<Long> retry = new HashSet<>(unconfirmed);
+        retry.retainAll(listed);
         List<ShopProduct> fresh = new ArrayList<>();
         for (ShopProduct product : all) {
             if (!unconfirmed.contains(product.id()) && (productId == 0 || product.id() == productId)) {
@@ -239,7 +251,7 @@ final class ShopClaim {
             // The Home badge's cached count is stale now.
             net.ledok.eden_ld.hub.HubServer.forgetShopCount(uuid);
         }
-        if (!delivered.isEmpty() || changed) {
+        if (!delivered.isEmpty()) {
             unconfirmed.addAll(delivered);
             storeUnconfirmed(server, uuid, unconfirmed);
         }
@@ -260,7 +272,12 @@ final class ShopClaim {
         for (ShopProduct product : products) {
             int ran = 0;
             int failed = 0;
-            for (int i = 0; i < product.quantity(); i++) {
+            int times = Math.min(product.quantity(), MAX_QUANTITY);
+            if (product.quantity() > MAX_QUANTITY) {
+                EdenLD.LOGGER.error("[Shop] Product {} \"{}\" for {} has quantity {}; ran it {} times. Staff: deliver "
+                        + "the rest by hand.", product.id(), product.name(), playerName, product.quantity(), MAX_QUANTITY);
+            }
+            for (int i = 0; i < times; i++) {
                 // Since minestar 1.3.0, {player} and {player_uuid} arrive already substituted.
                 for (String command : product.commands()) {
                     if (run(server, command)) {
@@ -338,8 +355,9 @@ final class ShopClaim {
         return current != null && current.token() == token && CLAIMING.remove(uuid, current);
     }
 
+    /** In stored order, oldest first (see {@link #UNCONFIRMED_KEEP}). */
     private static Set<Long> unconfirmed(MinecraftServer server, UUID uuid) {
-        Set<Long> ids = new HashSet<>();
+        Set<Long> ids = new java.util.LinkedHashSet<>();
         for (long id : HubData.get(server).peek(uuid).getLongArray(UNCONFIRMED)) {
             ids.add(id);
         }
@@ -353,7 +371,9 @@ final class ShopClaim {
         if (ids.isEmpty()) {
             tag.remove(UNCONFIRMED);
         } else {
-            tag.putLongArray(UNCONFIRMED, ids.stream().mapToLong(Long::longValue).toArray());
+            long[] all = ids.stream().mapToLong(Long::longValue).toArray();
+            tag.putLongArray(UNCONFIRMED, all.length <= UNCONFIRMED_KEEP ? all
+                    : java.util.Arrays.copyOfRange(all, all.length - UNCONFIRMED_KEEP, all.length));
         }
         HubData.saveNow(server);
     }

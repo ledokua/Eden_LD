@@ -270,6 +270,19 @@ public final class EmojiRegistry {
         return executor;
     }
 
+    /**
+     * Audit M-7: reloads run here, one at a time (they ran on the common pool, so two could read, merge and write
+     * emoji.json at once); a reload asked for while one waits to start is the same one.
+     */
+    private static final java.util.concurrent.ExecutorService RELOADER =
+            java.util.concurrent.Executors.newSingleThreadExecutor(task -> {
+                Thread thread = new Thread(task, "Eden emoji reload");
+                thread.setDaemon(true);
+                return thread;
+            });
+    private static final java.util.concurrent.atomic.AtomicBoolean RELOAD_QUEUED =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
     private EmojiRegistry() {
     }
 
@@ -312,8 +325,12 @@ public final class EmojiRegistry {
         // Group permissions granted or taken apply live.
         ServerLifecycleEvents.SERVER_STARTED.register(started -> LuckPermsCompat.onUserDataChange(() ->
                 started.execute(() -> started.getPlayerList().getPlayers().forEach(EmojiRegistry::send))));
-        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.EmojiFavorite.TYPE,
-                (payload, context) -> setFavorite(context.player(), payload.id(), payload.add()));
+        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.EmojiFavorite.TYPE, (payload, context) -> {
+            // Audit M-2: each one ends in a full list send with permission lookups.
+            if (net.ledok.eden_ld.hub.HubRateLimit.CHAT_SETTING.allow(context.player())) {
+                setFavorite(context.player(), payload.id(), payload.add());
+            }
+        });
     }
 
     /**
@@ -421,16 +438,31 @@ public final class EmojiRegistry {
 
     /** Re-reads the list, fetches missing images off-thread, then updates everyone online. */
     public static void reload(MinecraftServer server) {
-        // Discord and the CDN are slow: all of it runs off the server thread.
-        CompletableFuture.runAsync(() -> load(server));
+        // Discord and the CDN are slow: all of it runs off the server thread, one reload at a time (audit M-7).
+        if (!RELOAD_QUEUED.compareAndSet(false, true)) {
+            return;
+        }
+        RELOADER.execute(() -> {
+            RELOAD_QUEUED.set(false);
+            try {
+                load(server);
+            } catch (RuntimeException e) {
+                EdenLD.LOGGER.error("[Emoji] Reload failed; the current list stays.", e);
+            }
+        });
     }
 
     private static void load(MinecraftServer server) {
+        JsonObject root = readRoot();
+        if (root == null) {
+            // Audit M-7: an empty, cut-off or broken emoji.json keeps the emojis in use (it read as an empty list).
+            return;
+        }
         Map<String, Emoji> names = new LinkedHashMap<>();
         Map<String, Emoji> ids = new HashMap<>();
         int codepoint = FIRST_CODEPOINT;
-        List<Group> readGroups = readGroups();
-        for (Map.Entry<String, JsonElement> entry : readList().entrySet()) {
+        List<Group> readGroups = readGroups(root);
+        for (Map.Entry<String, JsonElement> entry : readList(root).entrySet()) {
             String name = entry.getKey();
             if (name.startsWith("_") || !entry.getValue().isJsonPrimitive()) {
                 continue;
@@ -543,20 +575,19 @@ public final class EmojiRegistry {
     }
 
     /**
-     * The {@code emojis} object of emoji.json (written with the starter list when missing), merged
-     * with the Discord server's emojis when the sync is set up — saved when that changed it.
+     * The {@code emojis} object of {@code root} (emoji.json), merged with the Discord server's emojis when the sync is
+     * set up — saved when that changed it (written whole: audit M-7).
      */
-    private static JsonObject readList() {
-        JsonObject list = readFile();
+    private static JsonObject readList(JsonObject root) {
+        JsonObject list = root.getAsJsonObject("emojis");
         if (!DiscordEmojiSync.enabled()) {
             return list;
         }
         JsonObject merged = DiscordEmojiSync.merge(list, HTTP);
         if (!merged.equals(list)) {
             try {
-                JsonObject root = JsonParser.parseString(Files.readString(FILE)).getAsJsonObject();
                 root.add("emojis", merged);
-                Files.writeString(FILE, GSON.toJson(root));
+                net.ledok.eden_ld.hub.wardrobe.WardrobeFiles.write(FILE, GSON.toJson(root));
             } catch (IOException | RuntimeException e) {
                 EdenLD.LOGGER.error("[Emoji] Can't save the synced list to {}.", FILE, e);
             }
@@ -564,7 +595,13 @@ public final class EmojiRegistry {
         return merged;
     }
 
-    private static JsonObject readFile() {
+    /**
+     * emoji.json's root (written with the starter list when missing); null when it can't be used — empty, cut off,
+     * not JSON, or without an {@code emojis} object (audit M-7: such a file read as an empty list and dropped every
+     * emoji until the next reload).
+     */
+    @Nullable
+    private static JsonObject readRoot() {
         try {
             if (!Files.exists(FILE)) {
                 JsonObject root = new JsonObject();
@@ -578,15 +615,23 @@ public final class EmojiRegistry {
                 STARTER.forEach(list::addProperty);
                 root.add("emojis", list);
                 root.add("groups", new JsonObject());
-                Files.createDirectories(FOLDER);
-                Files.writeString(FILE, GSON.toJson(root));
-                return list;
+                net.ledok.eden_ld.hub.wardrobe.WardrobeFiles.write(FILE, GSON.toJson(root));
+                return root;
             }
-            JsonObject root = JsonParser.parseString(Files.readString(FILE)).getAsJsonObject();
-            return root.has("emojis") && root.get("emojis").isJsonObject() ? root.getAsJsonObject("emojis") : new JsonObject();
+            String text = Files.readString(FILE);
+            if (text.isBlank()) {
+                EdenLD.LOGGER.error("[Emoji] {} is empty; keeping the emojis in use.", FILE);
+                return null;
+            }
+            JsonObject root = JsonParser.parseString(text).getAsJsonObject();
+            if (!root.has("emojis") || !root.get("emojis").isJsonObject()) {
+                EdenLD.LOGGER.error("[Emoji] {} has no \"emojis\" object; keeping the emojis in use.", FILE);
+                return null;
+            }
+            return root;
         } catch (IOException | RuntimeException e) {
-            EdenLD.LOGGER.error("[Emoji] Can't read {}.", FILE, e);
-            return new JsonObject();
+            EdenLD.LOGGER.error("[Emoji] Can't read {}; keeping the emojis in use.", FILE, e);
+            return null;
         }
     }
 
@@ -594,13 +639,9 @@ public final class EmojiRegistry {
      * emoji.json's {@code groups}: {@code "id": {"name": ..., "icon": emoji name, "permission":
      * optional node, "emojis": [emoji names]}}.
      */
-    private static List<Group> readGroups() {
+    private static List<Group> readGroups(JsonObject root) {
         List<Group> read = new ArrayList<>();
         try {
-            if (!Files.exists(FILE)) {
-                return read;
-            }
-            JsonObject root = JsonParser.parseString(Files.readString(FILE)).getAsJsonObject();
             if (!root.has("groups") || !root.get("groups").isJsonObject()) {
                 return read;
             }
@@ -616,7 +657,7 @@ public final class EmojiRegistry {
                 read.add(new Group(entry.getKey(), text(group, "name", entry.getKey()), text(group, "icon", ""),
                         text(group, "permission", ""), List.copyOf(emojis)));
             }
-        } catch (IOException | RuntimeException e) {
+        } catch (RuntimeException e) {
             EdenLD.LOGGER.error("[Emoji] Can't read the groups in {}.", FILE, e);
         }
         return read;
@@ -670,29 +711,77 @@ public final class EmojiRegistry {
         String extension = animated ? "gif" : "png";
         Path file = CACHE.resolve(id + "." + extension);
         try {
-            if (!Files.exists(file)) {
+            byte[] bytes = Files.exists(file) ? Files.readAllBytes(file) : null;
+            if (bytes != null && !complete(bytes, animated)) {
+                // Audit M-7: a file cut off (crash or full disk mid-write, before writes went through a temp file) was
+                // kept for good; now it's fetched again.
+                EdenLD.LOGGER.warn("[Emoji] The cached :{}: ({}) is cut off; fetching it again.", name, id);
+                Files.deleteIfExists(file);
+                bytes = null;
+            }
+            boolean downloaded = bytes == null;
+            if (downloaded) {
                 HttpResponse<byte[]> response = HTTP.send(HttpRequest.newBuilder(URI.create(
                                 "https://cdn.discordapp.com/emojis/" + id + "." + extension + "?size=" + IMAGE_SIZE))
                         .timeout(Duration.ofSeconds(15)).GET().build(), HttpResponse.BodyHandlers.ofByteArray());
-                if (response.statusCode() != 200) {
+                if (response.statusCode() != 200 || response.body().length == 0) {
                     EdenLD.LOGGER.warn("[Emoji] :{}: ({}) — Discord answered {}.", name, id, response.statusCode());
                     return null;
                 }
-                Files.createDirectories(CACHE);
-                Files.write(file, response.body());
+                bytes = response.body();
+                writeWhole(file, bytes);
             }
-            byte[] bytes = Files.readAllBytes(file);
-            if (animated) {
-                GifStrip strip = GifStrip.decode(bytes);
-                return new Image(strip.png(), strip.delays());
+            try {
+                if (animated) {
+                    GifStrip strip = GifStrip.decode(bytes);
+                    return new Image(strip.png(), strip.delays());
+                }
+                return new Image(bytes, List.of());
+            } catch (IOException | RuntimeException e) {
+                // A cached file that doesn't decode goes too, so the next reload fetches it again (audit M-7).
+                if (!downloaded) {
+                    Files.deleteIfExists(file);
+                }
+                throw e;
             }
-            return new Image(bytes, List.of());
         } catch (IOException | RuntimeException e) {
             EdenLD.LOGGER.warn("[Emoji] Can't get :{}: ({}): {}", name, id, e.toString());
             return null;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return null;
+        }
+    }
+
+    /**
+     * Whether a cached image is whole (audit M-7): a PNG ends with its IEND chunk, a GIF with its trailer byte. A fresh
+     * download isn't held to this (the HTTP client already checks its length), so an odd file can't be refetched in a
+     * loop.
+     */
+    private static boolean complete(byte[] bytes, boolean animated) {
+        if (animated) {
+            return bytes.length > 6 && bytes[0] == 'G' && bytes[1] == 'I' && bytes[2] == 'F'
+                    && bytes[bytes.length - 1] == 0x3B;
+        }
+        int n = bytes.length;
+        return n > 20 && (bytes[0] & 0xFF) == 0x89 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G'
+                && bytes[n - 8] == 'I' && bytes[n - 7] == 'E' && bytes[n - 6] == 'N' && bytes[n - 5] == 'D';
+    }
+
+    /** Writes the image through a temp file and a move (audit M-7), so it's never left half-written. */
+    private static void writeWhole(Path file, byte[] bytes) throws IOException {
+        Files.createDirectories(file.getParent());
+        Path temp = file.resolveSibling(file.getFileName() + "." + Thread.currentThread().threadId() + ".tmp");
+        try {
+            Files.write(temp, bytes);
+            try {
+                Files.move(temp, file, java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+                Files.move(temp, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            Files.deleteIfExists(temp);
         }
     }
 
@@ -1031,10 +1120,10 @@ public final class EmojiRegistry {
                     && !net.ledok.eden_ld.chat.ChatFormat.hasFormatting(line, net.ledok.eden_ld.chat.ChatStyle.formatOptions())) {
                 return false;
             }
-            broadcast.accept(renderDiscord(line));
+            broadcast.accept(renderDiscord(server, line));
             return true;
         }
-        CompletableFuture.allOf(guests, names).thenRunAsync(() -> broadcast.accept(renderDiscord(line)), server);
+        CompletableFuture.allOf(guests, names).thenRunAsync(() -> broadcast.accept(renderDiscord(server, line)), server);
         return true;
     }
 
@@ -1204,9 +1293,45 @@ public final class EmojiRegistry {
      * A bridge line as shown: mentions as names, Discord's embed-less {@code <link>} without its brackets, then
      * colors, emojis, links and markdown.
      */
-    private static Component renderDiscord(String line) {
+    private static Component renderDiscord(MinecraftServer server, String line) {
         String resolved = net.ledok.eden_ld.chat.DiscordNames.resolve(line).replaceAll("<(https?://[^\\s<>]+)>", "$1");
-        return render(net.ledok.eden_ld.chat.LegacyText.parse(resolved, false));
+        if (resolved.length() > MAX_DISCORD_CHARS) {
+            int cut = MAX_DISCORD_CHARS;
+            if (Character.isHighSurrogate(resolved.charAt(cut - 1))) {
+                cut--;
+            }
+            resolved = resolved.substring(0, cut) + "…";
+        }
+        Component rendered = render(net.ledok.eden_ld.chat.LegacyText.parse(resolved, false));
+        if (encodedLength(server, rendered) <= MAX_DISCORD_BYTES) {
+            return rendered;
+        }
+        // Audit L-20: a long line full of emojis and links grew to 100–200 KB, sent to everyone and replayed to joiners.
+        EdenLD.LOGGER.warn("[Emoji] A Discord line was too large once rendered; shown without emojis and links.");
+        Component plain = net.ledok.eden_ld.chat.LegacyText.parse(resolved, false);
+        if (encodedLength(server, plain) <= MAX_DISCORD_BYTES) {
+            return plain;
+        }
+        String stripped = ChatFormatting.stripFormatting(resolved);
+        return Component.literal(stripped == null ? "" : stripped.length() > 1000 ? stripped.substring(0, 1000) + "…" : stripped);
+    }
+
+    /** Discord lines are cut to this many characters (Discord's own limit with Nitro is 4,000). */
+    private static final int MAX_DISCORD_CHARS = 4000;
+    /** A rendered Discord line's size limit, as UTF-8 bytes of its JSON (as {@code ChatStyle} caps player lines). */
+    private static final int MAX_DISCORD_BYTES = 48 * 1024;
+
+    /** The component's size as UTF-8 JSON, or MAX_VALUE if it can't be encoded. */
+    private static int encodedLength(MinecraftServer server, Component component) {
+        try {
+            return net.minecraft.network.chat.ComponentSerialization.CODEC
+                    .encodeStart(server.registryAccess().createSerializationContext(com.mojang.serialization.JsonOps.INSTANCE),
+                            component)
+                    .result().map(json -> json.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length)
+                    .orElse(Integer.MAX_VALUE);
+        } catch (RuntimeException e) {
+            return Integer.MAX_VALUE;
+        }
     }
 
     /** Every "§" inside a link back to the "&" it was (see {@link #showDiscordLine}). */

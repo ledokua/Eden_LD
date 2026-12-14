@@ -161,19 +161,50 @@ final class ProfileService {
         net.ledok.eden_ld.util.OnServerThread.run(server, () -> flight.waiters.forEach(waiter -> waiter.accept(snapshot)));
     }
 
-    /** Server tick: every {@code profile.refresh_minutes}, online players' profiles are fetched again. */
+    /**
+     * Audit L-5: players whose periodic refresh is due, fetched {@value #REFRESH_PER_TICK} per tick instead of all in
+     * one tick (N concurrent platform calls, then N listener runs together). Server thread only.
+     */
+    private static final java.util.ArrayDeque<UUID> REFRESH_QUEUE = new java.util.ArrayDeque<>();
+    private static final int REFRESH_PER_TICK = 2;
+
+    /** Server tick: every {@code profile.refresh_minutes}, online players' profiles are fetched again, a few a tick. */
     static void tick(MinecraftServer server) {
+        drainRefreshes(server);
         int minutes = EdenLD.CONFIG.profile.refresh_minutes;
         if (minutes <= 0 || ++ticks % (minutes * 1200L) != 0) {
             return;
         }
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-            minestar.getUserProfileByProfileUuid(player.getUUID())
-                    .onSuccess(profile -> store(server, player, profile))
-                    .onFailure(cause -> EdenLD.LOGGER.debug("[Minestar] Profile refresh of {} failed: {}",
-                            player.getGameProfile().getName(), cause.toString()));
+            if (!REFRESH_QUEUE.contains(player.getUUID())) {
+                REFRESH_QUEUE.add(player.getUUID());
+            }
         }
         OTHERS.values().removeIf(timed -> System.currentTimeMillis() - timed.at() > OTHERS_TTL_MS);
         FAILED.values().removeIf(at -> System.currentTimeMillis() - at > FAILED_TTL_MS);
+    }
+
+    private static void drainRefreshes(MinecraftServer server) {
+        for (int started = 0; started < REFRESH_PER_TICK && !REFRESH_QUEUE.isEmpty(); ) {
+            ServerPlayer player = server.getPlayerList().getPlayer(REFRESH_QUEUE.poll());
+            if (player == null || gone(player)) {
+                continue;
+            }
+            started++;
+            try {
+                minestar.getUserProfileByProfileUuid(player.getUUID())
+                        .onSuccess(profile -> store(server, player, profile))
+                        .onFailure(cause -> EdenLD.LOGGER.debug("[Minestar] Profile refresh of {} failed: {}",
+                                player.getGameProfile().getName(), cause.toString()));
+            } catch (RuntimeException e) {
+                EdenLD.LOGGER.debug("[Minestar] Profile refresh of {} didn't start: {}",
+                        player.getGameProfile().getName(), e.toString());
+            }
+        }
+    }
+
+    /** Server stop: nothing left queued for the next world (an integrated server reuses the statics). */
+    static void clearRefreshes() {
+        REFRESH_QUEUE.clear();
     }
 }

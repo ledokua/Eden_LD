@@ -757,6 +757,10 @@ public class PartyManager {
         if (!net.ledok.eden_ld.chat.ChatGuard.allowedText(trimmed)) {
             return Component.translatable("message.eden_ld.text.illegal_characters");
         }
+        // Others see the name (party lists, invites): not while muted, as the guild MOTD (audit L-8).
+        if (net.ledok.eden_ld.chat.ChatGuard.mutedNow(actor)) {
+            return Component.translatable("message.eden_ld.chat.muted");
+        }
         party.name = trimmed;
         return null;
     }

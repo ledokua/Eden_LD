@@ -1256,12 +1256,30 @@ public final class HubPayloads {
             writeList(buf, d.wardrobe, (b, unlock) -> b.writeUtf(unlock, 256));
         }
 
+        /** Server to client (the Moderation window's drafts): unbounded lists, the server's own data. */
         public static MailDraftData read(RegistryFriendlyByteBuf buf) {
             return new MailDraftData(buf.readVarLong(), buf.readUtf(64), buf.readVarInt(), readStrings(buf), readStrings(buf),
                     buf.readUtf(64), buf.readVarInt(), buf.readVarLong(), buf.readUtf(16),
                     readList(buf, b -> new MailText(b.readUtf(16), b.readUtf(256), b.readUtf(16384))),
                     readList(buf, net.minecraft.world.item.ItemStack.STREAM_CODEC::decode),
                     readList(buf, b -> b.readVarInt()), buf.readVarLong(), readList(buf, b -> b.readUtf(256)));
+        }
+
+        /** Most recipients, groups, languages, item stacks and wardrobe unlocks a draft from a client may hold (audit M-1). */
+        static final int MAX_PLAYERS = 256, MAX_GROUPS = 64, MAX_TEXTS = 20, MAX_ITEMS = 64, MAX_WARDROBE_WIRE = 32;
+
+        /**
+         * Client to server ({@link DraftSave}, {@link MailSend}): the same layout with every list and name bounded
+         * (audit M-1), so a modified client can't make the server decode millions of entries before any check.
+         */
+        static MailDraftData readC2S(RegistryFriendlyByteBuf buf) {
+            return new MailDraftData(buf.readVarLong(), buf.readUtf(64), buf.readVarInt(),
+                    readStrings(buf, MAX_PLAYERS, 128), readStrings(buf, MAX_GROUPS, 128),
+                    buf.readUtf(64), buf.readVarInt(), buf.readVarLong(), buf.readUtf(16),
+                    readList(buf, MAX_TEXTS, b -> new MailText(b.readUtf(16), b.readUtf(256), b.readUtf(16384))),
+                    readList(buf, MAX_ITEMS, net.minecraft.world.item.ItemStack.STREAM_CODEC::decode),
+                    readList(buf, MAX_ITEMS, b -> b.readVarInt()), buf.readVarLong(),
+                    readList(buf, MAX_WARDROBE_WIRE, b -> b.readUtf(256)));
         }
     }
 
@@ -1288,6 +1306,12 @@ public final class HubPayloads {
 
         static NewsView read(RegistryFriendlyByteBuf buf) {
             return new NewsView(buf.readUtf(16), readList(buf, b -> new MailText(b.readUtf(16), "", b.readUtf(16384))),
+                    buf.readVarLong(), buf.readUtf(64));
+        }
+
+        /** Client to server ({@link NewsSave}): at most 20 languages (audit M-1). */
+        static NewsView readC2S(RegistryFriendlyByteBuf buf) {
+            return new NewsView(buf.readUtf(16), readList(buf, 20, b -> new MailText(b.readUtf(16), "", b.readUtf(16384))),
                     buf.readVarLong(), buf.readUtf(64));
         }
 
@@ -1323,6 +1347,12 @@ public final class HubPayloads {
             return new LookRule(buf.readUtf(128), buf.readBoolean(), readStrings(buf), buf.readBoolean(),
                     buf.readVarLong());
         }
+
+        /** Client to server ({@link LookRuleSave}): at most 32 groups of 128 characters (audit M-1). */
+        static LookRule readC2S(RegistryFriendlyByteBuf buf) {
+            return new LookRule(buf.readUtf(128), buf.readBoolean(), readStrings(buf, 32, 128), buf.readBoolean(),
+                    buf.readVarLong());
+        }
     }
 
     /** A locked background or theme the picker shows: its price in LC (0: not for sale). */
@@ -1345,7 +1375,7 @@ public final class HubPayloads {
                     buf.writeBoolean(p.theme);
                     LookRule.write(buf, p.rule);
                 },
-                buf -> new LookRuleSave(buf.readBoolean(), LookRule.read(buf)));
+                buf -> new LookRuleSave(buf.readBoolean(), LookRule.readC2S(buf)));
 
         @Override
         public Type<? extends CustomPacketPayload> type() {
@@ -1585,7 +1615,7 @@ public final class HubPayloads {
         public static final StreamCodec<RegistryFriendlyByteBuf, NewsSave> CODEC = StreamCodec.of(
                 (buf, p) -> NewsView.write(buf, new NewsView(p.defaultLanguage, p.texts, 0, "")),
                 buf -> {
-                    NewsView v = NewsView.read(buf);
+                    NewsView v = NewsView.readC2S(buf);
                     return new NewsSave(v.defaultLanguage(), v.texts());
                 });
 
@@ -1650,7 +1680,7 @@ public final class HubPayloads {
                     MailDraftData.write(buf, p.draft);
                     buf.writeBoolean(p.delete);
                 },
-                buf -> new DraftSave(MailDraftData.read(buf), buf.readBoolean()));
+                buf -> new DraftSave(MailDraftData.readC2S(buf), buf.readBoolean()));
 
         @Override
         public Type<? extends CustomPacketPayload> type() {
@@ -1669,7 +1699,7 @@ public final class HubPayloads {
                     MailDraftData.write(buf, p.draft);
                     buf.writeBoolean(p.confirm);
                 },
-                buf -> new MailSend(MailDraftData.read(buf), buf.readBoolean()));
+                buf -> new MailSend(MailDraftData.readC2S(buf), buf.readBoolean()));
 
         @Override
         public Type<? extends CustomPacketPayload> type() {
@@ -2289,7 +2319,7 @@ public final class HubPayloads {
         public static final Type<WaystoneOrder> TYPE = new Type<>(id("waystone_order"));
         public static final StreamCodec<RegistryFriendlyByteBuf, WaystoneOrder> CODEC = StreamCodec.of(
                 (buf, p) -> writeList(buf, p.favorites.subList(0, Math.min(MAX, p.favorites.size())), (b, id) -> b.writeUUID(id)),
-                buf -> new WaystoneOrder(readList(buf, b -> b.readUUID())));
+                buf -> new WaystoneOrder(readList(buf, MAX, b -> b.readUUID())));
 
         @Override
         public Type<? extends CustomPacketPayload> type() {
@@ -2620,19 +2650,23 @@ public final class HubPayloads {
     public record LobbyCreate(net.minecraft.resources.ResourceLocation activity, String difficulty, boolean hardcore,
                               List<String> modifiers, int visibility, int minLevel, boolean edit)
             implements CustomPacketPayload {
+        /** Most run modifiers one request carries (audit M-1: the decoder refuses more; the writer never sends more). */
+        public static final int MAX_MODIFIERS = 32;
         public static final Type<LobbyCreate> TYPE = new Type<>(id("lobby_create"));
         public static final StreamCodec<RegistryFriendlyByteBuf, LobbyCreate> CODEC = StreamCodec.of(
                 (buf, p) -> {
                     buf.writeResourceLocation(p.activity);
                     buf.writeUtf(p.difficulty, 32);
                     buf.writeBoolean(p.hardcore);
-                    writeList(buf, p.modifiers, (b, m) -> b.writeUtf(m, 64));
+                    writeList(buf, p.modifiers.subList(0, Math.min(MAX_MODIFIERS, p.modifiers.size())),
+                            (b, m) -> b.writeUtf(m, 64));
                     buf.writeVarInt(p.visibility);
                     buf.writeVarInt(p.minLevel);
                     buf.writeBoolean(p.edit);
                 },
                 buf -> new LobbyCreate(buf.readResourceLocation(), buf.readUtf(32), buf.readBoolean(),
-                        readList(buf, b -> b.readUtf(64)), buf.readVarInt(), buf.readVarInt(), buf.readBoolean()));
+                        readList(buf, MAX_MODIFIERS, b -> b.readUtf(64)), buf.readVarInt(), buf.readVarInt(),
+                        buf.readBoolean()));
 
         @Override
         public Type<? extends CustomPacketPayload> type() {
@@ -3448,13 +3482,15 @@ public final class HubPayloads {
 
     /** C2S (1.3.94+): a new group chat with this name, the creator and these players in it. */
     public record GroupCreate(String name, List<java.util.UUID> invite) implements CustomPacketPayload {
+        /** Most invites one request carries (audit M-1; a group holds 10 members, DmRules.MAX_MEMBERS). */
+        public static final int MAX_INVITES = 16;
         public static final Type<GroupCreate> TYPE = new Type<>(id("group_create"));
         public static final StreamCodec<RegistryFriendlyByteBuf, GroupCreate> CODEC = StreamCodec.of(
                 (buf, p) -> {
                     buf.writeUtf(p.name, 64);
-                    writeList(buf, p.invite, (b, uuid) -> b.writeUUID(uuid));
+                    writeList(buf, p.invite.subList(0, Math.min(MAX_INVITES, p.invite.size())), (b, uuid) -> b.writeUUID(uuid));
                 },
-                buf -> new GroupCreate(buf.readUtf(64), readList(buf, b -> b.readUUID())));
+                buf -> new GroupCreate(buf.readUtf(64), readList(buf, MAX_INVITES, b -> b.readUUID())));
 
         @Override
         public Type<? extends CustomPacketPayload> type() {
@@ -3740,10 +3776,16 @@ public final class HubPayloads {
 
     /** C2S: emoji images (by id) the client has no cached copy of. */
     public record EmojiRequest(List<String> ids) implements CustomPacketPayload {
+        /**
+         * Most ids one request carries (audit M-1): the server answers at most this many per request anyway
+         * (EmojiRegistry.MAX_REQUEST), so the writer drops the rest and the decoder refuses longer lists.
+         */
+        public static final int MAX = 512;
         public static final Type<EmojiRequest> TYPE = new Type<>(id("emoji_request"));
         public static final StreamCodec<RegistryFriendlyByteBuf, EmojiRequest> CODEC = StreamCodec.of(
-                (buf, p) -> writeList(buf, p.ids, (b, id) -> b.writeUtf(id, EMOJI_TEXT)),
-                buf -> new EmojiRequest(readList(buf, b -> b.readUtf(EMOJI_TEXT))));
+                (buf, p) -> writeList(buf, p.ids.subList(0, Math.min(MAX, p.ids.size())),
+                        (b, id) -> b.writeUtf(id, EMOJI_TEXT)),
+                buf -> new EmojiRequest(readList(buf, MAX, b -> b.readUtf(EMOJI_TEXT))));
 
         @Override
         public Type<? extends CustomPacketPayload> type() {
@@ -4282,8 +4324,9 @@ public final class HubPayloads {
                     ? java.util.Optional.of(net.minecraft.network.chat.ComponentSerialization.STREAM_CODEC.decode(buf))
                     : java.util.Optional.empty();
             String homeAction = buf.readUtf();
-            int count = buf.readVarInt();
-            List<EventButton> buttons = new ArrayList<>(count);
+            // Audit L-23: never pre-size from an unchecked count (a hostile server's two-billion length).
+            int count = listCount(buf);
+            List<EventButton> buttons = new ArrayList<>(Math.min(count, PRESIZE));
             for (int i = 0; i < count; i++) {
                 buttons.add(EventButton.read(buf));
             }
@@ -4303,8 +4346,8 @@ public final class HubPayloads {
                     }
                 },
                 buf -> {
-                    int count = buf.readVarInt();
-                    List<EventLine> events = new ArrayList<>(count);
+                    int count = listCount(buf);
+                    List<EventLine> events = new ArrayList<>(Math.min(count, PRESIZE));
                     for (int i = 0; i < count; i++) {
                         events.add(EventLine.read(buf));
                     }
@@ -4319,14 +4362,16 @@ public final class HubPayloads {
 
     /** A hub event card's button (1.3.163). */
     public record HubEventAction(String source, String event, String action) implements CustomPacketPayload {
+        /** The longest id each part may have (audit M-1); the server never sends longer ones (HubEvents, audit L-2). */
+        public static final int MAX_ID = 64;
         public static final Type<HubEventAction> TYPE = new Type<>(id("hub_event_action"));
         public static final StreamCodec<RegistryFriendlyByteBuf, HubEventAction> CODEC = StreamCodec.of(
                 (buf, p) -> {
-                    buf.writeUtf(p.source);
-                    buf.writeUtf(p.event);
-                    buf.writeUtf(p.action);
+                    buf.writeUtf(p.source, MAX_ID);
+                    buf.writeUtf(p.event, MAX_ID);
+                    buf.writeUtf(p.action, MAX_ID);
                 },
-                buf -> new HubEventAction(buf.readUtf(), buf.readUtf(), buf.readUtf()));
+                buf -> new HubEventAction(buf.readUtf(MAX_ID), buf.readUtf(MAX_ID), buf.readUtf(MAX_ID)));
 
         @Override
         public Type<? extends CustomPacketPayload> type() {
@@ -4424,6 +4469,20 @@ public final class HubPayloads {
         return count;
     }
 
+    /**
+     * A list's length from the wire, refused (the packet fails to decode) when negative or over {@code max} (audit
+     * M-1): a serverbound list is decoded on the Netty thread before any handler check, so one small compressed packet
+     * could otherwise carry millions of entries. For client-to-server codecs; server-to-client ones keep
+     * {@link #listCount(RegistryFriendlyByteBuf)}.
+     */
+    private static int listCount(RegistryFriendlyByteBuf buf, int max) {
+        int count = listCount(buf);
+        if (count > max) {
+            throw new io.netty.handler.codec.DecoderException("List too long: " + count + " > " + max);
+        }
+        return count;
+    }
+
     private static <T> List<T> readList(RegistryFriendlyByteBuf buf,
                                         java.util.function.Function<RegistryFriendlyByteBuf, T> reader) {
         int count = listCount(buf);
@@ -4432,6 +4491,22 @@ public final class HubPayloads {
             list.add(reader.apply(buf));
         }
         return list;
+    }
+
+    /** {@link #readList(RegistryFriendlyByteBuf, java.util.function.Function)} with at most {@code max} entries (audit M-1). */
+    private static <T> List<T> readList(RegistryFriendlyByteBuf buf, int max,
+                                        java.util.function.Function<RegistryFriendlyByteBuf, T> reader) {
+        int count = listCount(buf, max);
+        List<T> list = new ArrayList<>(Math.min(count, PRESIZE));
+        for (int i = 0; i < count; i++) {
+            list.add(reader.apply(buf));
+        }
+        return list;
+    }
+
+    /** At most {@code max} strings of at most {@code maxLength} characters each (audit M-1). */
+    private static List<String> readStrings(RegistryFriendlyByteBuf buf, int max, int maxLength) {
+        return readList(buf, max, b -> b.readUtf(maxLength));
     }
 
     private static void writeStrings(RegistryFriendlyByteBuf buf, List<String> list) {

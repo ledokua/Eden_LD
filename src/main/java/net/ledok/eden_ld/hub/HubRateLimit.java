@@ -82,6 +82,31 @@ public final class HubRateLimit {
      */
     public static final HubRateLimit STAFF_LOG = new HubRateLimit(8, 3.0);
 
+    /**
+     * Ignore and unignore (audit H-2): each change resyncs party and guild data. A burst of 6, then 2 a second.
+     */
+    public static final HubRateLimit IGNORE_ACTION = new HubRateLimit(6, 2.0);
+    /**
+     * Read-only tab and data requests with no bucket of their own (audit M-2: party, friends, settings, guild quests,
+     * activities, duels view, reports list, waystone list): a burst of 10, then 5 a second. Over it the request is
+     * dropped silently; the screen keeps what it shows.
+     */
+    public static final HubRateLimit HUB_REQUEST = new HubRateLimit(10, 5.0);
+    /** Mail actions (audit M-2): each queues Economy_LD jobs, CLAIM_SHOP a website push. A burst of 8, then 3 a second. */
+    public static final HubRateLimit MAIL_ACTION = new HubRateLimit(8, 3.0);
+    /** Waystone favorite, forget, rename and teleport (audit M-2): a burst of 6, then 3 a second. */
+    public static final HubRateLimit WAYSTONE_ACTION = new HubRateLimit(6, 3.0);
+    /** Duel queue and wager actions other than viewing (audit M-2): a burst of 6, then 2 a second. */
+    public static final HubRateLimit DUELS_ACTION = new HubRateLimit(6, 2.0);
+    /** Kit claims and tutorial tour starts (audit M-2): a burst of 4, then 1 a second. */
+    public static final HubRateLimit KIT_ACTION = new HubRateLimit(4, 1.0);
+    /** Poll votes and hub event buttons (audit M-2): a burst of 6, then 2 a second. */
+    public static final HubRateLimit EVENT_ACTION = new HubRateLimit(6, 2.0);
+    /** Emoji favorites and chat channel picks (audit M-2): a burst of 8, then 4 a second. */
+    public static final HubRateLimit CHAT_SETTING = new HubRateLimit(8, 4.0);
+    /** Rental picker choices (audit M-2): a burst of 8, then 4 a second. */
+    public static final HubRateLimit RENTAL_PICK = new HubRateLimit(8, 4.0);
+
     /** A refused player hears about it at most this often, so the refusal itself isn't a packet amplifier. */
     private static final long WARN_GAP_MS = 1_000;
 

@@ -80,8 +80,12 @@ public final class Polls {
     }
 
     public static void initialize() {
-        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.PollVote.TYPE,
-                (payload, context) -> context.server().execute(() -> vote(context.player(), payload.poll(), payload.answer())));
+        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.PollVote.TYPE, (payload, context) -> {
+            // Audit M-2: votes had no rate limit.
+            if (net.ledok.eden_ld.hub.HubRateLimit.EVENT_ACTION.allow(context.player())) {
+                context.server().execute(() -> vote(context.player(), payload.poll(), payload.answer()));
+            }
+        });
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> server.execute(() -> {
             if (current != null && !handler.getPlayer().hasDisconnected()) {
                 ask(handler.getPlayer(), current);

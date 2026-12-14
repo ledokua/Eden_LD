@@ -95,6 +95,8 @@ public final class Vanish {
     private static final Set<UUID> ONLINE = ConcurrentHashMap.newKeySet();
     /** Whether an online player may see vanished staff (the node), cached until they leave or LuckPerms changes. */
     private static final Map<UUID, Boolean> VIEWERS = new ConcurrentHashMap<>();
+    /** Viewers whose {@link #VIEWERS} entry an off-thread {@link #mayView} asked the server thread to fill. */
+    private static final Set<UUID> FILLING = ConcurrentHashMap.newKeySet();
     /** While a fake join / leave line for this player goes out ({@link #announce}): who it is. Server thread. */
     @Nullable
     private static UUID announcing;
@@ -126,6 +128,7 @@ public final class Vanish {
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
             ONLINE.clear();
             VIEWERS.clear();
+            FILLING.clear();
         });
         ServerLifecycleEvents.SERVER_STARTED.register(started ->
                 LuckPermsCompat.onUserDataChange(() -> started.execute(() -> permissionsChanged(started))));
@@ -230,10 +233,34 @@ public final class Vanish {
         return player.getAttachedOrElse(LAST_VISIBLE, 0L);
     }
 
-    /** Whether the player may see vanished staff ({@link EdenPermissions#VANISH}; cached). */
+    /**
+     * Whether the player may see vanished staff ({@link EdenPermissions#VANISH}; cached). Any thread (audit L-10): off
+     * the server thread (Simple Voice Chat's network thread, {@code VoiceChatAudioVanishMixin}) only the cache is read;
+     * a miss answers "no" (the safe side: a voice packet is dropped) and the server thread fills the cache. Computing
+     * there would ask LuckPerms and the op list off-thread, and could put a player who just left back into the cache
+     * after {@code onLeft} dropped them, so they'd rejoin with a stale answer.
+     */
     public static boolean mayView(ServerPlayer viewer) {
-        return VIEWERS.computeIfAbsent(viewer.getUUID(),
-                id -> LuckPermsCompat.hasPermission(viewer, EdenPermissions.VANISH));
+        Boolean cached = VIEWERS.get(viewer.getUUID());
+        if (cached != null) {
+            return cached;
+        }
+        MinecraftServer server = viewer.server;
+        if (!server.isSameThread()) {
+            // One fill per viewer, however many voice packets miss meanwhile.
+            if (FILLING.add(viewer.getUUID())) {
+                server.execute(() -> {
+                    FILLING.remove(viewer.getUUID());
+                    if (!viewer.hasDisconnected()) {
+                        mayView(viewer);
+                    }
+                });
+            }
+            return false;
+        }
+        boolean may = LuckPermsCompat.hasPermission(viewer, EdenPermissions.VANISH);
+        VIEWERS.put(viewer.getUUID(), may);
+        return may;
     }
 
     /**
@@ -382,6 +409,12 @@ public final class Vanish {
             return;
         }
         MinecraftServer server = player.server;
+        if (player.containerMenu != player.inventoryMenu) {
+            // Closed under the old state (audit L-10): a shulker box or chest opened visibly is closed visibly (its
+            // opener count drops, the lid shuts), one opened while vanished is closed silently (it was never counted).
+            // Closing it after the toggle left a lid stuck open, or a count one short, until the next restart.
+            player.closeContainer();
+        }
         if (on) {
             // Seen by everyone until now: friends' "last seen" shows this while they are hidden.
             player.setAttached(LAST_VISIBLE, System.currentTimeMillis());

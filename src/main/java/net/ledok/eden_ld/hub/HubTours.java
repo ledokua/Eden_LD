@@ -24,8 +24,12 @@ public final class HubTours {
     }
 
     public static void initialize() {
-        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.TourStart.TYPE,
-                (payload, context) -> context.server().execute(() -> start(context.player(), payload.tab())));
+        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.TourStart.TYPE, (payload, context) -> {
+            // Audit M-2: tour starts had no rate limit.
+            if (HubRateLimit.KIT_ACTION.allow(context.player())) {
+                context.server().execute(() -> start(context.player(), payload.tab()));
+            }
+        });
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> server.execute(() -> send(handler.getPlayer())));
         // tutorial.json (and with it the tour list) is re-read on /reload.
         ServerLifecycleEvents.END_DATA_PACK_RELOAD.register((server, resources, success) -> sendAll(server));

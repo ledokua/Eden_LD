@@ -53,6 +53,23 @@ public final class CombatTag {
             }
         });
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> TAGGED_UNTIL.clear());
+        // Audit L-22: death ends the fight (the respawned player isn't kept grounded or blocked from switching PvP for
+        // pvp_tag_seconds); the client hears it at respawn. A disconnect keeps a running tag (relogging must not clear
+        // it), but drops an expired one so the map doesn't keep every player who ever fought.
+        ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
+            if (entity instanceof ServerPlayer player) {
+                TAGGED_UNTIL.remove(player.getUUID());
+            }
+        });
+        net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
+            if (!alive) {
+                TAGGED_UNTIL.remove(newPlayer.getUUID());
+                ServerPlayNetworking.send(newPlayer, new Sync(0));
+            }
+        });
+        net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.DISCONNECT.register((handler, server) ->
+                TAGGED_UNTIL.computeIfPresent(handler.getPlayer().getUUID(),
+                        (uuid, until) -> until > System.currentTimeMillis() ? until : null));
 
         // Ahead of the config rule (1000) and typical arena rules (100): combat always grounds.
         EdenFlightApi.register(ResourceLocation.fromNamespaceAndPath(EdenLD.MOD_ID, "pvp_combat"), 50,

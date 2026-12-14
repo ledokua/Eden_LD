@@ -34,7 +34,11 @@ public final class EdenEventsApi {
      * @param joined     whether {@code viewer} is registered (the card is marked)
      * @param home       the Home card's text while the event wants the viewer's attention; null: no Home card
      * @param homeAction the action the Home card's button runs; null: it opens the Activities tab
-     * @param actions    the card's buttons, in order (may be empty)
+     * @param actions    the card's buttons, in order (may be empty; at most 8 are shown)
+     *                   <p>
+     *                   Ids ({@code id}, {@code homeAction}, each action's id, and the source) are 1–64 characters; an
+     *                   event with a bad id or a null title, or a button with a bad id or a null label, is skipped and
+     *                   logged. A provider that throws loses only its own cards for that send.
      */
     public record Event(String id, Component title, Component status, long startsAt, int registered, int minPlayers,
                         int maxPlayers, boolean joined, @Nullable Component home, @Nullable String homeAction,
@@ -52,7 +56,10 @@ public final class EdenEventsApi {
     private EdenEventsApi() {
     }
 
-    /** Adds (or replaces) the provider for {@code source} (your mod id, e.g. "duels_ld"). */
+    /**
+     * Adds (or replaces) the provider for {@code source} (your mod id, e.g. "duels_ld"). Providers are asked in the order
+     * they first registered; at most 12 events are sent per player.
+     */
     public static void register(String source, Provider provider) {
         HubEvents.register(source, provider);
     }

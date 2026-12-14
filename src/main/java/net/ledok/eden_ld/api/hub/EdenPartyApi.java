@@ -106,11 +106,34 @@ public final class EdenPartyApi {
 
     /** Internal — fired by PartyManager; not API. */
     public static void notifyJoin(UUID partyId, UUID player) {
-        LISTENERS.forEach(listener -> listener.onJoin(partyId, player));
+        for (MembershipListener listener : LISTENERS) {
+            try {
+                listener.onJoin(partyId, player);
+            } catch (Throwable e) {
+                failed(listener, "join", e);
+            }
+        }
     }
 
     /** Internal — fired by PartyManager; not API. */
     public static void notifyLeave(UUID partyId, UUID player) {
-        LISTENERS.forEach(listener -> listener.onLeave(partyId, player));
+        for (MembershipListener listener : LISTENERS) {
+            try {
+                listener.onLeave(partyId, player);
+            } catch (Throwable e) {
+                failed(listener, "leave", e);
+            }
+        }
+    }
+
+    /**
+     * Audit L-1: a throwing listener must not stop the others or PartyManager's own cleanup (a disband half done left
+     * friendly-fire protection behind). Errors that must end the JVM still do.
+     */
+    private static void failed(MembershipListener listener, String event, Throwable e) {
+        if (e instanceof VirtualMachineError error) {
+            throw error;
+        }
+        net.ledok.eden_ld.EdenLD.LOGGER.error("[Party] Party {} listener {} failed.", event, listener.getClass().getName(), e);
     }
 }

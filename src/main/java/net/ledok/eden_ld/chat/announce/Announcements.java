@@ -91,7 +91,8 @@ public final class Announcements {
                 afterLoad();
                 return null;
             }
-            AnnouncementsConfig read = AnnouncementsConfig.parse(Files.readString(FILE, StandardCharsets.UTF_8));
+            AnnouncementsConfig read = AnnouncementsConfig.parse(
+                    net.ledok.eden_ld.config.ConfigFiles.readNonBlank(FILE));
             config = read;
             if (atStart) {
                 write(read);
@@ -121,8 +122,10 @@ public final class Announcements {
                 EdenLD.LOGGER.warn("[Tips] announcements.json: the tip \"{}\" has no text.", message.id);
             }
         }
-        // A changed interval applies at once instead of after the old wait.
-        if (remaining > config.interval_max_minutes * 60 || remaining >= 0 && remaining < config.interval_min_minutes * 60) {
+        // A shorter interval applies at once instead of after the old wait. Only a wait longer than the new maximum is
+        // redrawn (audit L-25): redrawing one shorter than the minimum too meant a /reload in the last minutes of the
+        // countdown (any /reload, not only an edit of this file) postponed the next tip by a whole new interval.
+        if (remaining > config.interval_max_minutes * 60) {
             restartTimer();
         }
     }

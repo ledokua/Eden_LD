@@ -97,6 +97,8 @@ public final class EmojiFont {
     private static List<Entry> usable = List.of();
     /** Joined an Eden server (its emoji list arrived): the font exists, standard emojis load on demand. */
     private static boolean connected;
+    /** Bumped by {@link #reset}: cached emoji reads finishing after it are dropped (audit L-24). */
+    private static int sessionGeneration;
     /** Standard emoji sheets opened so far (256 emojis each; kept while on the server). */
     private static final Map<Integer, NativeImage> SHEETS = new HashMap<>();
     private static final int SHEET_GRID = 16;
@@ -433,17 +435,12 @@ public final class EmojiFont {
         roleIconIds = Set.copyOf(received.roleIcons());
         refreshList();
         Set<String> wanted = new HashSet<>();
-        List<String> missing = new ArrayList<>();
+        List<HubPayloads.EmojiRef> toRead = new ArrayList<>();
         for (HubPayloads.EmojiRef ref : list) {
             if (!validId(ref.id()) || !wanted.add(ref.id()) || IMAGES.containsKey(ref.id())) {
                 continue;
             }
-            NativeImage cached = readCached(ref);
-            if (cached != null) {
-                IMAGES.put(ref.id(), cached);
-            } else {
-                missing.add(ref.id());
-            }
+            toRead.add(ref);
         }
         List<NativeImage> dropped = new ArrayList<>();
         IMAGES.keySet().removeIf(id -> {
@@ -457,7 +454,46 @@ public final class EmojiFont {
         revision++;
         // Only after the new font stopped using them.
         dropped.forEach(NativeImage::close);
-        if (!missing.isEmpty() && ClientPlayNetworking.canSend(HubPayloads.EmojiRequest.TYPE)) {
+        if (toRead.isEmpty()) {
+            return;
+        }
+        // Audit L-24: the disk cache (hundreds of PNGs at join) is read and decoded off the render thread; the font
+        // takes them when they're done, and what isn't cached is requested then.
+        int session = sessionGeneration;
+        net.minecraft.Util.ioPool().execute(() -> {
+            Map<String, NativeImage> read = new HashMap<>();
+            List<String> missing = new ArrayList<>();
+            for (HubPayloads.EmojiRef ref : toRead) {
+                NativeImage cached = readCached(ref);
+                if (cached != null) {
+                    read.put(ref.id(), cached);
+                } else {
+                    missing.add(ref.id());
+                }
+            }
+            Minecraft.getInstance().execute(() -> cachedRead(session, read, missing));
+        });
+    }
+
+    /** The cached images {@link #onList} read off-thread (render thread): into the font, unless the session ended. */
+    private static void cachedRead(int session, Map<String, NativeImage> read, List<String> missing) {
+        Set<String> listed = new HashSet<>();
+        list.forEach(ref -> listed.add(ref.id()));
+        boolean added = false;
+        for (Map.Entry<String, NativeImage> image : read.entrySet()) {
+            if (session != sessionGeneration || !listed.contains(image.getKey()) || IMAGES.containsKey(image.getKey())) {
+                image.getValue().close();
+            } else {
+                IMAGES.put(image.getKey(), image.getValue());
+                added = true;
+            }
+        }
+        if (added) {
+            rebuild();
+            revision++;
+        }
+        if (session == sessionGeneration && !missing.isEmpty()
+                && ClientPlayNetworking.canSend(HubPayloads.EmojiRequest.TYPE)) {
             ClientPlayNetworking.send(new HubPayloads.EmojiRequest(missing));
         }
     }
@@ -565,6 +601,10 @@ public final class EmojiFont {
     /** Left the server: its emojis go with it (the disk cache stays). */
     public static void reset() {
         connected = false;
+        // Audit L-24: cached reads still running belong to the old session; sticker characters are per session.
+        sessionGeneration++;
+        STICKER_CODEPOINTS.clear();
+        STICKER_BY_CODEPOINT.clear();
         STICKER_GLYPHS.values().forEach(glyph -> glyph.image.close());
         STICKER_GLYPHS.clear();
         groups = List.of();

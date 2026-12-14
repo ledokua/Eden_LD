@@ -58,11 +58,18 @@ public final class DamageReduction {
             return amount;
         }
         EdenConfig.Combat config = EdenLD.CONFIG.combat;
-        percent = Math.min(percent, config.damage_reduction_cap);
+        // Audit L-25: hand-edited values outside cap 0..100 or share 0..1 would turn the multiplier negative (a heal)
+        // or above 1; clamped here, where they are used, so a /reload can't bring them back.
+        percent = Math.min(percent, clamp(config.damage_reduction_cap, 100.0));
         if (pvpShare && source.getEntity() instanceof Player attacker && attacker != target) {
-            percent *= config.damage_reduction_pvp_share;
+            percent *= clamp(config.damage_reduction_pvp_share, 1.0);
         }
         return (float) (amount * (1.0 - percent / 100.0));
+    }
+
+    /** {@code value} within 0..{@code max}; 0 for NaN. */
+    private static double clamp(double value, double max) {
+        return value > 0 ? Math.min(value, max) : 0;
     }
 
     private static boolean exempt(net.minecraft.world.entity.LivingEntity target, DamageSource source) {

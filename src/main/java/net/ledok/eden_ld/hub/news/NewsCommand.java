@@ -62,12 +62,13 @@ public final class NewsCommand {
                     Files.delete(file);
                 }
             }
+            // Whole or not at all (audit M-7): a cut .md would be published as it is by the next publish.
             for (MailText text : board.texts()) {
-                Files.writeString(FOLDER.resolve(text.language() + ".md"), text.body(), StandardCharsets.UTF_8);
+                net.ledok.eden_ld.config.ConfigFiles.write(FOLDER.resolve(text.language() + ".md"), text.body());
             }
             JsonObject json = new JsonObject();
             json.addProperty("default", board.defaultLanguage());
-            Files.writeString(FOLDER.resolve("news.json"), json + "\n", StandardCharsets.UTF_8);
+            net.ledok.eden_ld.config.ConfigFiles.write(FOLDER.resolve("news.json"), json + "\n");
         } catch (IOException e) {
             EdenLD.LOGGER.error("[News] Can't export to {}.", FOLDER, e);
             source.sendFailure(Component.translatable("message.eden_ld.news.io_failed", e.getMessage()));

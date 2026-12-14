@@ -572,10 +572,11 @@ public final class AdminTools {
                         names.add(command);
                     }
                 }
-                OpOnlyCommands.set(server, names);
-                EdenLD.LOGGER.info("{} set the op-only commands: {}", name, names);
-                StaffAudit.record(admin, "server.op_only", null, String.join(" ", names));
-                yield Component.translatable("message.eden_ld.admin.op_only_saved", names.size());
+                // Audit L-6: the saved list drops Eden's own roots, blank or over-long names and anything past 200.
+                List<String> saved = OpOnlyCommands.set(server, names);
+                EdenLD.LOGGER.info("{} set the op-only commands: {}", name, saved);
+                StaffAudit.record(admin, "server.op_only", null, String.join(" ", saved));
+                yield Component.translatable("message.eden_ld.admin.op_only_saved", saved.size());
             }
             default -> switch (area) {
                 case WORLD -> net.ledok.eden_ld.world.WorldAdmin.act(admin, action.action(), args);

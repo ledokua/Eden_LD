@@ -71,6 +71,8 @@ final class MinestarIntegration {
 
         // Levels move while players play: their profiles are fetched again now and then.
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(ProfileService::tick);
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPED.register(
+                server -> ProfileService.clearRefreshes());
 
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> net.ledok.eden_ld.util.OnServerThread.run(server, () -> {
             ProfileCache.evict(handler.getPlayer().getUUID());

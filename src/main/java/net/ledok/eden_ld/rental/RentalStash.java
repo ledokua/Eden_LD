@@ -252,7 +252,7 @@ public final class RentalStash {
         player.removeAttached(RESUME);
         boolean resumed = false;
         try {
-            if (resume != null && session.equals(resume.getString("session"))) {
+            if (resume != null && session.equals(resume.getString("session")) && !reusedId(player, resume, session, kit)) {
                 // The same session again after a restart: the items exactly as they were, not a fresh kit.
                 resumed = restoreRental(player, resume.getCompound("kit")) > 0;
             }
@@ -359,6 +359,8 @@ public final class RentalStash {
             resume.put("kit", record.contains("death_kit", Tag.TAG_COMPOUND) ? record.getCompound("death_kit")
                     : snapshotRental(player));
             resume.putLong("saved", System.currentTimeMillis());
+            // Audit L-14: which kit it was, so a reused session id with another kit doesn't get these items.
+            resume.putString("kit_id", record.getString("kit"));
             player.setAttached(RESUME, resume);
         } else {
             player.removeAttached(RESUME);
@@ -663,8 +665,9 @@ public final class RentalStash {
     }
 
     /**
-     * A {@link #snapshotRental} back on the player: each item in its slot (a taken slot: anywhere free; no room: the
-     * item is lost, as rental items never drop). How many stacks came back.
+     * A {@link #snapshotRental} back on the player: each item in its slot (a taken slot: anywhere free; no room: an own
+     * stack moves into the stash for it, {@link #makeRoom}; with nothing to move the item is lost, as rental items
+     * never drop). How many stacks came back.
      */
     private static int restoreRental(ServerPlayer player, CompoundTag snapshot) {
         var registries = player.registryAccess();
@@ -698,7 +701,7 @@ public final class RentalStash {
             back += trinkets.size() - leftover[0];
         }
         for (ItemStack stack : elsewhere) {
-            if (inventory.add(stack)) {
+            if (inventory.add(stack) || makeRoom(player) && inventory.add(stack)) {
                 back++;
             } else {
                 EdenLD.LOGGER.warn("[Rental] {}: no room for rental item {} on restore; it's gone.",
@@ -707,6 +710,54 @@ public final class RentalStash {
         }
         return back;
     }
+
+    /**
+     * Audit L-14: a restored rental item with no room used to be lost (rental items never drop). Room is made by
+     * moving one of the player's own (non-rental) stacks into their stash record ({@link #stashItem}), from the back
+     * of the main inventory first; it comes back with their own items at the end. False when there is no stash or
+     * nothing of theirs to move.
+     */
+    private static boolean makeRoom(ServerPlayer player) {
+        Inventory inventory = player.getInventory();
+        // The main inventory (slot 9 up) from its last slot, then the hotbar; armor and offhand stay.
+        for (int slot = inventory.items.size() - 1; slot >= 0; slot--) {
+            ItemStack stack = inventory.getItem(slot);
+            if (stack.isEmpty() || RentalItems.isRental(stack)) {
+                continue;
+            }
+            if (!stashItem(player, stack)) {
+                return false;
+            }
+            inventory.setItem(slot, ItemStack.EMPTY);
+            EdenLD.LOGGER.info("[Rental] {}: own {} moved into the stash to make room for a rental item; it comes "
+                    + "back at the end.", player.getGameProfile().getName(), stack);
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Audit L-14: session ids can come back after a restart (a duel counter starting over), and then an old resume
+     * snapshot was handed to an unrelated session. A resume counts only for the same kit and within
+     * {@link #RESUME_MAX_AGE_MS} of being saved (it is saved at the login that ends the interrupted session; an owner
+     * resuming re-begins seconds after it).
+     */
+    private static boolean reusedId(ServerPlayer player, CompoundTag resume, String session,
+                                    @Nullable ResourceLocation kit) {
+        boolean sameKit = resume.getString("kit_id").equals(kit == null ? "" : kit.toString());
+        boolean recent = System.currentTimeMillis() - resume.getLong("saved") <= RESUME_MAX_AGE_MS;
+        if (sameKit && recent) {
+            return false;
+        }
+        EdenLD.LOGGER.info("[Rental] {}: session id {} was used before (a resume from {} ago{}); a fresh loadout, the "
+                        + "old snapshot is dropped.", player.getGameProfile().getName(), session,
+                java.time.Duration.ofMillis(System.currentTimeMillis() - resume.getLong("saved")),
+                sameKit ? "" : ", another kit");
+        return true;
+    }
+
+    /** See {@link #reusedId}. */
+    private static final long RESUME_MAX_AGE_MS = 10 * 60_000L;
 
     /** Whether the player holds any item of {@code session} (inventory, armor, off-hand, cursor, Trinkets). */
     private static boolean holdsRental(ServerPlayer player, String session) {

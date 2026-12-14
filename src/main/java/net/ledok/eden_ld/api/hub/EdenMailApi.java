@@ -44,9 +44,22 @@ public final class EdenMailApi {
     }
 
     /**
-     * Sends the mail: the new mail's id, or -1 when it couldn't be sent (no Economy_LD, database down, or it reached
-     * nobody). The future completes off the server thread. An online player's Mail tab and its badge update as for any mail;
-     * a chat line is yours to send. More items than the server's per-mail limit are sent in as many mails as needed (the last id is returned).
+     * {@link #sendReward}'s result when a reward split into several mails arrived only in part (1.3.170, audit M-8):
+     * the first mails (the coins ride in the first) were delivered, a later one failed and the rest were not sent. Do
+     * not send the whole reward again (that would duplicate what arrived); Eden logs what is missing for staff.
+     */
+    public static final long PARTIAL = -2;
+
+    /**
+     * Sends the mail: the new mail's id, or -1 when nothing was sent (no Economy_LD, database down, it reached nobody,
+     * or the reward couldn't be built, e.g. a broken item). The future completes off the server thread, and never
+     * exceptionally for these cases. An online player's Mail tab and its badge update as for any mail; a chat line is
+     * yours to send.
+     * <p>
+     * More items than the server's per-mail limit are sent in as many mails as needed, one after another, coins in the
+     * first. The result is then the first mail's id when every part arrived; when a later part fails the sending stops
+     * there (nothing is sent twice) and the result is {@link #PARTIAL}. So: an id &gt; 0 means all of it arrived, -1
+     * means none of it (safe to retry), {@link #PARTIAL} means some of it (don't retry the whole reward).
      */
     public static CompletableFuture<Long> sendReward(Reward reward) {
         return MailHub.sendReward(reward);

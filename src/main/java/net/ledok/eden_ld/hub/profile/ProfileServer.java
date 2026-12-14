@@ -71,6 +71,10 @@ public final class ProfileServer {
         ServerPlayNetworking.registerGlobalReceiver(HubPayloads.BackgroundSelect.TYPE, (payload, context) -> {
             ServerPlayer player = context.player();
             MinecraftServer server = player.getServer();
+            // Audit M-2: a pick resends the profile and the Wardrobe; same bucket as theme picks.
+            if (!net.ledok.eden_ld.hub.HubRateLimit.SETTING_CHANGE.allow(player)) {
+                return;
+            }
             if (server != null && HubSettings.selectBackground(server, player.getUUID(), payload.background())) {
                 send(player, player.getUUID());
                 Wardrobe.send(player);

@@ -68,23 +68,35 @@ public final class ArmorStatsMigration {
         if (defaults.modifiers().isEmpty()) {
             return false; // nothing to rebuild from: leave the piece alone
         }
-        List<ItemAttributeModifiers.Entry> copiedSetStats = new ArrayList<>();
-        List<ItemAttributeModifiers.Entry> added = new ArrayList<>();
+        // Audit M-16: the target list is the item's current set stats plus everything else on the piece, one entry per
+        // (attribute, id, slot) with the piece's own copy winning; a default entry with another id is no longer counted
+        // as an addition on the next pass (which grew the list every 40 ticks). Nothing changes once the piece matches.
+        java.util.Map<List<Object>, ItemAttributeModifiers.Entry> others = new java.util.LinkedHashMap<>();
         for (ItemAttributeModifiers.Entry entry : current.modifiers()) {
-            (isSetStat(entry) ? copiedSetStats : added).add(entry);
+            if (!isSetStat(entry)) {
+                others.putIfAbsent(key(entry), entry);
+            }
         }
-        if (copiedSetStats.equals(defaults.modifiers())) {
+        List<ItemAttributeModifiers.Entry> target = new ArrayList<>();
+        for (ItemAttributeModifiers.Entry entry : defaults.modifiers()) {
+            ItemAttributeModifiers.Entry own = isSetStat(entry) ? null : others.remove(key(entry));
+            target.add(own != null ? own : entry);
+        }
+        target.addAll(others.values());
+        if (target.equals(current.modifiers())) {
             return false;
         }
         ItemAttributeModifiers.Builder builder = ItemAttributeModifiers.builder();
-        for (ItemAttributeModifiers.Entry entry : defaults.modifiers()) {
-            builder.add(entry.attribute(), entry.modifier(), entry.slot());
-        }
-        for (ItemAttributeModifiers.Entry entry : added) {
+        for (ItemAttributeModifiers.Entry entry : target) {
             builder.add(entry.attribute(), entry.modifier(), entry.slot());
         }
         stack.set(DataComponents.ATTRIBUTE_MODIFIERS, builder.build().withTooltip(current.showInTooltip()));
         return true;
+    }
+
+    /** One modifier per attribute, id and slot: what vanilla's attribute map keeps apart. */
+    private static List<Object> key(ItemAttributeModifiers.Entry entry) {
+        return List.of(entry.attribute(), entry.modifier().id(), entry.slot());
     }
 
     /** The class mod's own set stats all use vanilla's per-slot ids ({@code minecraft:armor.chest} and so on). */

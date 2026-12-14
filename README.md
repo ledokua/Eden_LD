@@ -2368,16 +2368,24 @@ Everything Eden_LD reads lives in **`config/eden_ld/`**, **one file per section*
 [World rules](#world-rules)), `announcements.json` (the [server tips](#server-tips); read on its own) and the
 `daily_quests/`, `guild_quests/` and `lang/` folders.
 Missing files and settings are created with their defaults on launch (new settings appear by
-themselves after an update). A file that can't be read (a syntax or type error) runs on its defaults, says so in the
-log and is **not rewritten** (1.3.132), so fixing it and `/reload` (or a restart) brings your values back. The
-exception is `commands.json`: its defaults would unlock every command you made op-only, so a broken one falls back to
-**`commands.json.last-good`**, the copy Eden keeps of the last commands.json it read well.
+themselves after an update, also inside a block such as `combat.json`'s `roll_fast`: since 1.3.170 the file is laid over
+the defaults key by key, so a block written by an older Eden gets the new keys' defaults instead of zeros; lists and
+maps such as `damage_types` are taken from the file as they are). A setting written as `null` gets its default, and
+`null` entries in a list (a trailing comma: `["a", ]`) are dropped. A file that can't be read (a syntax or type error,
+or an empty file) runs on its defaults, says so in the log and is **not rewritten** (1.3.132), so fixing it and a
+restart brings your values back. `/reload` re-reads only `commands.json`, `combat.json`, `hazards.json`,
+`tutorial.json` and `chat_system_only.json` (and the files read on their own: `dimensions.json`,
+`announcements.json`); the other files need a restart. The exception is `commands.json`: its defaults would unlock
+every command you made op-only, so a broken one falls back to **`commands.json.last-good`**, the copy Eden keeps of
+the last commands.json it read well.
 The old single `eden_ld.json` is no longer read (the log warns while it's there: copy what you
 changed into the new files, then delete it). Below, each top-level key is the file of that name:
 
 ```json
 {
   "minestar": {
+    "mode": "auto",
+    "local_friend_limit": 100,
     "prime_role_sync_enabled": true,
     "prime_group": "prime",
     "shop_notify_on_join": true
@@ -2448,7 +2456,15 @@ changed into the new files, then delete it). Below, each top-level key is the fi
     "pvp_damage_multiplier": 0.1,
     "pvp_damage_full_dimensions": ["yggdrasil:dungeon_dim", "yggdrasil:raid_dim", "yggdrasil:pvp_dim"],
     "pvp_regen": { "enabled": true, "window_seconds": 15, "natural_regen_multiplier": 0.25 },
-    "combat_regen": { "enabled": true, "window_seconds": 10, "natural_regen_multiplier": 0.1, "ignore_damage_types": ["minecraft:fall", "minecraft:starve"] }
+    "combat_regen": { "enabled": true, "window_seconds": 10, "natural_regen_multiplier": 0.1, "ignore_damage_types": ["minecraft:fall", "minecraft:starve"] },
+    "stamina_enabled": true,
+    "roll_gap_ticks": 10,
+    "stamina_regen_pause_ticks": 10,
+    "stamina_color": -1523142,
+    "stamina_exhausted_color": -7697782,
+    "roll_fast":   { "cost": 0.0,  "regen": 0.0,   "exhaustion_delay": 0.0, "distance": -0.25, "invulnerable_ticks": 8, "gap_ticks": 10, "push_ticks": 4, "push_decay": 0.7 },
+    "roll_medium": { "cost": 10.0, "regen": -8.0,  "exhaustion_delay": 0.5, "distance": -0.5,  "invulnerable_ticks": 7, "gap_ticks": 13, "push_ticks": 6, "push_decay": 0.7 },
+    "roll_heavy":  { "cost": 20.0, "regen": -15.0, "exhaustion_delay": 1.0, "distance": -0.75, "invulnerable_ticks": 7, "gap_ticks": 14, "push_ticks": 7, "push_decay": 0.8 }
   },
   "chat": {
     "local_radius": 100.0,
@@ -2458,7 +2474,11 @@ changed into the new files, then delete it). Below, each top-level key is the fi
     "join_history_minutes": 120,
     "markdown": true,
     "color_tags": true,
+    "ukrainian_letters": true,
+    "discord_line_marker": "[Discord]",
     "link_color": "#7878ff",
+    "short_links": true,
+    "link_label_max": 32,
     "mention_color": "#7878ff",
     "mention_sound": true,
     "red_leave_messages": true,
@@ -2530,6 +2550,24 @@ admin command open to every player. Root names without the slash; an alias is a 
 own (`tp` next to `teleport`). The console and command blocks keep them. Applied at start and on
 `/reload`, which re-reads the file. `/eden commands dump` shows what each command needs (a listed
 one shows as level 2).
+
+**`minestar.mode`** (1.3.127) — where friends and profiles come from: `auto` (the Minestar platform when its mod is
+installed, else kept on this server), `platform` (only the platform; off without the mod) or `local` (kept on this
+server even with the Minestar mod; no platform calls). The website shop and prime syncing need the platform; locally,
+prime is being in `prime_group`. `local_friend_limit`: most friends a player may have in local mode (0 = no limit).
+
+**`chat.ukrainian_letters`** (1.3.167) — Russian-only letters typed in chat become their Ukrainian counterparts
+(ы→і, ё→ї, э→є, and capitals): players' chat, DMs, staff chat and the hub chat panels; the Discord bridge gets what was
+typed.
+
+**Stamina and rolls** (`combat.json`, 1.3.166) — `stamina_enabled`: Combat Roll costs stamina instead of charges
+(needs Combat Roll). `roll_gap_ticks`: least ticks between two rolls (a type's own `gap_ticks` above 0 replaces it).
+`stamina_regen_pause_ticks`: ticks regen waits after each roll. `stamina_color` / `stamina_exhausted_color`: the bar's
+ARGB colors (as signed integers). `roll_fast`, `roll_medium`, `roll_heavy`: the dodge types picked from the worn
+armor's `falleneden:armor_roll/*` tags; `cost`, `regen`, `exhaustion_delay` and `distance` are added to the base
+attributes (stamina 100, regen 30/s, roll cost 25, exhaustion delay 2 s) and Combat Roll's distance (3 blocks);
+`invulnerable_ticks` replaces Combat Roll's; `push_ticks` spreads the push over that many ticks (1 = one push), each
+tick's share `push_decay` times the one before. Re-read on `/reload` and sent to everyone online.
 
 **`commands.busy_blocked`** — other mods' commands a busy player (a duel, a dungeon run, the tutorial) can't run:
 paying, taking coins out, kits. Every subcommand is covered; the command stays visible and says why. Applied at
@@ -2615,6 +2653,13 @@ is the player's name.
 | `/eden title grants apply` | `eden_ld.admin.titles` | Applies the grant lists in `eden_ld_wardrobe/grants/` now (also done at every start). |
 | `/eden prompt test` | `eden_ld.admin.commands` | Shows you a test [click prompt](#free-cursor-and-shortcuts): START counts down 5 s, then can be pressed (a chat line, then it hides). |
 | `/eden prompt clear` | `eden_ld.admin.commands` | Takes all your click prompts away. |
+| `/eden news export\|publish\|show\|remove <lang>` | `eden_ld.admin.news`, console | The Home tab's news through `config/eden_ld/news/` files (1.3.150) — see [Moderation window](#moderation-window) → News. |
+| `/eden tutorial skip <players>` | `eden_ld.admin.tutorial` | Marks players as having skipped the tutorial (they won't be put into it). |
+| `/eden rental status\|end <player>` | `eden_ld.admin.commands` | [Rental builds](#ranked-pvp): shows a player's rental session, or ends a stuck one (everything back; on a dead player at the respawn). |
+| `/eden rental begin <player> <kit>` | `eden_ld.admin.commands` | Starts a rental with a kit, for testing (end it with `/eden rental end`). |
+| `/eden rental own-copy <player>` | `eden_ld.admin.commands` | Gives a player copies of their own gear, as Duels tournaments do (1.3.164); `end` gives the originals back. |
+| `/eden rental ban-test <player> <level> <bans> [seconds]` | `eden_ld.admin.commands` | Shows the rental picker's ban step (1.3.159); the result goes to the log and the command's source. |
+| `/eden mail reward-test <player>` | `eden_ld.admin.commands` | Sends the player a test reward mail (coins and a copy of the held stack). |
 | `/eden commands dump` | `eden_ld.admin.commands` | Writes every command on the server, by mod, with the op level each needs (and subcommands needing a different one) to `eden_ld-commands.md` in the server folder — for deciding what players get. |
 
 **Admin permissions.** A command with a node in "Who" is for players with that LuckPerms node;
@@ -2716,6 +2761,14 @@ Other mods can register flight rules, read cached Minestar profiles, read player
   spawn-rule crash, Stylish Effects' widgets under Trinkets' columns, Sodium's crumbling-overlay crash, Bundle API's
   empty stacks, Create's attribute filter kick, Mine Cells' leftover border, Farmer's Delight's shift-click statistic
   and the 1.21.2 attribute ids in saved entities.
+
+## Building
+
+`./gradlew build` with JDK 21. The jars Eden compiles against that aren't on a Maven repository (VectorLib, BusyLib,
+Minestar, Arenas_LD, Duels_LD, Economy_LD, Kits_LD, Xaero's Minimap, TreeChop and others, see `build.gradle`) are read
+from `libs/` (and dev-only ones from `devlibs/`), which `.gitignore` leaves out: a fresh clone has to get those jars
+first (build the LeDok mods, download the others at the versions `build.gradle` names) and put them there under the
+file names `build.gradle` uses.
 
 ## Credits
 

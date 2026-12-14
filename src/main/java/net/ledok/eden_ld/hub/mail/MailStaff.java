@@ -54,6 +54,13 @@ public final class MailStaff {
     private static final int MAX_DRAFTS = 30;
     private static final int LOG_SIZE = 200;
     private static final String DEFAULT_SENDER = "Administration";
+    /**
+     * Audit L-15: admins whose confirmed send is in flight (from the recipient lookup until the mail is stored), with
+     * when it started. A second confirm meanwhile (a double click) sent the same draft, coins and items twice. A send
+     * that never answers stops blocking after {@link #SENDING_TIMEOUT_MS}. Server thread.
+     */
+    private static final java.util.Map<UUID, Long> SENDING = new java.util.HashMap<>();
+    private static final long SENDING_TIMEOUT_MS = 60_000L;
 
     private MailStaff() {
     }
@@ -311,6 +318,34 @@ public final class MailStaff {
         if ((staff(player) & HomeData.STAFF_MAIL) == 0 || !MailHub.LOADED) {
             return;
         }
+        UUID admin = player.getUUID();
+        Long started = null;
+        if (payload.confirm()) {
+            long now = System.currentTimeMillis();
+            Long held = SENDING.get(admin);
+            if (held != null && now - held < SENDING_TIMEOUT_MS) {
+                notice(player, Component.translatable("message.eden_ld.mail.send_busy"), false);
+                return;
+            }
+            SENDING.put(admin, now);
+            started = now;
+        }
+        Long token = started;
+        Runnable release = () -> {
+            if (token != null) {
+                SENDING.remove(admin, token);
+            }
+        };
+        try {
+            sendGuarded(player, payload, release);
+        } catch (RuntimeException e) {
+            release.run();
+            throw e;
+        }
+    }
+
+    /** {@link #send} once past its in-flight guard; {@code release} runs on every way out. */
+    private static void sendGuarded(ServerPlayer player, HubPayloads.MailSend payload, Runnable release) {
         MailDraftData draft = sanitize(payload.draft(), player);
         saveDraft(player, new HubPayloads.DraftSave(draft, false));
         long reportId = draftReport(player, draft.id());
@@ -326,6 +361,7 @@ public final class MailStaff {
         }
         resolve(player.server, draft).whenComplete((recipients, error) -> net.ledok.eden_ld.util.OnServerThread.run(player.server, () -> {
             if (error != null) {
+                release.run();
                 EdenLD.LOGGER.warn("[Mail] Can't resolve recipients", error);
                 notice(player, Component.translatable("message.eden_ld.mail.failed"), false);
                 return;
@@ -335,11 +371,20 @@ public final class MailStaff {
             }
             int count = recipients.all() ? -1 : recipients.players().size();
             if (!payload.confirm() || !problems.isEmpty()) {
+                release.run();
                 ServerPlayNetworking.send(player, new HubPayloads.MailSendCheck(draft.id(), count,
                         recipients.unknown(), problems));
                 return;
             }
-            Economy.send(player, draft, recipients, reportId).whenComplete((id, sendError) -> net.ledok.eden_ld.util.OnServerThread.run(player.server, () -> {
+            CompletableFuture<Long> sending;
+            try {
+                sending = Economy.send(player, draft, recipients, reportId);
+            } catch (RuntimeException e) {
+                release.run();
+                throw e;
+            }
+            sending.whenComplete((id, sendError) -> net.ledok.eden_ld.util.OnServerThread.run(player.server, () -> {
+                release.run();
                 if (sendError != null || id == null || id < 0) {
                     EdenLD.LOGGER.warn("[Mail] Sending failed", sendError);
                     notice(player, Component.translatable("message.eden_ld.mail.failed"), false);

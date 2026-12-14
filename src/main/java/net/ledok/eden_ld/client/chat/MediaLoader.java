@@ -51,10 +51,37 @@ public final class MediaLoader {
     private static final long MAX_STILL_PIXELS = 64L * 1024 * 1024;
     private static final Pattern OG_IMAGE = Pattern.compile(
             "<meta[^>]+(?:property|name)=\"(?:og:image|twitter:image)\"[^>]+content=\"([^\"]+)\"");
+    /**
+     * Redirects are followed by hand (audit M-14), each hop checked like the first link ({@link #checkedTarget}): the
+     * client's own redirect handling would follow a public link to a LAN or loopback address.
+     */
     private static final HttpClient HTTP = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(10)).followRedirects(HttpClient.Redirect.NORMAL).build();
+            .connectTimeout(Duration.ofSeconds(10)).followRedirects(HttpClient.Redirect.NEVER).build();
+    private static final int MAX_REDIRECTS = 3;
+
+    private static final java.util.concurrent.atomic.AtomicInteger THREADS = new java.util.concurrent.atomic.AtomicInteger();
+    /**
+     * Audit M-15: media downloads (chat GIFs, stickers, hub images) run here, not on vanilla's shared background pool
+     * that also meshes chunks; a download can block up to {@value #TOTAL_TIMEOUT_SECONDS} s. Three daemon threads,
+     * stopped while idle.
+     */
+    private static final java.util.concurrent.ThreadPoolExecutor EXECUTOR = new java.util.concurrent.ThreadPoolExecutor(
+            3, 3, 30, TimeUnit.SECONDS, new java.util.concurrent.LinkedBlockingQueue<>(), task -> {
+        Thread thread = new Thread(task, "Eden media loader #" + THREADS.incrementAndGet());
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    static {
+        EXECUTOR.allowCoreThreadTimeOut(true);
+    }
 
     private MediaLoader() {
+    }
+
+    /** Where media loads run (audit M-15). */
+    public static java.util.concurrent.Executor executor() {
+        return EXECUTOR;
     }
 
     /**
@@ -203,23 +230,20 @@ public final class MediaLoader {
     private static byte[] download(String link, long max, boolean prefix, Ticket ticket)
             throws IOException, InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TOTAL_TIMEOUT_SECONDS);
-        CompletableFuture<HttpResponse<InputStream>> sending =
-                HTTP.sendAsync(request(link), HttpResponse.BodyHandlers.ofInputStream());
-        ticket.sending(sending);
-        HttpResponse<InputStream> response;
-        try {
-            response = sending.get(Math.max(1, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
-        } catch (TimeoutException e) {
-            sending.cancel(true);
-            throw new IOException("timed out");
-        } catch (CancellationException e) {
-            throw new IOException("cancelled");
-        } catch (ExecutionException e) {
-            Throwable cause = e.getCause();
-            throw cause instanceof IOException io ? io : new IOException(String.valueOf(cause), cause);
-        } catch (InterruptedException e) {
-            sending.cancel(true);
-            throw e;
+        URI target = checkedTarget(link);
+        HttpResponse<InputStream> response = send(target, deadline, ticket);
+        for (int hop = 0; isRedirect(response.statusCode()); hop++) {
+            closeQuietly(response.body());
+            String location = response.headers().firstValue("Location").orElse(null);
+            if (location == null || hop >= MAX_REDIRECTS) {
+                throw new IOException(location == null ? "redirect without a target" : "too many redirects");
+            }
+            try {
+                target = checkedTarget(target.resolve(location.trim()).toString());
+            } catch (IllegalArgumentException e) {
+                throw new IOException("bad redirect target");
+            }
+            response = send(target, deadline, ticket);
         }
         try (InputStream body = response.body()) {
             ticket.body(body);
@@ -269,6 +293,89 @@ public final class MediaLoader {
         }
     }
 
+    /** One request, no redirects followed, its headers awaited until {@code deadline} (System.nanoTime). */
+    private static HttpResponse<InputStream> send(URI target, long deadline, Ticket ticket)
+            throws IOException, InterruptedException {
+        if (ticket.cancelled()) {
+            throw new IOException("cancelled");
+        }
+        CompletableFuture<HttpResponse<InputStream>> sending =
+                HTTP.sendAsync(request(target), HttpResponse.BodyHandlers.ofInputStream());
+        ticket.sending(sending);
+        try {
+            HttpResponse<InputStream> response = sending.get(Math.max(1, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+            ticket.body(response.body());
+            return response;
+        } catch (TimeoutException e) {
+            sending.cancel(true);
+            throw new IOException("timed out");
+        } catch (CancellationException e) {
+            throw new IOException("cancelled");
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            throw cause instanceof IOException io ? io : new IOException(String.valueOf(cause), cause);
+        } catch (InterruptedException e) {
+            sending.cancel(true);
+            throw e;
+        }
+    }
+
+    private static boolean isRedirect(int status) {
+        return status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
+    }
+
+    /**
+     * Audit M-14: a link this game may fetch: https only, and a host that is neither a local name nor resolves to a
+     * loopback, private, link-local, carrier-grade NAT or otherwise non-public address (checked on every redirect hop).
+     * One click must not make the client poke at the player's LAN or own machine.
+     */
+    static URI checkedTarget(String link) throws IOException {
+        URI uri;
+        try {
+            uri = new URI(link);
+        } catch (java.net.URISyntaxException e) {
+            throw new IOException("bad link");
+        }
+        if (!"https".equalsIgnoreCase(uri.getScheme())) {
+            throw new IOException("only https links load");
+        }
+        String host = uri.getHost();
+        if (host == null || host.isEmpty()) {
+            throw new IOException("bad link");
+        }
+        String name = host.toLowerCase(Locale.ROOT);
+        while (name.endsWith(".")) {
+            name = name.substring(0, name.length() - 1);
+        }
+        if (name.isEmpty() || name.equals("localhost") || name.endsWith(".localhost") || name.endsWith(".local")
+                || name.endsWith(".internal") || name.endsWith(".lan") || name.endsWith(".home.arpa")
+                || (!name.contains(".") && !name.startsWith("["))) {
+            throw new IOException("refused a local address");
+        }
+        for (java.net.InetAddress address : java.net.InetAddress.getAllByName(host)) {
+            if (!isPublic(address)) {
+                throw new IOException("refused a local address");
+            }
+        }
+        return uri;
+    }
+
+    private static boolean isPublic(java.net.InetAddress address) {
+        if (address.isAnyLocalAddress() || address.isLoopbackAddress() || address.isLinkLocalAddress()
+                || address.isSiteLocalAddress() || address.isMulticastAddress()) {
+            return false;
+        }
+        byte[] bytes = address.getAddress();
+        if (bytes.length == 4) {
+            int a = bytes[0] & 0xFF;
+            int b = bytes[1] & 0xFF;
+            // 0/8, 100.64/10 (carrier-grade NAT), 198.18/15 (benchmarking), 240/4 and up (reserved, broadcast).
+            return a != 0 && !(a == 100 && (b & 0xC0) == 64) && !(a == 198 && (b == 18 || b == 19)) && a < 240;
+        }
+        // fc00::/7: IPv6 unique local addresses.
+        return bytes.length != 16 || (bytes[0] & 0xFE) != 0xFC;
+    }
+
     private static void closeQuietly(@Nullable InputStream stream) {
         if (stream == null) {
             return;
@@ -280,22 +387,43 @@ public final class MediaLoader {
         }
     }
 
-    private static HttpRequest request(String link) {
-        return HttpRequest.newBuilder(URI.create(link)).timeout(Duration.ofSeconds(20))
+    private static HttpRequest request(URI link) {
+        return HttpRequest.newBuilder(link).timeout(Duration.ofSeconds(20))
                 .header("User-Agent", "Mozilla/5.0 (Minecraft; Eden_LD GIF preview)").GET().build();
     }
 
-    /** A decoded frame as a texture image (render thread). */
+    /**
+     * A decoded frame as a texture image. Plain native memory, no GL: safe on a loader thread (audit L-24: GIFs and
+     * stickers are converted there now, not on the render thread).
+     */
     public static NativeImage toNative(BufferedImage image) {
-        NativeImage out = new NativeImage(image.getWidth(), image.getHeight(), true);
-        for (int y = 0; y < image.getHeight(); y++) {
-            for (int x = 0; x < image.getWidth(); x++) {
-                int argb = image.getRGB(x, y);
+        int width = image.getWidth();
+        int height = image.getHeight();
+        NativeImage out = new NativeImage(width, height, true);
+        int[] row = new int[width];
+        for (int y = 0; y < height; y++) {
+            image.getRGB(0, y, width, 1, row, 0, width);
+            for (int x = 0; x < width; x++) {
+                int argb = row[x];
                 // NativeImage stores ABGR.
                 out.setPixelRGBA(x, y, (argb & 0xFF00FF00) | ((argb >> 16) & 0xFF) | ((argb & 0xFF) << 16));
             }
         }
         return out;
+    }
+
+    /** All frames as texture images (loader thread, audit L-24); on a failure the ones made are freed. */
+    public static List<NativeImage> toNatives(GifStrip.Frames decoded) {
+        List<NativeImage> out = new java.util.ArrayList<>(decoded.images().size());
+        try {
+            for (BufferedImage frame : decoded.images()) {
+                out.add(toNative(frame));
+            }
+            return out;
+        } catch (RuntimeException | Error e) {
+            out.forEach(NativeImage::close);
+            throw e;
+        }
     }
 
     /** The frame showing {@code elapsed} ms into a loop of these delays. */

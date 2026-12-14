@@ -105,6 +105,10 @@ public final class WagersHub {
                 VIEW_LATER.remove(uuid);
             }
             default -> {
+                // Audit M-2: VIEW has its own interval; every other wager action takes from the duels bucket.
+                if (!net.ledok.eden_ld.hub.HubRateLimit.DUELS_ACTION.allow(player)) {
+                    return;
+                }
                 HubPayloads.HubNotice notice;
                 try {
                     notice = DuelsHook.wagerAction(player, action);

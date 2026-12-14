@@ -30,6 +30,18 @@ public abstract class DimensionDataStorageAsyncMixin {
         AsyncSavedData.awaitFile(new File(dataFolder, name + ".dat"));
     }
 
+    /**
+     * Nothing came back for a file that is there: vanilla caught a load error and the store starts empty, and its next
+     * save would overwrite the only copy. A copy is kept first (audit M-6, {@link AsyncSavedData#quarantine}).
+     */
+    @Inject(method = "readSavedData", at = @At("RETURN"))
+    private void eden_ld$quarantineUnreadable(BiFunction<CompoundTag, HolderLookup.Provider, ?> reader,
+                                              DataFixTypes types, String name, CallbackInfoReturnable<?> cir) {
+        if (cir.getReturnValue() == null) {
+            AsyncSavedData.quarantine(new File(dataFolder, name + ".dat"));
+        }
+    }
+
     @Inject(method = "readTagFromDisk", at = @At("HEAD"))
     private void eden_ld$awaitBeforeRead(String name, DataFixTypes types, int version,
                                          CallbackInfoReturnable<?> cir) {

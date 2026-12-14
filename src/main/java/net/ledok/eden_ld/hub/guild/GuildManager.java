@@ -61,6 +61,22 @@ public final class GuildManager extends SavedData {
      */
     private final Map<UUID, Map<UUID, Long>> applicationNotices = new HashMap<>();
 
+    /**
+     * Guild entries the last load could not read (audit M-6), kept as they were and written back with every save, so
+     * one malformed entry doesn't remove its guild (members, bank items, LC) at the next autosave. Fix the entry by hand
+     * (the error is in the log) and it loads again.
+     */
+    private final List<CompoundTag> unreadable = new ArrayList<>();
+
+    /** The store whose bank changed and wants its prompt save at the end of this tick (audit M-4); null if none. */
+    private static volatile GuildManager bankSavePending;
+
+    static {
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(GuildManager::saveBank);
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPED.register(
+                stopped -> bankSavePending = null);
+    }
+
     public static GuildManager get(MinecraftServer server) {
         return EdenData.get(server, FACTORY, "guilds");
     }
@@ -185,6 +201,10 @@ public final class GuildManager extends SavedData {
     public Component create(ServerPlayer founder, String name, String tag, int color) {
         if (guildOf(founder.getUUID()) != null) {
             return error("already_in_guild");
+        }
+        // Everyone reads a guild's name and tag: not while muted, as for the MOTD (audit L-8).
+        if (net.ledok.eden_ld.chat.ChatGuard.mutedNow(founder.getUUID())) {
+            return Component.translatable("message.eden_ld.chat.muted");
         }
         Component bad = validateName(name, null);
         if (bad == null) {
@@ -661,6 +681,10 @@ public final class GuildManager extends SavedData {
         if (guild == null) {
             return error("no_permission");
         }
+        // Audit L-8: a new name everyone reads, not while muted.
+        if (net.ledok.eden_ld.chat.ChatGuard.mutedNow(actor)) {
+            return Component.translatable("message.eden_ld.chat.muted");
+        }
         Component bad = validateName(name, guild);
         if (bad != null) {
             return bad;
@@ -675,6 +699,10 @@ public final class GuildManager extends SavedData {
         Guild guild = leaderGuild(actor);
         if (guild == null) {
             return error("no_permission");
+        }
+        // Audit L-8: as for the name.
+        if (net.ledok.eden_ld.chat.ChatGuard.mutedNow(actor)) {
+            return Component.translatable("message.eden_ld.chat.muted");
         }
         Component bad = validateTag(tag, guild);
         if (bad != null) {
@@ -827,9 +855,36 @@ public final class GuildManager extends SavedData {
         return guild != null && guild.rank(actor).manages() ? guild : null;
     }
 
-    /** For the bank service: any bank change must be saved. */
+    /**
+     * For the bank service: any bank change must be saved, and promptly (audit M-4). Wallets move in Economy_LD's
+     * database at once and inventories at logout, so a bank that waited for the 5-minute autosave rolled back on a
+     * hard kill while the player kept what they took. Coalesced: one guilds.dat save at the end of the tick, however
+     * many bank actions it had.
+     */
     public void markChanged() {
         setDirty();
+        bankSavePending = this;
+    }
+
+    /**
+     * END_SERVER_TICK: writes guilds.dat when a bank changed this tick (audit M-4). The snapshot is built here and
+     * handed to the {@link net.ledok.eden_ld.world.AsyncSavedData} writer, normally on disk a few milliseconds later;
+     * it is not awaited: the gzip of every guild's vault can take tens of milliseconds, and during an autosave the
+     * writer may first finish other files, which this tick should not sit through. The window left is the writer's
+     * queue, not five minutes.
+     */
+    private static void saveBank(MinecraftServer server) {
+        GuildManager pending = bankSavePending;
+        if (pending == null) {
+            return;
+        }
+        bankSavePending = null;
+        if (pending != get(server) || !pending.isDirty()) {
+            return;
+        }
+        java.io.File file = server.getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT)
+                .resolve("data").resolve(EdenLD.MOD_ID + "/guilds.dat").toFile();
+        pending.save(file, server.registryAccess());
     }
 
     public void appendChat(Guild guild, Guild.ChatLine line) {
@@ -875,12 +930,16 @@ public final class GuildManager extends SavedData {
         GuildManager manager = new GuildManager();
         ListTag list = tag.getList("guilds", Tag.TAG_COMPOUND);
         for (int i = 0; i < list.size(); i++) {
+            CompoundTag entry = list.getCompound(i);
             try {
-                Guild guild = Guild.load(list.getCompound(i), registries);
+                Guild guild = Guild.load(entry, registries);
                 manager.guilds.put(guild.id, guild);
                 guild.members.keySet().forEach(member -> manager.memberIndex.put(member, guild.id));
             } catch (Exception e) {
-                EdenLD.LOGGER.error("[Guilds] Skipping an unreadable guild entry.", e);
+                // Kept as it is and saved back (audit M-6): skipped only in play, never deleted.
+                manager.unreadable.add(entry.copy());
+                EdenLD.LOGGER.error("[Guilds] Skipping an unreadable guild entry (\"{}\"); it is kept in guilds.dat "
+                        + "unchanged until fixed.", entry.getString("name"), e);
             }
         }
         return manager;
@@ -890,6 +949,7 @@ public final class GuildManager extends SavedData {
     public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {
         ListTag list = new ListTag();
         guilds.values().forEach(guild -> list.add(guild.save(registries)));
+        unreadable.forEach(entry -> list.add(entry.copy()));
         tag.put("guilds", list);
         return tag;
     }

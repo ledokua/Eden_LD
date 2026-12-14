@@ -55,12 +55,19 @@ public final class HubServer {
                 sendHomeData(context.player());
             }
         });
-        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.PartyDataRequest.TYPE,
-                (payload, context) -> sendPartyData(context.player()));
+        // Audit M-2: the read-only requests below share one silent bucket (the tab keeps what it shows).
+        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.PartyDataRequest.TYPE, (payload, context) -> {
+            if (HubRateLimit.HUB_REQUEST.tryAcquire(context.player())) {
+                sendPartyData(context.player());
+            }
+        });
         ServerPlayNetworking.registerGlobalReceiver(HubPayloads.PartyAction.TYPE,
                 (payload, context) -> handlePartyAction(context.player(), payload));
-        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.FriendsDataRequest.TYPE,
-                (payload, context) -> sendFriendsData(context.player(), false, null));
+        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.FriendsDataRequest.TYPE, (payload, context) -> {
+            if (HubRateLimit.HUB_REQUEST.tryAcquire(context.player())) {
+                sendFriendsData(context.player(), false, null);
+            }
+        });
         ServerPlayNetworking.registerGlobalReceiver(HubPayloads.FriendAction.TYPE,
                 (payload, context) -> handleFriendAction(context.player(), payload));
         // Before flushParties, so a leave's party sync goes out in the same tick (review finding 91).
@@ -96,8 +103,12 @@ public final class HubServer {
                 pushDailies(context.player());
             }
         });
-        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.DailyAction.TYPE,
-                (payload, context) -> handleDailyAction(context.player(), payload));
+        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.DailyAction.TYPE, (payload, context) -> {
+            // Audit M-2: claims and rerolls had no rate limit; they share the hub-request bucket ("slow down").
+            if (HubRateLimit.HUB_REQUEST.allow(context.player())) {
+                handleDailyAction(context.player(), payload);
+            }
+        });
         WaystonesHook.initialize(HubServer::sendWaystones, () -> {
             MinecraftServer server = currentServer;
             if (server != null) {
@@ -108,36 +119,44 @@ public final class HubServer {
                 started -> currentServer = started);
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPED.register(
                 stopped -> currentServer = null);
-        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.WaystonesDataRequest.TYPE,
-                (payload, context) -> sendWaystones(context.player()));
-        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.WaystoneTeleport.TYPE,
-                (payload, context) -> teleportToWaystone(context.player(), payload.waystone()));
+        // Audit M-2: each waystone list rescans every stone and sorts them, so the request shares the silent bucket,
+        // the actions have their own, and the lists they ask for go out once per tick (queueWaystones).
+        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.WaystonesDataRequest.TYPE, (payload, context) -> {
+            if (HubRateLimit.HUB_REQUEST.tryAcquire(context.player())) {
+                queueWaystones(context.player());
+            }
+        });
+        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.WaystoneTeleport.TYPE, (payload, context) -> {
+            if (HubRateLimit.WAYSTONE_ACTION.allow(context.player())) {
+                teleportToWaystone(context.player(), payload.waystone());
+            }
+        });
         ServerPlayNetworking.registerGlobalReceiver(HubPayloads.WaystoneFavorite.TYPE, (payload, context) -> {
             ServerPlayer player = context.player();
-            MinecraftServer server = player.getServer();
-            if (WaystonesHook.LOADED) {
+            if (WaystonesHook.LOADED && HubRateLimit.WAYSTONE_ACTION.allow(player)) {
                 WaystonesHook.setFavorite(player, payload.waystone(), payload.favorite());
-                sendWaystones(player);
+                queueWaystones(player);
             }
         });
         ServerPlayNetworking.registerGlobalReceiver(HubPayloads.WaystoneOrder.TYPE, (payload, context) -> {
-            if (WaystonesHook.LOADED) {
+            if (WaystonesHook.LOADED && HubRateLimit.WAYSTONE_ACTION.allow(context.player())) {
                 setFavoriteOrder(context.server(), context.player().getUUID(), payload.favorites());
-                sendWaystones(context.player());
+                queueWaystones(context.player());
             }
         });
         ServerPlayNetworking.registerGlobalReceiver(HubPayloads.WaystoneForget.TYPE, (payload, context) -> {
-            if (WaystonesHook.LOADED) {
+            if (WaystonesHook.LOADED && HubRateLimit.WAYSTONE_ACTION.allow(context.player())) {
                 WaystonesHook.forget(context.player(), payload.waystone());
-                sendWaystones(context.player());
+                queueWaystones(context.player());
             }
         });
         ServerPlayNetworking.registerGlobalReceiver(HubPayloads.WaystoneRename.TYPE, (payload, context) -> {
-            if (WaystonesHook.LOADED) {
+            if (WaystonesHook.LOADED && HubRateLimit.WAYSTONE_ACTION.allow(context.player())) {
                 WaystonesHook.setAlias(context.player(), payload.waystone(), payload.alias());
-                sendWaystones(context.player());
+                queueWaystones(context.player());
             }
         });
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(HubServer::flushWaystones);
         HubTeleportRules.initialize();
         net.ledok.eden_ld.hub.profile.ProfileServer.initialize();
         net.ledok.eden_ld.hub.guild.GuildServer.initialize();
@@ -145,8 +164,11 @@ public final class HubServer {
         net.ledok.eden_ld.chat.TabList.initialize();
         net.ledok.eden_ld.hub.guild.GuildBankServer.initialize();
         net.ledok.eden_ld.hub.guild.quest.GuildQuests.initialize();
-        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.SettingsDataRequest.TYPE,
-                (payload, context) -> sendSettings(context.player()));
+        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.SettingsDataRequest.TYPE, (payload, context) -> {
+            if (HubRateLimit.HUB_REQUEST.tryAcquire(context.player())) {
+                sendSettings(context.player());
+            }
+        });
         ServerPlayNetworking.registerGlobalReceiver(HubPayloads.SettingChange.TYPE, (payload, context) -> {
             if (settingAllowed(context.player())) {
                 changeSetting(context.player(), payload);
@@ -558,7 +580,8 @@ public final class HubServer {
                 new HubPayloads.ChatEntry(line.sender(), line.name(), line.text()));
         for (UUID member : party.members.keySet()) {
             ServerPlayer online = server.getPlayerList().getPlayer(member);
-            if (online != null) {
+            // Audit L-19: the hub panel's party chat skips members who ignore the sender, server-side.
+            if (online != null && (line.sender() == null || !IgnoreList.ignores(server, member, line.sender()))) {
                 ServerPlayNetworking.send(online, payload);
             }
         }
@@ -855,6 +878,28 @@ public final class HubServer {
         server.getPlayerList().getPlayers().forEach(HubServer::sendWaystones);
     }
 
+    /** Players whose waystone list goes out at the end of this tick, once (audit M-2). Server thread. */
+    private static final java.util.Set<UUID> WAYSTONES_PENDING = new java.util.LinkedHashSet<>();
+
+    /** {@link #sendWaystones} at the end of this tick, once however many requests and actions asked (audit M-2). */
+    private static void queueWaystones(ServerPlayer player) {
+        WAYSTONES_PENDING.add(player.getUUID());
+    }
+
+    private static void flushWaystones(MinecraftServer server) {
+        if (WAYSTONES_PENDING.isEmpty()) {
+            return;
+        }
+        List<UUID> pending = new ArrayList<>(WAYSTONES_PENDING);
+        WAYSTONES_PENDING.clear();
+        for (UUID uuid : pending) {
+            ServerPlayer online = server.getPlayerList().getPlayer(uuid);
+            if (online != null) {
+                sendWaystones(online);
+            }
+        }
+    }
+
     private static void sendWaystones(ServerPlayer player) {
         if (!WaystonesHook.LOADED || player.hasDisconnected()) {
             return;
@@ -944,24 +989,60 @@ public final class HubServer {
                 : HubTeleportRules.cooldownMillisLeft(player.getUUID()) > 0
                 ? Component.translatable("message.eden_ld.waystones.cooldown")
                 : null;
+        if (refused == null && teleportInFlight(player.getUUID())) {
+            refused = Component.translatable("message.eden_ld.waystones.cooldown");
+        }
         if (refused != null) {
             ServerPlayNetworking.send(player, new HubPayloads.WaystoneTeleportResult(false, refused));
-            sendWaystones(player);
+            queueWaystones(player);
             return;
         }
-        WaystonesHook.teleport(player, waystone, error -> {
-            if (player.hasDisconnected()) {
-                return;
-            }
-            if (error == null) {
-                HubTeleportRules.markTeleported(player);
-            }
-            ServerPlayNetworking.send(player, new HubPayloads.WaystoneTeleportResult(error == null,
-                    error == null ? Component.empty() : error));
-            if (error != null) {
-                sendWaystones(player);
-            }
-        });
+        // Audit L-3: the cooldown is stamped only when Waystones reports back, so several packets could each queue a
+        // teleport before it. A provisional in-flight mark refuses the others until the first one finishes.
+        UUID uuid = player.getUUID();
+        TELEPORT_IN_FLIGHT.put(uuid, System.currentTimeMillis() + TELEPORT_IN_FLIGHT_MS);
+        try {
+            WaystonesHook.teleport(player, waystone, error -> {
+                TELEPORT_IN_FLIGHT.remove(uuid);
+                teleportDone(player, error);
+            });
+        } catch (RuntimeException e) {
+            TELEPORT_IN_FLIGHT.remove(uuid);
+            throw e;
+        }
+    }
+
+    /**
+     * Players with a hub waystone teleport queued and not reported back yet (audit L-3), with when the mark lapses: a
+     * Waystones path that never calls back must not lock the player out.
+     */
+    private static final Map<UUID, Long> TELEPORT_IN_FLIGHT = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final long TELEPORT_IN_FLIGHT_MS = 10_000;
+
+    private static boolean teleportInFlight(UUID player) {
+        Long until = TELEPORT_IN_FLIGHT.get(player);
+        if (until == null) {
+            return false;
+        }
+        if (until < System.currentTimeMillis()) {
+            TELEPORT_IN_FLIGHT.remove(player);
+            return false;
+        }
+        return true;
+    }
+
+    private static void teleportDone(ServerPlayer player, @Nullable Component error) {
+        if (player.hasDisconnected()) {
+            return;
+        }
+        if (error == null) {
+            HubTeleportRules.markTeleported(player);
+        }
+        ServerPlayNetworking.send(player, new HubPayloads.WaystoneTeleportResult(error == null,
+                error == null ? Component.empty() : error));
+        if (error != null) {
+            sendWaystones(player);
+        }
     }
 
     // ---------------------------------------------------------------- settings

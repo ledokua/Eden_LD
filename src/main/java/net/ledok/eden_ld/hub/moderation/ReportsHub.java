@@ -41,12 +41,27 @@ public final class ReportsHub {
     }
 
     public static void initialize() {
+        // Rate limited (audit M-2): the tab request rebuilds the whole list and candidate set, so a flood is dropped
+        // silently (HUB_REQUEST, shared read-only bucket). A submission or thread action also takes a token, with the
+        // "slow down" line: ReportDesk's own limits (filing rate, the reply pause) only apply after evidence and scans.
         ServerPlayNetworking.registerGlobalReceiver(HubPayloads.ReportsRequest.TYPE,
-                (payload, context) -> context.server().execute(() -> send(context.player())));
+                (payload, context) -> context.server().execute(() -> {
+                    if (net.ledok.eden_ld.hub.HubRateLimit.HUB_REQUEST.tryAcquire(context.player())) {
+                        send(context.player());
+                    }
+                }));
         ServerPlayNetworking.registerGlobalReceiver(HubPayloads.ReportSubmit.TYPE,
-                (payload, context) -> context.server().execute(() -> submit(context.player(), payload)));
+                (payload, context) -> context.server().execute(() -> {
+                    if (net.ledok.eden_ld.hub.HubRateLimit.HUB_REQUEST.allow(context.player())) {
+                        submit(context.player(), payload);
+                    }
+                }));
         ServerPlayNetworking.registerGlobalReceiver(HubPayloads.ReportThreadAction.TYPE,
-                (payload, context) -> context.server().execute(() -> thread(context.player(), payload)));
+                (payload, context) -> context.server().execute(() -> {
+                    if (net.ledok.eden_ld.hub.HubRateLimit.HUB_REQUEST.allow(context.player())) {
+                        thread(context.player(), payload);
+                    }
+                }));
         // On join: unread staff replies show as the tab's badge at once.
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> server.execute(() -> {
             if (!handler.getPlayer().hasDisconnected()) {

@@ -213,6 +213,10 @@ public final class GuildBankService {
         if (frozen != null) {
             return frozen;
         }
+        // Audit L-12: items added to a dying player are lost with them after the vault was already debited.
+        if (!player.isAlive() || player.hasDisconnected()) {
+            return error("not_alive");
+        }
         int left = itemsLeft(guild, player.getUUID(), tab);
         if (left == 0) {
             return guild.bank.tabRights(guild.rank(player.getUUID()), tab).access() == GuildBank.Access.WITHDRAW

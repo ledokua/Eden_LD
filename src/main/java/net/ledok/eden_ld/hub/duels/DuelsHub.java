@@ -51,13 +51,19 @@ public final class DuelsHub {
             ServerPlayer player = context.player();
             if (payload.open()) {
                 VIEWERS.add(player.getUUID());
-                send(player);
+                // Audit M-2: the view itself is cheap to keep; only the data it sends shares the request bucket.
+                if (net.ledok.eden_ld.hub.HubRateLimit.HUB_REQUEST.tryAcquire(player)) {
+                    send(player);
+                }
             } else {
                 VIEWERS.remove(player.getUUID());
             }
         });
-        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.DuelsQueue.TYPE,
-                (payload, context) -> queue(context.player(), payload.mode(), payload.join()));
+        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.DuelsQueue.TYPE, (payload, context) -> {
+            if (net.ledok.eden_ld.hub.HubRateLimit.DUELS_ACTION.allow(context.player())) {
+                queue(context.player(), payload.mode(), payload.join());
+            }
+        });
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) ->
                 net.ledok.eden_ld.util.OnServerThread.run(server, () -> VIEWERS.remove(handler.getPlayer().getUUID())));
         // A fresh client knows nothing about the queue: tell it.

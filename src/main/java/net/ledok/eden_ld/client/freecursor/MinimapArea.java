@@ -8,6 +8,7 @@ import org.jetbrains.annotations.Nullable;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -143,44 +144,78 @@ final class MinimapArea {
     /** {@code module;id=xaerominimap:minimap;x=0;y=0;centered=false;fromRight=true;fromBottom=false;...} */
     @Nullable
     private static Rect fromConfig(int guiWidth) {
+        Placement placement = placement();
+        if (placement.fromBottom()) {
+            return null;
+        }
+        float left = placement.centered() ? guiWidth / 2f - DEFAULT_SIZE / 2
+                : placement.fromRight() ? guiWidth - placement.x() - DEFAULT_SIZE : placement.x();
+        return new Rect(left, placement.y(), DEFAULT_SIZE, DEFAULT_SIZE);
+    }
+
+    /** The minimap's place from Xaero's config file, as last read. */
+    private record Placement(boolean fromRight, boolean fromBottom, boolean centered, int x, int y) {
+        static final Placement DEFAULT = new Placement(true, false, false, 0, 0);
+    }
+
+    /**
+     * Audit L-24: the file is read at most every {@link #CONFIG_RECHECK_MS} and only again when it changed, not about
+     * once a second on the render thread.
+     */
+    private static final long CONFIG_RECHECK_MS = 10_000;
+    private static Placement cachedPlacement = Placement.DEFAULT;
+    private static long placementCheckedAt = Long.MIN_VALUE;
+    private static long placementModified = Long.MIN_VALUE;
+
+    private static Placement placement() {
+        long now = net.minecraft.Util.getMillis();
+        if (now - placementCheckedAt < CONFIG_RECHECK_MS && placementCheckedAt != Long.MIN_VALUE) {
+            return cachedPlacement;
+        }
+        placementCheckedAt = now;
         Path file = FabricLoader.getInstance().getConfigDir().resolve("xaerohud.txt");
+        try {
+            long modified = Files.isRegularFile(file) ? Files.getLastModifiedTime(file).toMillis() : -1;
+            if (modified == placementModified) {
+                return cachedPlacement;
+            }
+            placementModified = modified;
+            cachedPlacement = modified < 0 ? Placement.DEFAULT : readPlacement(file);
+        } catch (Exception e) {
+            // Unreadable: keep the default top-right corner.
+            cachedPlacement = Placement.DEFAULT;
+        }
+        return cachedPlacement;
+    }
+
+    private static Placement readPlacement(Path file) throws IOException {
         boolean fromRight = true;
         boolean fromBottom = false;
         boolean centered = false;
         int x = 0;
         int y = 0;
-        try {
-            if (Files.isRegularFile(file)) {
-                for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
-                    if (!line.startsWith("module;") || !line.contains("id=xaerominimap:minimap;")) {
-                        continue;
-                    }
-                    for (String part : line.split(";")) {
-                        int eq = part.indexOf('=');
-                        if (eq < 0) {
-                            continue;
-                        }
-                        String key = part.substring(0, eq);
-                        String value = part.substring(eq + 1);
-                        switch (key) {
-                            case "x" -> x = Integer.parseInt(value);
-                            case "y" -> y = Integer.parseInt(value);
-                            case "centered" -> centered = Boolean.parseBoolean(value);
-                            case "fromRight" -> fromRight = Boolean.parseBoolean(value);
-                            case "fromBottom" -> fromBottom = Boolean.parseBoolean(value);
-                            default -> {
-                            }
-                        }
+        for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
+            if (!line.startsWith("module;") || !line.contains("id=xaerominimap:minimap;")) {
+                continue;
+            }
+            for (String part : line.split(";")) {
+                int eq = part.indexOf('=');
+                if (eq < 0) {
+                    continue;
+                }
+                String key = part.substring(0, eq);
+                String value = part.substring(eq + 1);
+                switch (key) {
+                    case "x" -> x = Integer.parseInt(value);
+                    case "y" -> y = Integer.parseInt(value);
+                    case "centered" -> centered = Boolean.parseBoolean(value);
+                    case "fromRight" -> fromRight = Boolean.parseBoolean(value);
+                    case "fromBottom" -> fromBottom = Boolean.parseBoolean(value);
+                    default -> {
                     }
                 }
             }
-        } catch (Exception e) {
-            // Unreadable: keep the default top-right corner.
         }
-        if (fromBottom) {
-            return null;
-        }
-        float left = centered ? guiWidth / 2f - DEFAULT_SIZE / 2 : fromRight ? guiWidth - x - DEFAULT_SIZE : x;
-        return new Rect(left, y, DEFAULT_SIZE, DEFAULT_SIZE);
+        return new Placement(fromRight, fromBottom, centered, x, y);
     }
 }

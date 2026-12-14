@@ -174,7 +174,7 @@ public final class PlayerSummary {
             tag.putString("guild_rank", rank.name().toLowerCase(Locale.ROOT));
         }
         if (LuckPermsCompat.hasPermission(staff, EdenPermissions.REPORTS)) {
-            reports(server, target, tag);
+            reports(server, staff, target, tag);
         }
         tag.put("actions", actions(staff, commandNameOk(server, target, name)));
 
@@ -249,7 +249,7 @@ public final class PlayerSummary {
      * complaints that only named their target (no uuid stored, none backfilled) can't be tied to the player reliably
      * and are left out.
      */
-    private static void reports(MinecraftServer server, UUID target, CompoundTag tag) {
+    private static void reports(MinecraftServer server, ServerPlayer staff, UUID target, CompoundTag tag) {
         List<Report> all = Reports.get(server).all();
         ListTag by = new ListTag();
         ListTag about = new ListTag();
@@ -259,6 +259,10 @@ public final class PlayerSummary {
         int aboutOpen = 0;
         for (int i = all.size() - 1; i >= 0; i--) {
             Report report = all.get(i);
+            if (ReportDesk.hiddenFrom(staff, report)) {
+                // A case about the viewing staff member (audit M-9): not on any player page they open.
+                continue;
+            }
             if (report.reporter.equals(target)) {
                 byCount++;
                 byOpen += report.handled() ? 0 : 1;

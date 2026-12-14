@@ -43,7 +43,11 @@ public final class PlayerPvp {
     /** A player who hits someone they ignore hears why at most this often. */
     private static final long IGNORED_MESSAGE_MS = 2000;
 
-    /** Flags as read from {@link HubSettings} (only this class writes them); cleared when the server stops. */
+    /**
+     * Online players' flags as read from {@link HubSettings} (only this class writes them); dropped at disconnect and
+     * cleared when the server stops. Offline owners (their pets) are read without caching, so uuids that never were a
+     * player can't grow the map (audit M-3).
+     */
     private static final Map<UUID, Boolean> FLAGS = new ConcurrentHashMap<>();
     /** When each attacker last got an "ignored" action bar line. */
     private static final Map<UUID, Long> IGNORED_MESSAGE_AT = new ConcurrentHashMap<>();
@@ -77,6 +81,7 @@ public final class PlayerPvp {
         }));
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> net.ledok.eden_ld.util.OnServerThread.run(server, () -> {
             IGNORED_MESSAGE_AT.remove(handler.getPlayer().getUUID());
+            FLAGS.remove(handler.getPlayer().getUUID());
             server.execute(PlayerPvp::playersChanged);
         }));
         ServerEntityWorldChangeEvents.AFTER_PLAYER_CHANGE_WORLD.register((player, origin, destination) -> sendState(player));
@@ -99,7 +104,9 @@ public final class PlayerPvp {
         Boolean cached = FLAGS.get(player);
         if (cached == null) {
             cached = HubSettings.intSetting(server, player, HubSettings.PVP) != 0;
-            FLAGS.put(player, cached);
+            if (server.getPlayerList().getPlayer(player) != null) {
+                FLAGS.put(player, cached);
+            }
         }
         return cached;
     }
@@ -165,7 +172,11 @@ public final class PlayerPvp {
 
     private static void store(MinecraftServer server, UUID player, boolean on, long switchedAt) {
         HubSettings.setPvp(server, player, on, switchedAt);
-        FLAGS.put(player, on);
+        if (server.getPlayerList().getPlayer(player) != null) {
+            FLAGS.put(player, on);
+        } else {
+            FLAGS.remove(player);
+        }
         playersChanged();
     }
 

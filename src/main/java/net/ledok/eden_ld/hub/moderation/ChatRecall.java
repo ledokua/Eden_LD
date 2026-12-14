@@ -2,6 +2,7 @@ package net.ledok.eden_ld.hub.moderation;
 
 import net.minecraft.network.chat.ChatType;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.FormattedText;
 import net.minecraft.network.chat.OutgoingChatMessage;
 import org.jetbrains.annotations.Nullable;
 
@@ -13,6 +14,7 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -20,7 +22,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * The last {@link #KEEP} chat lines each player received (every channel, system lines and whispers), in memory only,
  * so a complaint can carry what its reporter saw ({@link ReportDesk}). Whispers remember who the other side was:
  * a complaint keeps only those between the reporter and the player they report. Kept across a relog (a reporter may
- * reconnect first), dropped on server stop. Lines arrive from any thread.
+ * reconnect first) for {@link #KEEP_AFTER_LEAVE_MILLIS} after leaving, then dropped (audit L-11: offline players' rings
+ * used to stay until the server stopped); all dropped on server stop. Lines arrive from any thread.
  */
 public final class ChatRecall {
 
@@ -33,16 +36,67 @@ public final class ChatRecall {
     }
 
     private static final Map<UUID, Deque<Line>> LINES = new ConcurrentHashMap<>();
+    /**
+     * How long a player's ring outlives their leaving: as long as a complaint may still name a player who left
+     * ({@code ReportsHub}'s recent list), so a reporter who reconnects to complain still has their evidence.
+     */
+    static final long KEEP_AFTER_LEAVE_MILLIS = 30 * 60_000L;
+    /** When each offline player with a ring left; a join takes them off. */
+    private static final Map<UUID, Long> LEFT = new ConcurrentHashMap<>();
+    private static final int PRUNE_TICKS = 1200;
     /** Set while a private line is sent ({@link #sendPrivate}): it is kept as a whisper, not as a system line. */
     private static final ThreadLocal<Boolean> PRIVATE = ThreadLocal.withInitial(() -> false);
 
     private ChatRecall() {
     }
 
+    /** The leave/join bookkeeping and a once-a-minute prune of rings past {@link #KEEP_AFTER_LEAVE_MILLIS}. */
+    static void initialize() {
+        net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.DISCONNECT.register((handler, server) ->
+                LEFT.put(handler.getPlayer().getUUID(), System.currentTimeMillis()));
+        net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.JOIN.register((handler, sender, server) ->
+                LEFT.remove(handler.getPlayer().getUUID()));
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(server -> {
+            if (server.getTickCount() % PRUNE_TICKS != 0 || LEFT.isEmpty()) {
+                return;
+            }
+            long now = System.currentTimeMillis();
+            LEFT.entrySet().removeIf(entry -> {
+                if (now - entry.getValue() < KEEP_AFTER_LEAVE_MILLIS) {
+                    return false;
+                }
+                // Back online meanwhile (a JOIN not seen, another mod's fake disconnect): keep their ring.
+                if (server.getPlayerList().getPlayer(entry.getKey()) == null) {
+                    LINES.remove(entry.getKey());
+                }
+                return true;
+            });
+        });
+    }
+
+    /**
+     * The line's text, at most {@link #MAX_LINE} characters (audit L-11): the visit stops once that much is gathered,
+     * where {@code getString()} flattened every part of every line (a long system line, a big hover-less tooltip
+     * component) for every recipient only to keep its first 300 characters.
+     */
+    static String flatten(Component component) {
+        StringBuilder out = new StringBuilder();
+        component.visit((FormattedText.ContentConsumer<Boolean>) part -> {
+            int room = MAX_LINE - out.length();
+            if (part.length() >= room) {
+                out.append(part, 0, room);
+                return Optional.of(Boolean.TRUE);
+            }
+            out.append(part);
+            return Optional.empty();
+        });
+        return out.toString();
+    }
+
     /** A system line (Eden's channels, deaths, joins, notices); action-bar lines aren't kept. */
     public static void system(UUID player, Component line) {
         if (!PRIVATE.get()) {
-            add(player, line.getString(), null);
+            add(player, flatten(line), null);
         }
     }
 
@@ -52,7 +106,7 @@ public final class ChatRecall {
      * reported. Group lines pass a partner no name can match ({@code DmRules.GROUP_PARTNER}), so they never do.
      */
     public static void sendPrivate(net.minecraft.server.level.ServerPlayer player, Component line, String with) {
-        add(player.getUUID(), line.getString(), with);
+        add(player.getUUID(), flatten(line), with);
         PRIVATE.set(true);
         try {
             player.sendSystemMessage(line);
@@ -63,7 +117,7 @@ public final class ChatRecall {
 
     /** A signed chat line: a player's message, or a whisper (incoming or the sender's own copy). */
     public static void chat(UUID player, OutgoingChatMessage message, ChatType.Bound bound) {
-        String text = bound.decorate(message.content()).getString();
+        String text = flatten(bound.decorate(message.content()));
         String with = null;
         var key = bound.chatType().unwrapKey().orElse(null);
         if (key != null && key.equals(ChatType.MSG_COMMAND_INCOMING)) {
@@ -115,5 +169,6 @@ public final class ChatRecall {
 
     static void clear() {
         LINES.clear();
+        LEFT.clear();
     }
 }
