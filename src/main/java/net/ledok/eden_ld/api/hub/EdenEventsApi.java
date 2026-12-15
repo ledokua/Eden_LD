@@ -35,6 +35,7 @@ public final class EdenEventsApi {
      * @param home       the Home card's text while the event wants the viewer's attention; null: no Home card
      * @param homeAction the action the Home card's button runs; null: it opens the Activities tab
      * @param actions    the card's buttons, in order (may be empty; at most 8 are shown)
+     * @param rules      the event's rules (1.3.171+): a «Rules» button on the card folds them out; empty: no button
      *                   <p>
      *                   Ids ({@code id}, {@code homeAction}, each action's id, and the source) are 1–64 characters; an
      *                   event with a bad id or a null title, or a button with a bad id or a null label, is skipped and
@@ -42,7 +43,24 @@ public final class EdenEventsApi {
      */
     public record Event(String id, Component title, Component status, long startsAt, int registered, int minPlayers,
                         int maxPlayers, boolean joined, @Nullable Component home, @Nullable String homeAction,
-                        List<Action> actions) {
+                        List<Action> actions, List<Rule> rules) {
+
+        /** An event without rules (the 1.3.163 shape; jars built against it keep working). */
+        public Event(String id, Component title, Component status, long startsAt, int registered, int minPlayers,
+                     int maxPlayers, boolean joined, @Nullable Component home, @Nullable String homeAction,
+                     List<Action> actions) {
+            this(id, title, status, startsAt, registered, minPlayers, maxPlayers, joined, home, homeAction, actions,
+                    List.of());
+        }
+    }
+
+    /**
+     * One line of an event's rules (1.3.171+), shown when the player opens the card's «Rules» fold-out: {@code label}
+     * on the left, {@code value} on the right («Skill tree» · «off»). A rule with a null or empty {@code value} is a
+     * heading for the lines after it. At most {@value net.ledok.eden_ld.hub.events.HubEvents#MAX_RULES} are sent per
+     * event; use your own lang keys.
+     */
+    public record Rule(Component label, @Nullable Component value) {
     }
 
     public interface Provider {

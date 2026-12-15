@@ -58,6 +58,111 @@ final class SettingsTab {
             return;
         }
 
+        // 1.3.173: Simple (the everyday options) or Advanced (everything), this computer's choice.
+        boolean advanced = SettingsMode.advanced();
+        content.item(modeBar(screen, advanced));
+        Settings settings = advanced ? advanced(screen, data) : simple(screen, data);
+
+        SettingsView view = new SettingsView(settings, HubScreen.innerWidth())
+                .tabs(bar -> {
+                    EdenParchment.styleTabs(bar, 50);
+                    bar.id(HubSpotlights.SETTINGS_SECTIONS);
+                })
+                .rowBackground(EdenParchment.framed(EdenParchment.ROW_BG, EdenParchment.HAIRLINE))
+                .searchable(true)
+                .searchWidth(Math.min(168, HubScreen.innerWidth() / 3))
+                .remember(advanced ? "eden_ld/settings" : "eden_ld/settings_simple");
+        view.sizing(Sizing.fill(), Sizing.expand());
+        if (HubState.openSettingsSection != null) {
+            // Asked for a section (the chat channel menu's "Chat settings"): its options are in Advanced.
+            if (!advanced && settings.section(HubState.openSettingsSection) == null) {
+                SettingsMode.setAdvanced(true);
+                screen.onSettingsData();
+                return;
+            }
+            view.section(HubState.openSettingsSection);
+            HubState.openSettingsSection = null;
+        }
+        content.item(view);
+        shownView = new java.lang.ref.WeakReference<>(view);
+    }
+
+    /** «Прості · Розширені» above the page, right-aligned. */
+    private static Flex modeBar(HubScreen screen, boolean advanced) {
+        Flex row = Flex.row().alignItems(Align.CENTER);
+        row.sizing(Sizing.fill(), Sizing.content());
+        row.spacer();
+        row.item(EdenParchment.tabs(List.of(false, true), on -> tr(on ? "mode.advanced" : "mode.simple"), advanced,
+                on -> {
+                    SettingsMode.setAdvanced(on);
+                    screen.onSettingsData();
+                }, 50, "settings_mode"));
+        return row;
+    }
+
+    /**
+     * Simple (1.3.173): the everyday options under Privacy, Chat and Look, each section ending in «More settings in
+     * Advanced». That row carries every Advanced option's name as keywords, so a search for one of them finds the way.
+     */
+    private static Settings simple(HubScreen screen, HubPayloads.SettingsData data) {
+        StringBuilder words = new StringBuilder();
+        for (Settings.Section section : advanced(screen, data).sections()) {
+            for (Settings.Entry entry : section.entries()) {
+                if (entry instanceof Option<?, ?> option) {
+                    words.append(option.label().getString()).append(' ');
+                } else if (entry instanceof Settings.Heading heading) {
+                    words.append(heading.text().getString()).append(' ');
+                }
+            }
+        }
+        String keywords = words.toString().trim();
+
+        Settings settings = new Settings();
+        Settings privacy = settings.section("privacy", tr("tab.privacy"));
+        privacy.heading(tr("section.party"));
+        privacy.add(whoMay("invites_from", HubSettings.PARTY_INVITES_FROM, data.partyInvitesFrom(), data));
+        if (HubState.dmOff >= 0) {
+            dmPrivacy(privacy, data);
+        }
+        privacy.heading(tr("section.profile"));
+        privacy.add(whoMay("profile_visible_to", HubSettings.PROFILE_VISIBLE_TO, data.profileVisibleTo(), data));
+        if (DUELS) {
+            privacy.heading(tr("section.duels"));
+            privacy.add(duelChallenges(data));
+        }
+        ignored(privacy);
+        moreInAdvanced(screen, privacy, keywords);
+
+        Settings chat = settings.section("chat_simple", tr("tab.chat"));
+        chat.heading(tr("section.messages"));
+        chat.add(messages(HubSettings.CHAT_DEATHS, "deaths", data.chatDeaths()));
+        chat.add(messages(HubSettings.CHAT_ADVANCEMENTS, "advancements", data.chatAdvancements()));
+        chat.heading(tr("section.notifications"));
+        chat.add(mentionVolume(data));
+        chat.heading(tr("section.channels"));
+        channelSwitches(chat, data);
+        moreInAdvanced(screen, chat, keywords);
+
+        Settings look = settings.section("look", tr("tab.visual"));
+        look.add(language(data));
+        look.add(theme(screen, data));
+        look.add(compactLayout(screen));
+        look.add(freeCursor());
+        moreInAdvanced(screen, look, keywords);
+        return settings;
+    }
+
+    private static void moreInAdvanced(HubScreen screen, Settings settings, String keywords) {
+        settings.heading(tr("mode.more_heading"));
+        settings.add(Option.action(tr("mode.more"), tr("mode.show_advanced"), () -> {
+                    SettingsMode.setAdvanced(true);
+                    screen.onSettingsData();
+                })
+                .hint(tr("mode.more.hint")).keywords(keywords));
+    }
+
+    /** Advanced: every option, as before 1.3.173. */
+    private static Settings advanced(HubScreen screen, HubPayloads.SettingsData data) {
         Settings settings = new Settings();
         privacy(settings.section("privacy", tr("tab.privacy")), data);
         chat(settings.section("chat", tr("tab.chat")), data);
@@ -70,24 +175,7 @@ final class SettingsTab {
         if (!arenas.isEmpty()) {
             arenas(settings.section("arenas", tr("tab.arenas")), arenas);
         }
-
-        SettingsView view = new SettingsView(settings, HubScreen.innerWidth())
-                .tabs(bar -> {
-                    EdenParchment.styleTabs(bar, 50);
-                    bar.id(HubSpotlights.SETTINGS_SECTIONS);
-                })
-                .rowBackground(EdenParchment.framed(EdenParchment.ROW_BG, EdenParchment.HAIRLINE))
-                .searchable(true)
-                .searchWidth(Math.min(168, HubScreen.innerWidth() / 3))
-                .remember("eden_ld/settings");
-        view.sizing(Sizing.fill(), Sizing.expand());
-        if (HubState.openSettingsSection != null) {
-            // Asked for a section (the chat channel menu's "Chat settings").
-            view.section(HubState.openSettingsSection);
-            HubState.openSettingsSection = null;
-        }
-        content.item(view);
-        shownView = new java.lang.ref.WeakReference<>(view);
+        return settings;
     }
 
     /** The Settings page's view, for the tours' locator. */
@@ -217,14 +305,18 @@ final class SettingsTab {
     /** Duels_LD's wager switches; Duels reads them from the server (EdenSettingsApi). */
     private static void duels(Settings settings, HubPayloads.SettingsData data) {
         settings.heading(tr("section.duels"));
-        settings.add(Option.toggle(tr("duels_challenges"), data.duelsPersonalChallenges(),
-                        on -> send(HubSettings.DUELS_PERSONAL_CHALLENGES, on ? 1 : 0))
-                .text(tr("channel.focus.toggle")).hint(tr("duels_challenges.hint")).defaultValue(true)
-                .keywords("duel", "challenge", "wager", "stake"));
+        settings.add(duelChallenges(data));
         settings.add(Option.toggle(tr("duels_skip_loss_warning"), data.duelsSkipLossWarning(),
                         on -> send(HubSettings.DUELS_SKIP_LOSS_WARNING, on ? 1 : 0))
                 .text(tr("channel.focus.toggle")).hint(tr("duels_skip_loss_warning.hint")).defaultValue(false)
                 .keywords("duel", "wager", "stake", "warning", "popup"));
+    }
+
+    private static Option<?, ?> duelChallenges(HubPayloads.SettingsData data) {
+        return Option.toggle(tr("duels_challenges"), data.duelsPersonalChallenges(),
+                        on -> send(HubSettings.DUELS_PERSONAL_CHALLENGES, on ? 1 : 0))
+                .text(tr("channel.focus.toggle")).hint(tr("duels_challenges.hint")).defaultValue(true)
+                .keywords("duel", "challenge", "wager", "stake");
     }
 
     /** Everyone the player ignores, each with Stop ignoring — the only way back to someone offline. */
@@ -290,16 +382,7 @@ final class SettingsTab {
                             on -> send(HubSettings.CHAT_FOCUS, on ? 1 : 0))
                     .text(tr("channel.focus.toggle")).hint(tr("channel.focus.hint")).defaultValue(false));
         }
-        // A channel shown or hidden in the game's chat (the player's own lines always show); with the new look, its tab.
-        String[] keys = {HubSettings.CHAT_HIDE_GLOBAL, HubSettings.CHAT_HIDE_LOCAL, HubSettings.CHAT_HIDE_PARTY,
-                HubSettings.CHAT_HIDE_GUILD, HubSettings.CHAT_HIDE_DISCORD};
-        String[] names = {"global", "local", "party", "guild", "discord"};
-        for (int i = 0; i < keys.length; i++) {
-            String key = keys[i];
-            boolean hidden = (data.chatHidden() & (1 << i)) != 0;
-            settings.add(Option.toggle(tr("channel." + names[i]), !hidden, on -> send(key, on ? 0 : 1))
-                    .text(tr("channel.toggle")).hint(tr("channel." + names[i] + ".hint")).defaultValue(true));
-        }
+        channelSwitches(settings, data);
         // Per channel, as on its pip's right-click menu: notifications, and a mute while one runs.
         settings.heading(tr("section.channel_notify"));
         for (net.ledok.eden_ld.chat.ChatChannels.Channel channel : net.ledok.eden_ld.chat.ChatChannels.Channel.values()) {
@@ -323,6 +406,19 @@ final class SettingsTab {
                                 tr("unmute"), () -> send(key, 0))
                         .hint(muted).keywords("mute", "unmute"));
             }
+        }
+    }
+
+    /** A channel shown or hidden in the game's chat (the player's own lines always show); with the new look, its tab. */
+    private static void channelSwitches(Settings settings, HubPayloads.SettingsData data) {
+        String[] keys = {HubSettings.CHAT_HIDE_GLOBAL, HubSettings.CHAT_HIDE_LOCAL, HubSettings.CHAT_HIDE_PARTY,
+                HubSettings.CHAT_HIDE_GUILD, HubSettings.CHAT_HIDE_DISCORD};
+        String[] names = {"global", "local", "party", "guild", "discord"};
+        for (int i = 0; i < keys.length; i++) {
+            String key = keys[i];
+            boolean hidden = (data.chatHidden() & (1 << i)) != 0;
+            settings.add(Option.toggle(tr("channel." + names[i]), !hidden, on -> send(key, on ? 0 : 1))
+                    .text(tr("channel.toggle")).hint(tr("channel." + names[i] + ".hint")).defaultValue(true));
         }
     }
 
@@ -358,8 +454,7 @@ final class SettingsTab {
         settings.heading(tr("section.look"));
         settings.add(language(data));
         settings.add(theme(screen, data));
-        settings.add(Option.toggle(tr("compact_layout"), HubWindow.compact(), screen::setCompactLayout)
-                .text(tr("channel.focus.toggle")).hint(tr("compact_layout.hint")).defaultValue(false));
+        settings.add(compactLayout(screen));
         settings.add(Option.toggle(tr("theme_icons"), !data.themeIconsOff(),
                         on -> send(HubSettings.THEME_ICONS_OFF, on ? 0 : 1))
                 .text(tr("theme_icons.toggle")).hint(tr("theme_icons.hint")).defaultValue(true));
@@ -382,9 +477,7 @@ final class SettingsTab {
      */
     private static void shortcuts(HubScreen screen, Settings settings) {
         settings.heading(tr("section.free_cursor"));
-        settings.add(Option.toggle(tr("free_cursor"), FreeCursorSettings.enabled(), FreeCursorSettings::setEnabled)
-                .text(tr("channel.focus.toggle")).hint(tr("free_cursor.hint")).defaultValue(true)
-                .keywords("free cursor", "mouse", "alt", "shortcut", "cursor"));
+        settings.add(freeCursor());
         net.minecraft.client.KeyMapping key = net.ledok.eden_ld.client.freecursor.FreeCursorController.key;
         if (key != null) {
             settings.add(Option.action(tr("free_cursor.key"), tr("free_cursor.key.change"), () -> {
@@ -423,6 +516,17 @@ final class SettingsTab {
                     .text(tr("shortcut_bar.button.toggle")).defaultValue(shortcut.byDefault())
                     .keywords("shortcut", "button", "bar", shortcut.id()));
         }
+    }
+
+    private static Option<?, ?> compactLayout(HubScreen screen) {
+        return Option.toggle(tr("compact_layout"), HubWindow.compact(), screen::setCompactLayout)
+                .text(tr("channel.focus.toggle")).hint(tr("compact_layout.hint")).defaultValue(false);
+    }
+
+    private static Option<?, ?> freeCursor() {
+        return Option.toggle(tr("free_cursor"), FreeCursorSettings.enabled(), FreeCursorSettings::setEnabled)
+                .text(tr("channel.focus.toggle")).hint(tr("free_cursor.hint")).defaultValue(true)
+                .keywords("free cursor", "mouse", "alt", "shortcut", "cursor");
     }
 
     /** A dropdown wide enough for its longest label (never narrower than the others' 120). */

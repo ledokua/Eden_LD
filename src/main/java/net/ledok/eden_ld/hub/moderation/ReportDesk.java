@@ -620,6 +620,52 @@ public final class ReportDesk {
         return null;
     }
 
+    /**
+     * The reporter replaces the first text of their own submission (1.3.172, player idea #47), while
+     * {@link Report#editableByReporter()}: new, not taken, no staff answer. The old text goes into the staff-only log
+     * and an «edited» line into the conversation, so staff see that it changed. Staff aren't pinged. Null when saved,
+     * else why not.
+     */
+    @Nullable
+    public static Component playerEdit(ServerPlayer player, long id, String text) {
+        if (!maySubmit(player)) {
+            return Component.translatable("message.eden_ld.reports.not_allowed");
+        }
+        Reports store = Reports.get(player.server);
+        Report report = store.byId(id);
+        if (report == null || !report.reporter.equals(player.getUUID())) {
+            return Component.translatable("message.eden_ld.reports.gone");
+        }
+        if (!report.editableByReporter()) {
+            return Component.translatable("message.eden_ld.reports.edit_locked");
+        }
+        String body = ReportRules.clip(text, ReportRules.MAX_TEXT);
+        if (body.isEmpty()) {
+            return Component.translatable("message.eden_ld.reports.empty");
+        }
+        if (body.equals(report.text)) {
+            return null;
+        }
+        if (report.conversationSize() >= MAX_MESSAGES) {
+            return Component.translatable("message.eden_ld.reports.thread_full");
+        }
+        long now = System.currentTimeMillis();
+        Long last = LAST_PLAYER_MESSAGE.get(player.getUUID());
+        if (last != null && now - last < PLAYER_PAUSE_MILLIS) {
+            return Component.translatable("message.eden_ld.reports.slow_down");
+        }
+        LAST_PLAYER_MESSAGE.put(player.getUUID(), now);
+        String name = player.getGameProfile().getName();
+        String old = report.text;
+        store.editText(report, body, "Text before the edit at " + java.time.Instant.ofEpochMilli(now) + ": " + old, now);
+        store.addMessage(report, new Report.Message(now, name, Report.SYSTEM, "edited"));
+        store.markRead(report, now);
+        touched(store, report, name);
+        EdenLD.LOGGER.info("[Reports] {} edited their #{}", name, report.id);
+        changed.accept(report.reporter);
+        return null;
+    }
+
     /** The reporter closes their own submission ("Питання вирішено"). Null when closed, else why not. */
     @Nullable
     public static Component playerClose(ServerPlayer player, long id) {

@@ -678,6 +678,22 @@ EdenEventsApi.changed(server);   // after any change: everyone's list is sent ag
 - Components are sent as they are: use lang keys your mod ships (it is on the client too).
 - Payloads `eden_ld:hub_events` (S2C) and `eden_ld:hub_event_action` (C2S), sent only to clients that know them.
 
+**Rules (1.3.171+).** `Event` has a 12th component, `List<EdenEventsApi.Rule> rules`; the 11-argument constructor
+still exists (no rules). With rules, the card gets a «Правила ▾» button that folds them out under it:
+
+```java
+List<EdenEventsApi.Rule> rules = List.of(
+        new EdenEventsApi.Rule(Component.translatable("duels_ld.rules.head.character"), null),   // heading
+        new EdenEventsApi.Rule(Component.translatable("duels_ld.rules.level"), Component.literal("25")),
+        new EdenEventsApi.Rule(Component.translatable("duels_ld.rules.skill_tree"),
+                Component.translatable("duels_ld.rules.off")));
+new EdenEventsApi.Event("t7", title, status, startsAt, registered, min, max, joined, home, homeAction, actions, rules);
+```
+
+- A rule is `label` · `value`; a null or empty `value` makes it a heading for the lines after it. At most 32 per event.
+- Rules travel in their own payload (`eden_ld:hub_event_rules`), sent only to clients that know it, so older Eden
+  clients just don't show them. Before 1.3.171, check for the class `net.ledok.eden_ld.api.hub.EdenEventsApi$Rule`.
+
 ## Stamina attributes
 
 Other mods change stamina and rolls through these player attributes (all synced to the client), no code dependency:

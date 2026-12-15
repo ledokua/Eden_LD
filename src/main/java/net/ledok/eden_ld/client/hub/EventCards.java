@@ -12,7 +12,9 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Other mods' timed events in the hub (1.3.163, {@code api.hub.EdenEventsApi}): cards at the top of the Activities tab
@@ -20,7 +22,29 @@ import java.util.List;
  */
 final class EventCards {
 
+    /** Events whose «Rules» fold-out is open ({@code source + ":" + id}); kept while the game runs. */
+    private static final Set<String> EXPANDED = new HashSet<>();
+
     private EventCards() {
+    }
+
+    private static String key(HubPayloads.EventLine event) {
+        return event.source() + ":" + event.id();
+    }
+
+    /** The event's rules (1.3.171), empty when the server sent none. */
+    static List<HubPayloads.EventRule> rules(HubPayloads.EventLine event) {
+        return HubState.eventRules.getOrDefault(key(event), List.of());
+    }
+
+    private static void toggleRules(HubPayloads.EventLine event) {
+        String key = key(event);
+        if (!EXPANDED.remove(key)) {
+            EXPANDED.add(key);
+        }
+        if (Minecraft.getInstance().screen instanceof HubScreen screen) {
+            screen.onActivitiesData();
+        }
     }
 
     static List<HubPayloads.EventLine> events() {
@@ -55,6 +79,10 @@ final class EventCards {
         box.item(EdenParchment.text(Component.translatable("gui.eden_ld.hub.events.title"), EdenParchment.INK));
         for (HubPayloads.EventLine event : events) {
             box.item(row(event, width));
+            List<HubPayloads.EventRule> rules = rules(event);
+            if (!rules.isEmpty() && EXPANDED.contains(key(event))) {
+                box.item(rulesPanel(rules, width));
+            }
         }
         return box;
     }
@@ -67,6 +95,12 @@ final class EventCards {
         float buttonsWidth = 0;
         for (HubPayloads.EventButton button : event.buttons()) {
             buttonsWidth += buttonWidth(button) + 6;
+        }
+        boolean hasRules = !rules(event).isEmpty();
+        Component rulesLabel = Component.translatable(EXPANDED.contains(key(event))
+                ? "gui.eden_ld.hub.events.rules_hide" : "gui.eden_ld.hub.events.rules");
+        if (hasRules) {
+            buttonsWidth += Minecraft.getInstance().font.width(rulesLabel) + 16 + 6;
         }
         int textWidth = (int) Math.max(80, width - 12 - buttonsWidth - 6);
         Flex text = Flex.column().gap(2);
@@ -84,12 +118,49 @@ final class EventCards {
         }
         row.item(text);
         row.spacer();
+        if (hasRules) {
+            Button rules = EdenParchment.button(rulesLabel, Minecraft.getInstance().font.width(rulesLabel) + 16, 16,
+                    () -> toggleRules(event));
+            rules.tooltip(Component.translatable("gui.eden_ld.hub.events.rules.hint"));
+            row.item(rules);
+        }
         for (HubPayloads.EventButton button : event.buttons()) {
             Button b = EdenParchment.button(button.label(), buttonWidth(button), 16, () -> press(event, button.id()));
             button.tooltip().ifPresent(b::tooltip);
             row.item(b);
         }
         return row;
+    }
+
+    /** The fold-out under a card: «label  value» lines; a line without a value is a small heading. */
+    private static Flex rulesPanel(List<HubPayloads.EventRule> rules, float width) {
+        Flex panel = Flex.column().gap(2).padding(Insets.of(4, 10, 6, 10));
+        panel.sizing(Sizing.fill(), Sizing.content());
+        panel.background(EdenParchment.framed(EdenParchment.ROW_BG, EdenParchment.HAIRLINE));
+        int inner = (int) Math.max(80, width - 24);
+        int labelWidth = Math.max(60, inner * 2 / 5);
+        int valueWidth = Math.max(60, inner - labelWidth - 8);
+        boolean first = true;
+        for (HubPayloads.EventRule rule : rules) {
+            Component value = rule.value().orElse(null);
+            if (value == null || value.getString().isEmpty()) {
+                if (!first) {
+                    panel.item(EdenParchment.spacer(3));
+                }
+                panel.item(EdenParchment.text(rule.label(), EdenParchment.INK, inner));
+            } else {
+                Flex line = Flex.row().gap(8);
+                line.sizing(Sizing.fill(), Sizing.content());
+                Flex label = Flex.column();
+                label.sizing(Sizing.fixed(labelWidth), Sizing.content());
+                label.item(EdenParchment.text(rule.label(), EdenParchment.INK_DIM, labelWidth));
+                line.item(label);
+                line.item(EdenParchment.text(value, EdenParchment.INK_MID, valueWidth));
+                panel.item(line);
+            }
+            first = false;
+        }
+        return panel;
     }
 
     private static float buttonWidth(HubPayloads.EventButton button) {

@@ -112,6 +112,12 @@ public record ChatTabSpec(String id, Kind kind, @Nullable Channel channel, Strin
         if (kind == Kind.CHANNEL && mark == null && !rules.systemInTabs()) {
             return false;
         }
+        // 1.3.172 (player idea #53), the new look: the Party and Guild tabs are their circle's chat, never the
+        // server's notices («X розпочав рейд»); those stay in All, System and the Global/Local tabs. The 1.2 look
+        // (rules.systemOnly() false) keeps showing them as before.
+        if (mark == null && circleTab() && rules.systemOnly()) {
+            return false;
+        }
         if (mark == null) {
             return true;
         }
@@ -121,6 +127,11 @@ public record ChatTabSpec(String id, Kind kind, @Nullable Channel channel, Strin
         }
         // Joins and leaves show as the server's lines did; the Party and Guild tabs take only their members'.
         if (mark.kind() == ChatMarker.Kind.JOIN) {
+            // 1.3.172, the new look: the Party and Guild tabs always show their own members' joins (not only with
+            // "Also in channel tabs"), now that they show no other server lines.
+            if (circleTab() && rules.systemOnly()) {
+                return inCircle(mark);
+            }
             return kind != Kind.CHANNEL || rules.systemInTabs() && inCircle(mark);
         }
         boolean own = mark.sender() != null && mark.sender().equals(rules.self());
@@ -142,6 +153,11 @@ public record ChatTabSpec(String id, Kind kind, @Nullable Channel channel, Strin
     }
 
     /** Whether a death, advancement or join belongs in this tab: Party's and Guild's take only their members'. */
+    /** A Party or Guild channel tab. */
+    private boolean circleTab() {
+        return kind == Kind.CHANNEL && (channel == Channel.PARTY || channel == Channel.GUILD);
+    }
+
     private boolean inCircle(ChatMarker.Mark mark) {
         if (kind != Kind.CHANNEL) {
             return true;

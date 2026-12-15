@@ -29,6 +29,8 @@ public final class HubState {
     /** Other mods' timed events (1.3.163, {@link EventCards}), and when they arrived (their countdowns are relative). */
     public static java.util.List<HubPayloads.EventLine> events = java.util.List.of();
     public static long eventsAt;
+    /** Each event's rules (1.3.171), keyed {@code source + ":" + id}; events without rules are absent. */
+    public static java.util.Map<String, java.util.List<HubPayloads.EventRule>> eventRules = java.util.Map.of();
     /** Activities closed for maintenance (dimmed, not clickable), and whether this player may enter them anyway (staff). */
     public static java.util.Set<String> closedActivities = java.util.Set.of();
     /** The lobbies forming now that the player may see, by activity id (the cards' badges, 1.3.98). */
@@ -114,6 +116,7 @@ public final class HubState {
         reportsData = null;
         activitiesData = null;
         events = java.util.List.of();
+        eventRules = java.util.Map.of();
         closedActivities = java.util.Set.of();
         activityLobbies = java.util.Map.of();
         lobbiesAvailable = false;

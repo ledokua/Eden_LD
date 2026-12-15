@@ -25,9 +25,12 @@ public final class Report {
      */
     final String category;
     final String reference;
-    final String text;
-    /** Evidence and the filing mod's details, for staff only. */
-    final List<String> log;
+    /** The reporter's first text; they may replace it while nobody on staff has touched the case (1.3.172). */
+    String text;
+    /** When the reporter last replaced {@link #text} (0: never). */
+    long editedAt;
+    /** Evidence and the filing mod's details, for staff only; an edit adds the text it replaced. */
+    List<String> log;
     int status = NEW;
     /** Who last set the status, and when. */
     String handledBy = "";
@@ -279,6 +282,22 @@ public final class Report {
     }
 
     /** Accepted or rejected: nothing left for staff to do. */
+    /**
+     * Whether the reporter may still replace their first text (1.3.172, player idea #47): the case is new, nobody took
+     * it, staff haven't answered (no reply, no staff message) and it isn't handled.
+     */
+    boolean editableByReporter() {
+        if (status != NEW || !assignee.isEmpty() || !reply.isEmpty()) {
+            return false;
+        }
+        for (Message message : messages) {
+            if (message.role() == STAFF) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     public boolean handled() {
         return status >= ACCEPTED;
     }

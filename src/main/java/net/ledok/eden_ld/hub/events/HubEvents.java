@@ -24,6 +24,8 @@ public final class HubEvents {
     private static final int MAX = 12;
     /** Buttons one card may carry, at most. */
     private static final int MAX_BUTTONS = 8;
+    /** Rule lines one card may carry, at most (1.3.171). */
+    public static final int MAX_RULES = 32;
     /**
      * The longest source, event, action and Home-action id kept (audit L-2); the same bound the client's
      * {@link HubPayloads.HubEventAction} is decoded with (audit M-1), so every id sent can come back.
@@ -71,6 +73,7 @@ public final class HubEvents {
         }
         long now = System.currentTimeMillis();
         List<HubPayloads.EventLine> lines = new ArrayList<>();
+        List<HubPayloads.EventRuleSet> ruleSets = new ArrayList<>();
         for (Map.Entry<String, EdenEventsApi.Provider> entry : providers) {
             if (lines.size() >= MAX) {
                 break;
@@ -78,6 +81,7 @@ public final class HubEvents {
             // Audit L-2: a provider that throws anything (an Error too) or returns broken fields loses its own cards
             // only; before, a null field aborted the whole send or disconnected the player on encode.
             List<HubPayloads.EventLine> own = new ArrayList<>();
+            List<HubPayloads.EventRuleSet> ownRules = new ArrayList<>();
             try {
                 List<EdenEventsApi.Event> events = entry.getValue().events(player);
                 for (EdenEventsApi.Event event : events == null ? List.<EdenEventsApi.Event>of() : events) {
@@ -87,6 +91,10 @@ public final class HubEvents {
                     HubPayloads.EventLine line = line(entry.getKey(), event, now);
                     if (line != null) {
                         own.add(line);
+                        HubPayloads.EventRuleSet set = rules(entry.getKey(), event);
+                        if (set != null) {
+                            ownRules.add(set);
+                        }
                     }
                 }
             } catch (Throwable e) {
@@ -94,8 +102,14 @@ public final class HubEvents {
                 continue;
             }
             lines.addAll(own);
+            ruleSets.addAll(ownRules);
         }
         ServerPlayNetworking.send(player, new HubPayloads.HubEvents(lines));
+        // 1.3.171: rules ride in their own payload so older clients never see them (always sent, even empty, so a
+        // client drops the rules of events that lost theirs).
+        if (ServerPlayNetworking.canSend(player, HubPayloads.HubEventRules.TYPE)) {
+            ServerPlayNetworking.send(player, new HubPayloads.HubEventRules(ruleSets));
+        }
     }
 
     /** One event as sent, or null (logged) when it can't be: no id, no title, an id too long (audit L-2). */
@@ -127,6 +141,21 @@ public final class HubEvents {
                 event.startsAt() <= 0 ? -1 : Math.max(0, event.startsAt() - now), Math.max(0, event.registered()),
                 Math.max(0, event.minPlayers()), Math.max(0, event.maxPlayers()), event.joined(),
                 java.util.Optional.ofNullable(event.home()), homeAction == null ? "" : homeAction, buttons);
+    }
+
+    /** An event's rules as sent (1.3.171), or null when it has none. */
+    private static HubPayloads.EventRuleSet rules(String source, EdenEventsApi.Event event) {
+        List<HubPayloads.EventRule> rules = new ArrayList<>();
+        for (EdenEventsApi.Rule rule : event.rules() == null ? List.<EdenEventsApi.Rule>of() : event.rules()) {
+            if (rules.size() >= MAX_RULES) {
+                break;
+            }
+            if (rule == null || rule.label() == null) {
+                continue;
+            }
+            rules.add(new HubPayloads.EventRule(rule.label(), java.util.Optional.ofNullable(rule.value())));
+        }
+        return rules.isEmpty() ? null : new HubPayloads.EventRuleSet(source, event.id(), rules);
     }
 
     private static boolean validId(String id) {

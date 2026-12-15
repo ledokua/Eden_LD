@@ -122,6 +122,16 @@ public final class Reports extends SavedData {
         setDirty();
     }
 
+    /** The reporter replaced their first text (1.3.172): the old one goes into the staff-only log. */
+    void editText(Report report, String text, String oldLine, long now) {
+        java.util.List<String> log = new ArrayList<>(report.log);
+        log.add(oldLine);
+        report.log = java.util.List.copyOf(log);
+        report.text = text;
+        report.editedAt = now;
+        setDirty();
+    }
+
     void addMessage(Report report, Report.Message message) {
         report.messages.add(message);
         setDirty();
@@ -291,6 +301,9 @@ public final class Reports extends SavedData {
             r.putString("category", report.category);
             r.putString("reference", report.reference);
             r.putString("text", report.text);
+            if (report.editedAt > 0) {
+                r.putLong("edited_at", report.editedAt);
+            }
             ListTag log = new ListTag();
             report.log.forEach(line -> log.add(StringTag.valueOf(line)));
             r.put("log", log);
@@ -396,6 +409,7 @@ public final class Reports extends SavedData {
             // Before statuses: handled meant done (accepted).
             report.status = r.contains("status") ? Report.validStatus(r.getInt("status"))
                     : r.getBoolean("handled") ? Report.ACCEPTED : Report.NEW;
+            report.editedAt = r.getLong("edited_at");
             report.handledBy = r.getString("handled_by");
             report.handledAt = r.getLong("handled_at");
             report.note = r.getString("note");

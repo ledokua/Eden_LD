@@ -57,6 +57,8 @@ public final class ReportsTab {
     private static String reply = "";
     /** A reply is on its way: the box empties once the thread holds one more message. */
     private static int replySentAt = -1;
+    /** The open thread's first text is being edited (1.3.172): the box holds it and Save replaces it. */
+    private static boolean editing;
 
     private ReportsTab() {
     }
@@ -103,6 +105,7 @@ public final class ReportsTab {
             if (open == null || open.messages().size() > replySentAt) {
                 reply = "";
                 replySentAt = -1;
+                editing = false;
             }
         }
     }
@@ -407,6 +410,7 @@ public final class ReportsTab {
         if (openThread != entry.id()) {
             reply = "";
             replySentAt = -1;
+            editing = false;
         }
         composerOpen = false;
         openThread = entry.id();
@@ -423,6 +427,10 @@ public final class ReportsTab {
         }
         composerOpen = false;
         openThread = -1;
+        if (editing) {
+            editing = false;
+            reply = "";
+        }
         screen.onReportsData();
         return true;
     }
@@ -468,24 +476,62 @@ public final class ReportsTab {
             content.item(actions);
             return;
         }
-        Button send = EdenParchment.fitButton(tr("send"), 70, 14, () -> {
+        boolean editable = editable(entry);
+        if (editing && !editable) {
+            // Staff answered or took it meanwhile: back to a normal reply (what was typed stays in the box).
+            editing = false;
+        }
+        Button send = EdenParchment.fitButton(tr(editing ? "save_edit" : "send"), 70, 14, () -> {
             replySentAt = entry.messages().size();
             ClientPlayNetworking.send(new HubPayloads.ReportThreadAction(entry.id(),
-                    HubPayloads.ReportThreadAction.WRITE, reply));
+                    editing ? HubPayloads.ReportThreadAction.EDIT : HubPayloads.ReportThreadAction.WRITE, reply));
         });
         TextArea area = new TextArea(width, 34, reply, value -> {
             reply = value;
             updateSend(send, false, value);
         });
         updateSend(send, false, reply);
-        area.hint(tr("reply_hint").getString()).maxLength(MAX_TEXT);
+        area.hint(tr(editing ? "edit_hint" : "reply_hint").getString()).maxLength(MAX_TEXT);
         content.item(area);
         Flex actions = Flex.row().gap(6).alignItems(Align.CENTER);
         actions.sizing(Sizing.fill(), Sizing.content());
-        actions.item(closeButton(entry));
+        if (editing) {
+            actions.item(EdenParchment.fitButton(tr("cancel_edit"), 60, 14, () -> {
+                editing = false;
+                reply = "";
+                screen.onReportsData();
+            }));
+        } else {
+            actions.item(closeButton(entry));
+            if (editable) {
+                Button edit = EdenParchment.fitButton(tr("edit"), 60, 14, () -> {
+                    editing = true;
+                    reply = entry.text();
+                    screen.onReportsData();
+                });
+                edit.tooltip(tr("edit.hint"));
+                actions.item(edit);
+            }
+        }
         actions.spacer();
         actions.item(send);
         content.item(actions);
+    }
+
+    /**
+     * Whether the player may still replace their first text (1.3.172): new and no staff answer yet, as far as the tab
+     * knows (the server also refuses once someone on staff took it).
+     */
+    private static boolean editable(ReportEntry entry) {
+        if (entry.status() != 0 || !entry.reply().isEmpty()) {
+            return false;
+        }
+        for (HubPayloads.ReportLine line : entry.messages()) {
+            if (line.role() == 1) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** «Питання вирішено»: the player closes their own submission. */

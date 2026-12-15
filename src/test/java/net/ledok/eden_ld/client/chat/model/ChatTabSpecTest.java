@@ -121,6 +121,25 @@ class ChatTabSpecTest {
     }
 
     @Test
+    void newLookCircleTabsDropServerLinesButKeepMembersJoins() {
+        // 1.3.172 (player idea #53): with the new look, Party and Guild show no unmarked server lines.
+        for (boolean inTabs : new boolean[]{true, false}) {
+            ChatRules newLook = new ChatRules(ME, Set.of(TROLL)::contains, 0, MessagesFrom.EVERYONE.ordinal(),
+                    MessagesFrom.EVERYONE.ordinal(), Channel.GLOBAL, inTabs, true);
+            assertFalse(ChatTabSpec.of(Channel.PARTY).shows(null, newLook));
+            assertFalse(ChatTabSpec.of(Channel.GUILD).shows(null, newLook));
+            assertTrue(ChatTabSpec.ALL.shows(null, newLook));
+            assertTrue(ChatTabSpec.SYSTEM.shows(null, newLook));
+            assertEquals(inTabs, ChatTabSpec.of(Channel.GLOBAL).shows(null, newLook));
+            ChatMarker.Mark guildJoin = new ChatMarker.Mark(Kind.JOIN, true, null, false, true);
+            ChatMarker.Mark strangerJoin = new ChatMarker.Mark(Kind.JOIN, false, null, false, false);
+            assertTrue(ChatTabSpec.of(Channel.GUILD).shows(guildJoin, newLook));
+            assertFalse(ChatTabSpec.of(Channel.GUILD).shows(strangerJoin, newLook));
+            assertFalse(ChatTabSpec.of(Channel.PARTY).shows(guildJoin, newLook));
+        }
+    }
+
+    @Test
     void deathsAndAdvancementsFollowTheirSettingsForEveryone() {
         ChatRules team = new ChatRules(ME, id -> false, 0, MessagesFrom.TEAM.ordinal(), MessagesFrom.NOBODY.ordinal(),
                 Channel.GLOBAL, true);

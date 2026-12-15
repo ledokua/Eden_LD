@@ -4089,9 +4089,12 @@ public final class HubPayloads {
         }
     }
 
-    /** C2S (1.3.93+): in the player's own submission {@code id}: {@code action} 0 write {@code text}, 1 close, 2 read. */
+    /**
+     * C2S (1.3.93+): in the player's own submission {@code id}: {@code action} 0 write {@code text}, 1 close, 2 read,
+     * 3 replace the first text with {@code text} (1.3.172; an older server reads it as "read", which changes nothing).
+     */
     public record ReportThreadAction(long report, int action, String text) implements CustomPacketPayload {
-        public static final int WRITE = 0, CLOSE = 1, READ = 2;
+        public static final int WRITE = 0, CLOSE = 1, READ = 2, EDIT = 3;
         public static final Type<ReportThreadAction> TYPE = new Type<>(id("report_thread_action"));
         public static final StreamCodec<RegistryFriendlyByteBuf, ReportThreadAction> CODEC = StreamCodec.of(
                 (buf, p) -> {
@@ -4288,6 +4291,23 @@ public final class HubPayloads {
      * One timed event as the viewer sees it (1.3.163, {@code api.hub.EdenEventsApi}): {@code startsInMs} -1 when not
      * timed (relative, so the client's clock doesn't matter); {@code homeAction} "" opens the Activities tab.
      */
+    /** One rule line of an event (1.3.171, {@code EdenEventsApi.Rule}); an empty value makes it a heading. */
+    public record EventRule(Component label, java.util.Optional<Component> value) {
+        static void write(RegistryFriendlyByteBuf buf, EventRule r) {
+            net.minecraft.network.chat.ComponentSerialization.STREAM_CODEC.encode(buf, r.label);
+            buf.writeBoolean(r.value.isPresent());
+            r.value.ifPresent(v -> net.minecraft.network.chat.ComponentSerialization.STREAM_CODEC.encode(buf, v));
+        }
+
+        static EventRule read(RegistryFriendlyByteBuf buf) {
+            Component label = net.minecraft.network.chat.ComponentSerialization.STREAM_CODEC.decode(buf);
+            java.util.Optional<Component> value = buf.readBoolean()
+                    ? java.util.Optional.of(net.minecraft.network.chat.ComponentSerialization.STREAM_CODEC.decode(buf))
+                    : java.util.Optional.empty();
+            return new EventRule(label, value);
+        }
+    }
+
     public record EventLine(String source, String id, Component title, Component status, long startsInMs,
                             int registered, int minPlayers, int maxPlayers, boolean joined,
                             java.util.Optional<Component> home, String homeAction, List<EventButton> buttons) {
@@ -4333,6 +4353,51 @@ public final class HubPayloads {
             return new EventLine(source, id, title, status, startsIn, registered, min, max, joined, home, homeAction,
                     buttons);
         }
+    }
+
+    /**
+     * The rules of the viewer's hub events (1.3.171), sent right after {@link HubEvents} and only to clients that know
+     * this payload: a separate payload, so a 1.3.170 client keeps decoding {@link HubEvents} as before. Keyed by
+     * source and event id; events without rules are left out.
+     */
+    public record HubEventRules(List<EventRuleSet> events) implements CustomPacketPayload {
+        public static final Type<HubEventRules> TYPE = new Type<>(id("hub_event_rules"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, HubEventRules> CODEC = StreamCodec.of(
+                (buf, p) -> {
+                    buf.writeVarInt(p.events.size());
+                    for (EventRuleSet set : p.events) {
+                        buf.writeUtf(set.source);
+                        buf.writeUtf(set.id);
+                        buf.writeVarInt(set.rules.size());
+                        for (EventRule r : set.rules) {
+                            EventRule.write(buf, r);
+                        }
+                    }
+                },
+                buf -> {
+                    int count = listCount(buf);
+                    List<EventRuleSet> events = new ArrayList<>(Math.min(count, PRESIZE));
+                    for (int i = 0; i < count; i++) {
+                        String source = buf.readUtf();
+                        String id = buf.readUtf();
+                        int ruleCount = listCount(buf);
+                        List<EventRule> rules = new ArrayList<>(Math.min(ruleCount, PRESIZE));
+                        for (int j = 0; j < ruleCount; j++) {
+                            rules.add(EventRule.read(buf));
+                        }
+                        events.add(new EventRuleSet(source, id, rules));
+                    }
+                    return new HubEventRules(events);
+                });
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    /** One event's rules in {@link HubEventRules}. */
+    public record EventRuleSet(String source, String id, List<EventRule> rules) {
     }
 
     /** The viewer's hub events (1.3.163), before Home/Activities data and on a provider's change. */
@@ -4791,6 +4856,7 @@ public final class HubPayloads {
         PayloadTypeRegistry.playS2C().register(TutorialState.TYPE, TutorialState.CODEC);
         PayloadTypeRegistry.playS2C().register(ModSections.TYPE, ModSections.CODEC);
         PayloadTypeRegistry.playS2C().register(HubEvents.TYPE, HubEvents.CODEC);
+        PayloadTypeRegistry.playS2C().register(HubEventRules.TYPE, HubEventRules.CODEC);
         PayloadTypeRegistry.playC2S().register(HubEventAction.TYPE, HubEventAction.CODEC);
     }
 }

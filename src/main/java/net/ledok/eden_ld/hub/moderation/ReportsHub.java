@@ -136,6 +136,7 @@ public final class ReportsHub {
         Component refused = switch (action.action()) {
             case HubPayloads.ReportThreadAction.WRITE -> ReportDesk.playerMessage(player, action.report(), action.text());
             case HubPayloads.ReportThreadAction.CLOSE -> ReportDesk.playerClose(player, action.report());
+            case HubPayloads.ReportThreadAction.EDIT -> ReportDesk.playerEdit(player, action.report(), action.text());
             default -> {
                 ReportDesk.playerRead(player, action.report());
                 yield null;

@@ -324,6 +324,17 @@ public class EdenLDClient implements ClientModInitializer {
             }
         });
 
+        ClientPlayNetworking.registerGlobalReceiver(HubPayloads.HubEventRules.TYPE, (payload, context) -> {
+            java.util.Map<String, java.util.List<HubPayloads.EventRule>> rules = new java.util.HashMap<>();
+            for (HubPayloads.EventRuleSet set : payload.events()) {
+                rules.put(set.source() + ":" + set.id(), java.util.List.copyOf(set.rules()));
+            }
+            net.ledok.eden_ld.client.hub.HubState.eventRules = java.util.Map.copyOf(rules);
+            if (context.client().screen instanceof HubScreen screen) {
+                screen.onEventsData();
+            }
+        });
+
         ClientPlayNetworking.registerGlobalReceiver(HubPayloads.ActivitiesData.TYPE, (payload, context) -> {
             HubState.activitiesData = payload;
             if (context.client().screen instanceof HubScreen screen) {
