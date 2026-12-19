@@ -7,12 +7,16 @@ import net.ledok.eden_ld.hub.HubData;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import ua.com.minestar.model.ShopProduct;
+import ua.com.minestar.model.ShopProductItem;
+import ua.com.minestar.util.CompletableFutureResult;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -57,6 +61,45 @@ final class ShopClaim {
     private ShopClaim() {
     }
 
+    /** A product may hand out at most this many stacks in one claim (else staff deliver it). */
+    private static final int MAX_STACKS = 256;
+    /**
+     * 1.3.174: false once the installed Minestar turned out to be an older build without
+     * {@code getPendingShopProductsWithItems} / {@code ShopProduct.items()} (live before its 2026-12-21 update): Eden
+     * then reads the command-only list as before instead of failing with a NoSuchMethodError.
+     */
+    private static volatile boolean itemsApi = true;
+    /** Products whose items didn't parse, logged once each (they stay pending until staff fix the product). */
+    private static final Set<Long> BAD_ITEMS_LOGGED = ConcurrentHashMap.newKeySet();
+
+    /** Every pending purchase, items included (Minestar 1.5.0 build of 2026-12-19); the old list on older builds. */
+    private static CompletableFutureResult<List<ShopProduct>> fetchPending(UUID uuid) {
+        if (itemsApi) {
+            try {
+                return minestar.getPendingShopProductsWithItems(uuid);
+            } catch (LinkageError e) {
+                itemsApi = false;
+                EdenLD.LOGGER.warn("[Shop] This Minestar build can't list purchases with items; delivering command "
+                        + "products only until it is updated.");
+            }
+        }
+        return minestar.getUserPendingShopProductsByProfileUuidAndServerId(uuid);
+    }
+
+    /** The product's items; none on an older Minestar whose ShopProduct has no items. */
+    private static List<ShopProductItem> items(ShopProduct product) {
+        if (!itemsApi) {
+            return List.of();
+        }
+        try {
+            List<ShopProductItem> items = product.items();
+            return items == null ? List.of() : items;
+        } catch (LinkageError e) {
+            itemsApi = false;
+            return List.of();
+        }
+    }
+
     /** One claim: its token (unique) and when it started (a claim the platform never answers stops blocking). */
     private record Claim(long token, long started) {
     }
@@ -69,7 +112,7 @@ final class ShopClaim {
             onPurchases.accept(List.of());
             return;
         }
-        minestar.getUserPendingShopProductsByProfileUuidAndServerId(player.getUUID())
+        fetchPending(player.getUUID())
                 .onSuccess(products -> {
                     List<net.ledok.eden_ld.hub.HubPayloads.ShopPurchase> purchases;
                     try {
@@ -109,7 +152,7 @@ final class ShopClaim {
         if (server == null) {
             return;
         }
-        minestar.getUserPendingShopProductsByProfileUuidAndServerId(player.getUUID())
+        fetchPending(player.getUUID())
                 .onSuccess(products -> net.ledok.eden_ld.util.OnServerThread.run(server, () -> {
                     Set<Long> delivered = unconfirmed(server, player.getUUID());
                     retryConfirmations(delivered, products.stream().map(ShopProduct::id).collect(Collectors.toSet()),
@@ -175,7 +218,7 @@ final class ShopClaim {
         player.sendSystemMessage(Component.translatable("message.eden_ld.shop.checking").withStyle(ChatFormatting.GRAY));
 
         try {
-            minestar.getUserPendingShopProductsByProfileUuidAndServerId(uuid)
+            fetchPending(uuid)
                     // A hop, not execute (review finding 33): once the server stops, execute ran the delivery on this
                     // HTTP thread, giving items to a player whose file was already saved while the purchase was
                     // confirmed. Refused, the purchase simply stays pending on the website.
@@ -260,7 +303,7 @@ final class ShopClaim {
     }
 
     /**
-     * Runs each product's commands, and returns the ids to confirm. A command fails when it can't be parsed or reports
+     * Runs each product's commands and gives its items (1.3.174), and returns the ids to confirm. A command fails when it can't be parsed or reports
      * a failure (vanilla tells only the source, never by an exception); one that reports nothing (a function without
      * {@code return}, some modded commands) counts as run. A product confirms once any of its commands ran: running
      * it again would repeat what already did. Failures are logged for staff and the player is told; a product where
@@ -273,6 +316,26 @@ final class ShopClaim {
             int ran = 0;
             int failed = 0;
             int times = Math.min(product.quantity(), MAX_QUANTITY);
+            // Items are checked before anything is given: one that doesn't parse leaves the whole product waiting
+            // on the website (not granted, not confirmed), so staff can fix it and the player still gets all of it.
+            List<ItemStack> perUnit = parseItems(server, product, playerName);
+            if (perUnit == null) {
+                player.sendSystemMessage(Component.translatable("message.eden_ld.shop.failed", product.name())
+                        .withStyle(ChatFormatting.RED));
+                continue;
+            }
+            if (product.commands().isEmpty() && perUnit.isEmpty()) {
+                EdenLD.LOGGER.warn("[Shop] Product {} \"{}\" for {} has nothing to deliver; left waiting.",
+                        product.id(), product.name(), playerName);
+                continue;
+            }
+            if (perUnit.size() * (long) times > MAX_STACKS) {
+                EdenLD.LOGGER.error("[Shop] Product {} \"{}\" for {} would give more than {} stacks; left waiting. "
+                        + "Staff: deliver it by hand.", product.id(), product.name(), playerName, MAX_STACKS);
+                player.sendSystemMessage(Component.translatable("message.eden_ld.shop.failed", product.name())
+                        .withStyle(ChatFormatting.RED));
+                continue;
+            }
             if (product.quantity() > MAX_QUANTITY) {
                 EdenLD.LOGGER.error("[Shop] Product {} \"{}\" for {} has quantity {}; ran it {} times. Staff: deliver "
                         + "the rest by hand.", product.id(), product.name(), playerName, product.quantity(), MAX_QUANTITY);
@@ -290,6 +353,12 @@ final class ShopClaim {
                                 product.id(), i + 1, product.quantity(), playerName, command);
                     }
                 }
+                for (ItemStack item : perUnit) {
+                    give(player, item);
+                    ran++;
+                    EdenLD.LOGGER.info("[Shop] Gave item for product {} ({}/{}) to {}: {} x{}", product.id(), i + 1,
+                            product.quantity(), playerName, BuiltInRegistries.ITEM.getKey(item.getItem()), item.getCount());
+                }
             }
             if (ran > 0) {
                 delivered.add(product.id());
@@ -303,6 +372,48 @@ final class ShopClaim {
             }
         }
         return delivered;
+    }
+
+    /**
+     * The product's items for one unit, parsed as {@code /give} does: {@code item} plus {@code [data]} (the text inside
+     * the brackets of the give syntax, e.g. {@code yggdrasil_origins:skin_grant="random_piece"}). Null when one
+     * doesn't parse (unknown id, bad data) or has a count below 1: logged once per product.
+     */
+    @org.jetbrains.annotations.Nullable
+    static List<ItemStack> parseItems(MinecraftServer server, ShopProduct product, String playerName) {
+        List<ShopProductItem> items = items(product);
+        if (items.isEmpty()) {
+            return List.of();
+        }
+        List<ItemStack> stacks = new ArrayList<>();
+        for (ShopProductItem item : items) {
+            String data = item.data().orElse("");
+            try {
+                stacks.addAll(ShopItems.stacks(server.registryAccess(), item.item(), data, item.count()));
+            } catch (Exception e) {
+                if (BAD_ITEMS_LOGGED.add(product.id())) {
+                    EdenLD.LOGGER.error("[Shop] Product {} \"{}\" for {}: item \"{}\" (x{}) can't be given ({}); "
+                            + "the purchase stays waiting. Staff: fix the product.", product.id(), product.name(),
+                            playerName, ShopItems.describe(item.item(), data), item.count(), e.getMessage());
+                }
+                return null;
+            }
+        }
+        return stacks;
+    }
+
+    /** Into the inventory; what doesn't fit drops at the player's feet, owned by them (as /give). */
+    private static void give(ServerPlayer player, ItemStack stack) {
+        ItemStack copy = stack.copy();
+        boolean added = player.getInventory().add(copy);
+        if (!added || !copy.isEmpty()) {
+            net.minecraft.world.entity.item.ItemEntity drop = player.drop(copy, false);
+            if (drop != null) {
+                drop.setNoPickUpDelay();
+                drop.setTarget(player.getUUID());
+            }
+        }
+        player.containerMenu.broadcastChanges();
     }
 
     /** Runs one product command as the server; false when it doesn't parse, throws or reports a failure. */

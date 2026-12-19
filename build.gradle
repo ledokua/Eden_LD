@@ -100,7 +100,7 @@ dependencies {
     modCompileOnly files("libs/arenas_ld-fabric-4.58.0.jar")
     modCompileOnly files("libs/duels_ld-1.7.0.jar")
     // In the dev client too, to see both tabs (Duels needs owo-lib).
-    modLocalRuntime files("libs/arenas_ld-fabric-4.40.3.jar", "libs/duels_ld-1.7.0.jar")
+    modLocalRuntime files("libs/arenas_ld-fabric-4.58.0.jar", "libs/duels_ld-1.7.0.jar")
     modLocalRuntime "io.wispforest:owo-lib:0.12.15.4+1.21"
 
     // NPCs_LD — optional: the hub help's ▶ starts a tab's tour dialog (NpcsCompat). A copy of the pack's jar.
