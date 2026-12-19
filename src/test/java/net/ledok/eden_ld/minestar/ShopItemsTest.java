@@ -49,6 +49,19 @@ class ShopItemsTest {
     }
 
     @Test
+    void acceptsDataWithOrWithoutBrackets() throws Exception {
+        String bare = "minecraft:potion_contents={potion:\"minecraft:healing\"}";
+        for (String data : new String[]{bare, "[" + bare + "]", "  [ " + bare + " ]  "}) {
+            List<ItemStack> potions = ShopItems.stacks(registries, "minecraft:potion", data, 1);
+            assertEquals(1, potions.size());
+            assertTrue(potions.get(0).get(DataComponents.POTION_CONTENTS).is(Potions.HEALING));
+        }
+        assertEquals("minecraft:potion[" + bare + "]", ShopItems.describe("minecraft:potion", "[" + bare + "]"));
+        assertEquals("minecraft:potion[" + bare + "]", ShopItems.describe("minecraft:potion", bare));
+        assertEquals(1, ShopItems.stacks(registries, "minecraft:stone", "[]", 1).size());
+    }
+
+    @Test
     void refusesBadInput() {
         assertThrows(Exception.class, () -> ShopItems.stacks(registries, "minecraft:no_such_item", "", 1));
         assertThrows(Exception.class, () -> ShopItems.stacks(registries, "minecraft:stone", "not_a_component=1", 1));

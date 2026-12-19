@@ -300,6 +300,11 @@ public class EdenLDClient implements ClientModInitializer {
             }
         });
 
+        ClientPlayNetworking.registerGlobalReceiver(HubPayloads.ChestsData.TYPE, (payload, context) -> {
+            HubState.chestsData = payload;
+            net.ledok.eden_ld.client.hub.ChestsPanel.onData();
+        });
+
         ClientPlayNetworking.registerGlobalReceiver(HubPayloads.DailiesData.TYPE, (payload, context) -> {
             HubState.dailiesData = payload;
             HubState.dailiesReceivedAt = System.currentTimeMillis();

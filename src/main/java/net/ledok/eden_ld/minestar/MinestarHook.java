@@ -184,6 +184,30 @@ public final class MinestarHook {
         }
     }
 
+    /** The player's Minestar playtime chests (1.3.175); UNAVAILABLE without the platform. Answers on the server thread. */
+    public static void fetchChests(ServerPlayer player,
+                                   java.util.function.Consumer<net.ledok.eden_ld.hub.HubPayloads.ChestsData> onData) {
+        if (platform()) {
+            ChestService.fetch(player, onData);
+        } else {
+            onData.accept(net.ledok.eden_ld.hub.HubPayloads.ChestsData.of(
+                    net.ledok.eden_ld.hub.HubPayloads.ChestsData.UNAVAILABLE));
+        }
+    }
+
+    /** Claims a milestone or opens a chest ({@code HubPayloads.ChestAction}), then answers with the fresh chests. */
+    public static void chestAction(ServerPlayer player, net.ledok.eden_ld.hub.HubPayloads.ChestAction action,
+                                   java.util.function.Consumer<net.ledok.eden_ld.hub.HubPayloads.ChestsData> onData) {
+        if (!platform()) {
+            onData.accept(net.ledok.eden_ld.hub.HubPayloads.ChestsData.of(
+                    net.ledok.eden_ld.hub.HubPayloads.ChestsData.UNAVAILABLE));
+        } else if (action.action() == net.ledok.eden_ld.hub.HubPayloads.ChestAction.CLAIM) {
+            ChestService.claim(player, action.target(), onData);
+        } else if (action.action() == net.ledok.eden_ld.hub.HubPayloads.ChestAction.OPEN) {
+            ChestService.open(player, action.target(), onData);
+        }
+    }
+
     /** Pending shop purchase count; always answers exactly once, on the server thread. */
     public static void fetchPendingShopCount(ServerPlayer player, IntConsumer onCount) {
         fetchPendingPurchases(player, purchases -> onCount.accept(purchases.size()));

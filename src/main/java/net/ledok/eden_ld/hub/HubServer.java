@@ -109,6 +109,19 @@ public final class HubServer {
                 handleDailyAction(context.player(), payload);
             }
         });
+        // 1.3.175: Minestar playtime chests (Dailies tab, «Скрині»).
+        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.ChestsRequest.TYPE, (payload, context) -> {
+            ServerPlayer player = context.player();
+            if (HubRateLimit.HUB_REQUEST.tryAcquire(player)) {
+                net.ledok.eden_ld.minestar.MinestarHook.fetchChests(player, data -> sendChests(player, data));
+            }
+        });
+        ServerPlayNetworking.registerGlobalReceiver(HubPayloads.ChestAction.TYPE, (payload, context) -> {
+            ServerPlayer player = context.player();
+            if (HubRateLimit.CHEST_ACTION.allow(player)) {
+                net.ledok.eden_ld.minestar.MinestarHook.chestAction(player, payload, data -> sendChests(player, data));
+            }
+        });
         WaystonesHook.initialize(HubServer::sendWaystones, () -> {
             MinecraftServer server = currentServer;
             if (server != null) {
@@ -352,6 +365,14 @@ public final class HubServer {
                 waiting.forEach(callback -> callback.accept(count));
             }
         });
+    }
+
+    private static void sendChests(ServerPlayer player, HubPayloads.ChestsData data) {
+        ServerPlayer online = player.getServer() == null ? null
+                : player.getServer().getPlayerList().getPlayer(player.getUUID());
+        if (online != null && ServerPlayNetworking.canSend(online, HubPayloads.ChestsData.TYPE)) {
+            ServerPlayNetworking.send(online, data);
+        }
     }
 
     /**

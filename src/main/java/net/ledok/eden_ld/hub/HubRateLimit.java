@@ -104,6 +104,8 @@ public final class HubRateLimit {
     public static final HubRateLimit EVENT_ACTION = new HubRateLimit(6, 2.0);
     /** Emoji favorites and chat channel picks (audit M-2): a burst of 8, then 4 a second. */
     public static final HubRateLimit CHAT_SETTING = new HubRateLimit(8, 4.0);
+    /** Playtime chest claims and openings (1.3.175): each is a website call; a burst of 4, then 1 a second. */
+    public static final HubRateLimit CHEST_ACTION = new HubRateLimit(4, 1.0);
     /** Rental picker choices (audit M-2): a burst of 8, then 4 a second. */
     public static final HubRateLimit RENTAL_PICK = new HubRateLimit(8, 4.0);
 

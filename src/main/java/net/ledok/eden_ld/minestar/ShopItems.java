@@ -24,7 +24,7 @@ final class ShopItems {
     static List<ItemStack> stacks(HolderLookup.Provider registries, String item, String data, int count)
             throws CommandSyntaxException {
         String id = item == null ? "" : item.trim();
-        String components = data == null ? "" : data.trim();
+        String components = components(data);
         if (id.isEmpty() || count < 1) {
             throw new IllegalArgumentException("empty item id or count " + count);
         }
@@ -43,9 +43,21 @@ final class ShopItems {
         return stacks;
     }
 
+    /**
+     * The data without its outer brackets: the shop dashboard writes items as {@code id count [data]}, so the stored
+     * data may come with them ({@code [a="b"]}) or without ({@code a="b"}); both mean the same (1.3.175).
+     */
+    static String components(String data) {
+        String text = data == null ? "" : data.trim();
+        if (text.length() >= 2 && text.startsWith("[") && text.endsWith("]")) {
+            text = text.substring(1, text.length() - 1).trim();
+        }
+        return text;
+    }
+
     /** The {@code /give}-style text of the item, for logs. */
     static String describe(String item, String data) {
-        String components = data == null ? "" : data.trim();
+        String components = components(data);
         return components.isEmpty() ? String.valueOf(item) : item + "[" + components + "]";
     }
 }

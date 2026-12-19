@@ -4509,6 +4509,123 @@ public final class HubPayloads {
         }
     }
 
+    // ---------------------------------------------------------------- playtime chests (1.3.175)
+
+    /** C2S: the player's Minestar playtime chests (progress and the chests they hold); answered with {@link ChestsData}. */
+    public record ChestsRequest() implements CustomPacketPayload {
+        public static final ChestsRequest INSTANCE = new ChestsRequest();
+        public static final Type<ChestsRequest> TYPE = new Type<>(id("chests_request"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, ChestsRequest> CODEC = StreamCodec.unit(INSTANCE);
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    /** C2S: claim a reached milestone ({@link #CLAIM}, its milestone id) or open a held chest ({@link #OPEN}, its case id). */
+    public record ChestAction(int action, long target) implements CustomPacketPayload {
+        public static final int CLAIM = 0;
+        public static final int OPEN = 1;
+        public static final Type<ChestAction> TYPE = new Type<>(id("chest_action"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, ChestAction> CODEC = StreamCodec.of(
+                (buf, p) -> {
+                    buf.writeVarInt(p.action);
+                    buf.writeVarLong(p.target);
+                },
+                buf -> new ChestAction(buf.readVarInt(), buf.readVarLong()));
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
+    /** A playtime milestone: today's play on this server ({@code global} false) or on every server. */
+    public record ChestMilestone(long id, String chest, boolean global, String serverName, int currentSeconds,
+                                 int thresholdSeconds, boolean claimed) {
+        static void write(RegistryFriendlyByteBuf buf, ChestMilestone m) {
+            buf.writeVarLong(m.id);
+            buf.writeUtf(m.chest, 256);
+            buf.writeBoolean(m.global);
+            buf.writeUtf(m.serverName, 256);
+            buf.writeVarInt(Math.max(0, m.currentSeconds));
+            buf.writeVarInt(Math.max(0, m.thresholdSeconds));
+            buf.writeBoolean(m.claimed);
+        }
+
+        static ChestMilestone read(RegistryFriendlyByteBuf buf) {
+            return new ChestMilestone(buf.readVarLong(), buf.readUtf(256), buf.readBoolean(), buf.readUtf(256),
+                    buf.readVarInt(), buf.readVarInt(), buf.readBoolean());
+        }
+
+        public boolean ready() {
+            return !claimed && thresholdSeconds > 0 && currentSeconds >= thresholdSeconds;
+        }
+    }
+
+    /** Chests the player holds (from playtime or voting); {@code active} false = can't be opened now. */
+    public record ChestOwned(long caseId, String name, String description, int quantity, boolean active) {
+        static void write(RegistryFriendlyByteBuf buf, ChestOwned c) {
+            buf.writeVarLong(c.caseId);
+            buf.writeUtf(c.name, 256);
+            buf.writeUtf(c.description, 512);
+            buf.writeVarInt(Math.max(0, c.quantity));
+            buf.writeBoolean(c.active);
+        }
+
+        static ChestOwned read(RegistryFriendlyByteBuf buf) {
+            return new ChestOwned(buf.readVarLong(), buf.readUtf(256), buf.readUtf(512), buf.readVarInt(),
+                    buf.readBoolean());
+        }
+    }
+
+    /**
+     * S2C: the player's chests. {@code status}: {@link #OK}, {@link #UNAVAILABLE} (no Minestar chests on this server)
+     * or {@link #ERROR} (the website didn't answer). {@code notice} says what the last action did ({@code NOTICE_*});
+     * for an opening, {@code chest} and {@code reward} name it and {@code rewardType} is 0 balance, 1 item, 2 prime.
+     */
+    public record ChestsData(int status, List<ChestMilestone> milestones, List<ChestOwned> owned, int notice,
+                             String chest, String reward, int rewardType) implements CustomPacketPayload {
+        public static final int OK = 0;
+        public static final int UNAVAILABLE = 1;
+        public static final int ERROR = 2;
+        public static final int NOTICE_NONE = 0;
+        public static final int NOTICE_CLAIMED = 1;
+        public static final int NOTICE_OPENED = 2;
+        public static final int NOTICE_CLAIM_FAILED = 3;
+        public static final int NOTICE_OPEN_FAILED = 4;
+        public static final int NOTICE_BUSY = 5;
+
+        public static ChestsData of(int status) {
+            return new ChestsData(status, List.of(), List.of(), NOTICE_NONE, "", "", -1);
+        }
+
+        public ChestsData withNotice(int notice, String chest, String reward, int rewardType) {
+            return new ChestsData(status, milestones, owned, notice, chest, reward, rewardType);
+        }
+
+        public static final Type<ChestsData> TYPE = new Type<>(id("chests_data"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, ChestsData> CODEC = StreamCodec.of(
+                (buf, p) -> {
+                    buf.writeVarInt(p.status);
+                    writeList(buf, p.milestones, ChestMilestone::write);
+                    writeList(buf, p.owned, ChestOwned::write);
+                    buf.writeVarInt(p.notice);
+                    buf.writeUtf(p.chest, 256);
+                    buf.writeUtf(p.reward, 256);
+                    buf.writeVarInt(p.rewardType);
+                },
+                buf -> new ChestsData(buf.readVarInt(), readList(buf, ChestMilestone::read),
+                        readList(buf, ChestOwned::read), buf.readVarInt(), buf.readUtf(256), buf.readUtf(256),
+                        buf.readVarInt()));
+
+        @Override
+        public Type<? extends CustomPacketPayload> type() {
+            return TYPE;
+        }
+    }
+
     private static <T> void writeList(RegistryFriendlyByteBuf buf, List<T> list,
                                       java.util.function.BiConsumer<RegistryFriendlyByteBuf, T> writer) {
         buf.writeVarInt(list.size());
@@ -4857,6 +4974,9 @@ public final class HubPayloads {
         PayloadTypeRegistry.playS2C().register(ModSections.TYPE, ModSections.CODEC);
         PayloadTypeRegistry.playS2C().register(HubEvents.TYPE, HubEvents.CODEC);
         PayloadTypeRegistry.playS2C().register(HubEventRules.TYPE, HubEventRules.CODEC);
+        PayloadTypeRegistry.playC2S().register(ChestsRequest.TYPE, ChestsRequest.CODEC);
+        PayloadTypeRegistry.playC2S().register(ChestAction.TYPE, ChestAction.CODEC);
+        PayloadTypeRegistry.playS2C().register(ChestsData.TYPE, ChestsData.CODEC);
         PayloadTypeRegistry.playC2S().register(HubEventAction.TYPE, HubEventAction.CODEC);
     }
 }

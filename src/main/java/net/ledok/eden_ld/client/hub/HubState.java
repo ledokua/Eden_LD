@@ -61,6 +61,8 @@ public final class HubState {
     /** Activities the player's level opened that they haven't seen yet: the tab badge and a Home card. */
     public static java.util.List<net.minecraft.network.chat.Component> activityUnlocks = java.util.List.of();
     public static HubPayloads.DailiesData dailiesData;
+    /** The Minestar playtime chests (1.3.175), while the «Скрині» dialog is open; null while loading. */
+    public static HubPayloads.ChestsData chestsData;
     /** When {@link #dailiesData} arrived; the reset timer counts down from here. */
     public static long dailiesReceivedAt;
     /** Kits_LD's kits for this player (null: the server has no Kits_LD, so no Kits tab) and when they came. */

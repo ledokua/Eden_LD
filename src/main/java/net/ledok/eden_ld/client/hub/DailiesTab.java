@@ -124,6 +124,13 @@ final class DailiesTab {
     private static final String CHESTS_URL = "https://minestar.com.ua/chests";
 
     private static Button chestsButton(HubScreen screen) {
+        // 1.3.175: in the hub where the server has it, else the website as before.
+        if (ChestsPanel.supported()) {
+            Component label = tr("chests_panel");
+            Button button = new Button(EdenParchment.fitWidth(label, 60), 14, label, () -> ChestsPanel.open(screen));
+            button.tooltip(tr("chests_panel.hint"));
+            return button;
+        }
         Component label = tr("chests");
         Button button = new Button(EdenParchment.fitWidth(label, 60), 14, label,
                 () -> net.minecraft.client.gui.screens.ConfirmLinkScreen.confirmLinkNow(screen, CHESTS_URL));
