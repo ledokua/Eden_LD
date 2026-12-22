@@ -53,10 +53,15 @@ public final class DamageReduction {
         if (ATTRIBUTE == null || amount <= 0 || !target.getAttributes().hasAttribute(ATTRIBUTE)) {
             return amount;
         }
-        double percent = target.getAttributeValue(ATTRIBUTE);
-        if (percent <= 0 || exempt(target, source)) {
+        double percent = target.getAttributeValue(ATTRIBUTE) + armorShare(target);
+        if (percent <= 0) {
             return amount;
         }
+        if (exempt(target, source)) {
+            HitTrace.dr(target, percent, 0, true);
+            return amount;
+        }
+        double attribute = percent;
         EdenConfig.Combat config = EdenLD.CONFIG.combat;
         // Audit L-25: hand-edited values outside cap 0..100 or share 0..1 would turn the multiplier negative (a heal)
         // or above 1; clamped here, where they are used, so a /reload can't bring them back.
@@ -64,7 +69,23 @@ public final class DamageReduction {
         if (pvpShare && source.getEntity() instanceof Player attacker && attacker != target) {
             percent *= clamp(config.damage_reduction_pvp_share, 1.0);
         }
+        HitTrace.dr(target, attribute, percent, false);
         return (float) (amount * (1.0 - percent / 100.0));
+    }
+
+    /**
+     * Armor's reduction in percent for a hit that skipped armor ({@code armor_counts_as_reduction}, 1.3.177): converted
+     * sets carry armor instead of DR, and this keeps burning, poison, bleeding... reduced as they were. 0 when the hit
+     * went through armor (no double count), when off, or without armor.
+     */
+    private static double armorShare(net.minecraft.world.entity.LivingEntity target) {
+        EdenConfig.Combat config = EdenLD.CONFIG.combat;
+        if (!config.armor_counts_as_reduction || !(config.armor_curve_constant > 0)
+                || target instanceof SpellArmor.State state && state.eden_ld$armorApplied()) {
+            return 0;
+        }
+        int armor = target.getArmorValue();
+        return armor <= 0 ? 0 : Math.min(90.0, 100.0 * armor / (armor + config.armor_curve_constant));
     }
 
     /** {@code value} within 0..{@code max}; 0 for NaN. */

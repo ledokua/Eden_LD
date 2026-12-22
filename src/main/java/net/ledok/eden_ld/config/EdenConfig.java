@@ -654,6 +654,42 @@ public class EdenConfig {
         public List<String> damage_reduction_applies_to = new ArrayList<>(List.of("minecraft:on_fire", "minecraft:wither",
                 "poison", "bleed", "eden_ld:water_curse"));
         /**
+         * Spells meet player armor (1.3.177, work order A2; LeDok 2026-12-22): direct hits of the damage types in
+         * {@code #eden_ld:armor_affected_spells} (the Spell Power schools) go through armor like a physical hit, for
+         * players and Dummmmmmy's target dummy only. Mobs, shields and the global {@code bypasses_armor} /
+         * {@code bypasses_shield} tags are untouched; effect ticks (poison, bleeding, burning) keep their rules. Off =
+         * exactly as before. The armor curve is Effective Armor Formula's (its {@code tuningConstant}).
+         */
+        public boolean spells_meet_armor = false;
+        /** With {@link #spells_meet_armor}: spell hits also wear armor down (durability). Off: they never do (beams tick fast). */
+        public boolean spell_armor_wears = false;
+        /**
+         * Share of armor's reduction that works against another player's hit (1.3.177), like
+         * {@link #damage_reduction_pvp_share}: 0.75 = a 70%-armor set stops 52.5% of a player's hit. 1 = off (as before).
+         * Players only (the target dummy shows a mob's hit).
+         */
+        public double armor_pvp_share = 1.0;
+        /**
+         * One shared limit for armor + Resistance + enchantments + {@code eden_ld:damage_reduction} (1.3.177), in percent:
+         * a hit that went through armor never loses more than this together (80 = at least 20% gets through). Applied
+         * before the open-world PvP multiplier. 0 = off (as before). Hits that skip armor (hazards, true damage, magic)
+         * and a Resistance that blocks everything (level 5+, scripted immunity) are left alone.
+         */
+        public double defense_cap = 0.0;
+        /**
+         * Armor also counts for hits that skip armor but get the damage reduction (1.3.177, work order A2): burning,
+         * wither, poison and bleeding ticks, {@code indirect_magic}, the water curse... For these the armor's own
+         * reduction, {@code A / (A + armor_curve_constant)} up to 90%, is added to {@code eden_ld:damage_reduction}
+         * points, so a set converted from DR to armor protects against them exactly as before. Then the DR cap, PvP
+         * share and shared limit as usual. Players and the target dummy only. Off = as before.
+         */
+        public boolean armor_counts_as_reduction = false;
+        /**
+         * The armor curve's constant for {@link #armor_counts_as_reduction}: must match Effective Armor Formula's
+         * {@code tuningConstant} ({@code config/effective_armor.json}), 30 on Fallen Eden.
+         */
+        public double armor_curve_constant = 30.0;
+        /**
          * Rebuild old RPG Series armor pieces in players' inventories with the current set stats (damage reduction, no
          * armor points, 3% evasion), keeping Dungeon Difficulty's health and Limit Break's bonuses on them.
          */

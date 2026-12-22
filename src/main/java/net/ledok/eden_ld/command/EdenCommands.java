@@ -191,6 +191,8 @@ public class EdenCommands {
                 .then(net.ledok.eden_ld.prompt.ClickPromptCommand.node())
                 // Ghost players (1.3.155): reproduce the bug on purpose, see where a player is registered, test players.
                 .then(net.ledok.eden_ld.world.ghost.GhostDebugCommand.node())
+                // Hits step by step, for staff (1.3.176, damage and armor work order A2).
+                .then(net.ledok.eden_ld.combat.HitTraceCommand.node())
                 // A dimension's own gamerules, PvP and difficulty.
                 .then(WorldRulesCommand.gamerule())
                 .then(WorldRulesCommand.pvp())

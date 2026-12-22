@@ -15,6 +15,11 @@ public final class TargetDummies {
     private TargetDummies() {
     }
 
+    /** Whether this is Dummmmmmy's target dummy (server side). */
+    public static boolean isDummy(LivingEntity entity) {
+        return LOADED && !entity.level().isClientSide() && DUMMY.equals(BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()));
+    }
+
     /** Whether Eden's damage reduction applies to this entity as a target dummy (server side, switch on). */
     public static boolean reduces(LivingEntity entity) {
         return LOADED && !entity.level().isClientSide() && EdenLD.CONFIG.combat.target_dummy_damage_reduction

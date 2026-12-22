@@ -1,0 +1,49 @@
+{
+  "replace": false,
+  "values": [
+    {
+      "id": "spell_power:air",
+      "required": false
+    },
+    {
+      "id": "spell_power:arcane",
+      "required": false
+    },
+    {
+      "id": "spell_power:earth",
+      "required": false
+    },
+    {
+      "id": "spell_power:fire",
+      "required": false
+    },
+    {
+      "id": "spell_power:frost",
+      "required": false
+    },
+    {
+      "id": "spell_power:generic",
+      "required": false
+    },
+    {
+      "id": "spell_power:healing",
+      "required": false
+    },
+    {
+      "id": "spell_power:lightning",
+      "required": false
+    },
+    {
+      "id": "spell_power:nature",
+      "required": false
+    },
+    {
+      "id": "spell_power:soul",
+      "required": false
+    },
+    {
+      "id": "spell_power:water",
+      "required": false
+    }
+  ]
+}

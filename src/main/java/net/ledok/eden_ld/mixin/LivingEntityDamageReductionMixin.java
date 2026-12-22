@@ -1,5 +1,7 @@
 package net.ledok.eden_ld.mixin;
 
+import net.ledok.eden_ld.combat.SpellArmor;
+
 import net.ledok.eden_ld.EdenLD;
 import net.ledok.eden_ld.combat.CombatTag;
 import net.ledok.eden_ld.combat.DamageReduction;
@@ -22,12 +24,23 @@ public abstract class LivingEntityDamageReductionMixin {
 
     @Inject(method = "getDamageAfterMagicAbsorb", at = @At("RETURN"), cancellable = true)
     private void eden_ld$damageReduction(DamageSource source, float amount, CallbackInfoReturnable<Float> cir) {
+        float vanilla = cir.getReturnValueF();
         if ((Object) this instanceof Player player && !player.level().isClientSide()) {
-            cir.setReturnValue(net.ledok.eden_ld.combat.PvpDamage.apply(player, source,
-                    DamageReduction.apply(player, source, cir.getReturnValueF())));
+            float reduced = SpellArmor.cap(player, vanilla, DamageReduction.apply(player, source, vanilla));
+            float pvp = net.ledok.eden_ld.combat.PvpDamage.apply(player, source, reduced);
+            net.ledok.eden_ld.combat.HitTrace.eden(player, vanilla, reduced, pvp);
+            cir.setReturnValue(pvp);
         } else if (net.ledok.eden_ld.combat.TargetDummies.reduces((LivingEntity) (Object) this)) {
             // Dummmmmmy's target dummy shows what a mob's hit would do to you: no PvP share.
-            cir.setReturnValue(DamageReduction.apply((LivingEntity) (Object) this, source, cir.getReturnValueF(), false));
+            float reduced = SpellArmor.cap((LivingEntity) (Object) this, vanilla,
+                    DamageReduction.apply((LivingEntity) (Object) this, source, vanilla, false));
+            net.ledok.eden_ld.combat.HitTrace.eden((LivingEntity) (Object) this, vanilla, reduced, reduced);
+            cir.setReturnValue(reduced);
+        } else {
+            if ((Object) this instanceof SpellArmor.State state) {
+                state.eden_ld$clearArmor();
+            }
+            net.ledok.eden_ld.combat.HitTrace.eden((LivingEntity) (Object) this, vanilla, vanilla, vanilla);
         }
     }
 
