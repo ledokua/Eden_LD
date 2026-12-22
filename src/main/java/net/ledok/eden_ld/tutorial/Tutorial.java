@@ -83,6 +83,46 @@ public final class Tutorial {
             return true;
         });
         ServerLifecycleEvents.END_DATA_PACK_RELOAD.register((server, resources, success) -> EdenLD.CONFIG.reloadTutorial());
+        // 1.3.179 (LeDok 2026-12-22, option A): a tutorial player outside the tutorial dimension (staff /tp, a portal,
+        // a dialog command, a respawn elsewhere) kept their phase there and saw no mobs anywhere. Sent back instead.
+        net.fabricmc.fabric.api.entity.event.v1.ServerEntityWorldChangeEvents.AFTER_PLAYER_CHANGE_WORLD.register(
+                (player, origin, destination) -> keepInLater(player, "changed dimension"));
+        net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents.AFTER_RESPAWN.register(
+                (oldPlayer, newPlayer, alive) -> keepInLater(newPlayer, "respawned"));
+    }
+
+    /** {@link #keepIn} on a later tick: never teleport from inside another teleport's or respawn's event. */
+    private static void keepInLater(ServerPlayer player, String why) {
+        if (isActive(player) && !isTutorialDimension(player.level().dimension())) {
+            net.ledok.eden_ld.util.OnServerThread.later(player.server, () -> keepIn(player, why));
+        }
+    }
+
+    /**
+     * A player in the tutorial must stay in its dimension: their phase hides every normal mob from them wherever they
+     * are. Outside it they go back to the tutorial's spawn, keeping their progress and stash; when the tutorial
+     * dimension doesn't exist, the tutorial ends cleanly as skipped (everything back, finish spot). Staff who want a
+     * player out use {@code /eden tutorial finish}. True when the player was moved or let out.
+     */
+    static boolean keepIn(ServerPlayer player, String why) {
+        if (player.hasDisconnected() || !player.isAlive() || !isActive(player)
+                || isTutorialDimension(player.level().dimension())) {
+            return false;
+        }
+        String name = player.getGameProfile().getName();
+        String from = player.level().dimension().location().toString();
+        ServerLevel level = level(player.server, EdenLD.CONFIG.tutorial.dimension);
+        if (level == null) {
+            EdenLD.LOGGER.warn("[Tutorial] {} is in the tutorial but in {} ({}), and the tutorial dimension {} doesn't "
+                    + "exist; ending their tutorial as skipped.", name, from, why, EdenLD.CONFIG.tutorial.dimension);
+            markSkipped(player);
+            finish(player);
+        } else {
+            EdenLD.LOGGER.warn("[Tutorial] {} is in the tutorial but in {} ({}); sending them back to the tutorial.",
+                    name, from, why);
+            teleport(player, level, EdenLD.CONFIG.tutorial.spawn, true);
+        }
+        return true;
     }
 
     // ---------------------------------------------------------------- state
@@ -125,6 +165,8 @@ public final class Tutorial {
             if (!phased) {
                 TutorialPhases.enter(player);
             }
+            // 1.3.179: joined outside the tutorial dimension (it was renamed or missing, or they were moved offline).
+            keepIn(player, "joined");
         } else if (phased) {
             // Review finding 17: a phase with no stash (no tutorial to finish): out of the phase and adventure mode, to
             // the finish spot, keeping what they hold.
