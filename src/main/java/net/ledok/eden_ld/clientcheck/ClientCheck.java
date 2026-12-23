@@ -1,5 +1,6 @@
 package net.ledok.eden_ld.clientcheck;
 
+import net.fabricmc.fabric.api.event.Event;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerConfigurationConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerConfigurationNetworking;
@@ -33,6 +34,9 @@ public final class ClientCheck {
     public static final String REASON_KEY = "eden_ld.outdated.reason";
 
     private static final ConfigurationTask.Type TASK = new ConfigurationTask.Type(EdenLD.MOD_ID + ":client_check");
+
+    /** Our listener phase, ordered before {@link Event#DEFAULT_PHASE} (and so before Fabric's registry sync). */
+    private static final ResourceLocation EARLY_PHASE = ResourceLocation.fromNamespaceAndPath(EdenLD.MOD_ID, "client_check");
 
     private ClientCheck() {
     }
@@ -79,7 +83,13 @@ public final class ClientCheck {
         net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.END_DATA_PACK_RELOAD.register(
                 (server, resources, success) -> EdenLD.CONFIG.reloadClientCheck());
 
-        ServerConfigurationConnectionEvents.CONFIGURE.register((handler, server) -> {
+        // 1.3.183: in BEFORE_CONFIGURE, in a phase before the default one. Fabric's registry sync adds its task in
+        // BEFORE_CONFIGURE (default phase), and an old game that lacks one of our new items (1.3.182 curse_scroll)
+        // would get Fabric's "missing registry entries" disconnect before it ever saw this question. Tasks run in the
+        // order they're added, so the sync starts only after completeTask(TASK). canSend works here: the sync asks it
+        // at the same point.
+        ServerConfigurationConnectionEvents.BEFORE_CONFIGURE.addPhaseOrdering(EARLY_PHASE, Event.DEFAULT_PHASE);
+        ServerConfigurationConnectionEvents.BEFORE_CONFIGURE.register(EARLY_PHASE, (handler, server) -> {
             int min = settings().min_pack_version;
             if (min <= 0) return;
             if (ServerConfigurationNetworking.canSend(handler, Ask.TYPE)) {
