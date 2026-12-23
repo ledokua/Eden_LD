@@ -320,9 +320,12 @@ public final class HitTrace {
             line(text, "3. Armor: not reached" + (t.result ? "" : " (hit ignored before armor)"), ChatFormatting.WHITE);
         } else {
             String armor = "3. Armor " + t.armor + (t.toughness > 0 ? " (toughness " + num((float) t.toughness) + ")" : "");
-            boolean spell = Boolean.FALSE.equals(t.armorBypassed) && t.source.is(DamageTypeTags.BYPASSES_ARMOR);
+            // A type that normally skips armor but met it here: a spell (spells_meet_armor) or a hazard rule with
+            // "armor": true (falls).
+            boolean metArmor = Boolean.FALSE.equals(t.armorBypassed) && t.source.is(DamageTypeTags.BYPASSES_ARMOR);
+            String why = !metArmor ? "" : t.source.is(SpellArmor.SPELLS) ? " (spell meets armor)" : " (hazard rule: armor counts)";
             line(text, armor + (Boolean.TRUE.equals(t.armorBypassed) ? ": skipped (bypasses armor) "
-                    : spell ? " (spell meets armor): " : ": ")
+                    : why + ": ")
                     + num(t.armorIn) + " → " + num(t.armorOut) + pct(t.armorIn, t.armorOut), ChatFormatting.WHITE);
         }
         if (!Float.isNaN(t.magicIn)) {
