@@ -1729,6 +1729,25 @@ a setting moved off its default gets a small reset arrow beside it (its tooltip 
     a display preference of this computer, kept in `config/eden_ld/client.json` (not on the server). Other mods' screens
     draw the same badge through `EdenGearLevelBadgeApi` (1.3.182; see API.md).
 - **Shortcuts** — the [free cursor and shortcut bar](#free-cursor-and-shortcuts) (this computer's preferences).
+- **Ally frames** (under Visual) — see [Ally frames](#ally-frames) (this computer's preferences).
+
+### Ally frames
+
+Party frames on the screen (player suggestion 57): everyone else in the player's party, or in a dungeon, raid or arena
+everyone in that run (Arenas_LD 4.62.1+; see [Compatibility](#compatibility)).
+
+- **A frame**: the frame itself is the health bar, in the color of the ally's class, with the spell book they wear (Spell
+  Engine), head, name and health. Gold is absorption; the lowest ally under half has a red outline; downed (with the
+  seconds left), out and offline allies are dimmed. No book: a red bar. More than 8 allies: two columns, 16 at most.
+- **Settings** (hub ⚙ Settings → **Visual**, on the simple page and in Advanced alike; kept in
+  `config/eden_ld/client.json` under `ally_frames`, so they survive a game restart): **Show** (on), **Ally health**
+  *Number* (default, `61/240`) or *Percent*, **Frame size** 50–200% in steps of 10 (default 100), **Move…** (a screen
+  to drag the frames anywhere, arrow keys, Shift for 10, size with the wheel or − and +, and its own **Reset**), and
+  **Reset** (place and size back to the defaults). The place is a share of the window, so it survives another GUI scale or window size; the
+  default is the middle of the left edge.
+- **What is sent**: `eden_ld:ally_health` (every 5 ticks) and `eden_ld:ally_books` (every 40), only to players whose list
+  changed: name, health, absorption, state, and the book as a bare item with its icon data (only of allies in the
+  same party or run). Vanished staff look offline, in parties and in runs. Clients that don't know the packets are skipped.
 
 ### Free cursor and shortcuts
 
@@ -2713,6 +2732,8 @@ Other mods can register flight rules, read cached Minestar profiles, read player
   shows. With Arenas_LD 4.21.1+ the Moderation window's live instance list also has **Reset** on each
   instance on cooldown and **Reset all cooldowns** (same permission as ending runs), making those instances free at
   once. With 4.22.0+ each run in progress also has **Details**, which opens Arenas_LD's run details screen.
+  With 4.62.1+ (`ArenasApi.runAllies`, `setAllyFramesHost`) Eden's [ally frames](#ally-frames) replace its ally sidebar,
+  in runs and parties; with an older one Eden shows no frames and the sidebar stays.
 - **Duels_LD** (1.4.0+) — optional; Activities → Ranked PvP (see Eden Hub → Ranked PvP). Duels uses Eden's parties
   for 2v2. With Duels_LD 1.6.0+ also Activities → Duels (wager duels; see Eden Hub → Duels); an older one just hides
   that filter.

@@ -189,6 +189,8 @@ public class EdenCommands {
                 .then(net.ledok.eden_ld.hub.mail.MailTestCommand.node())
                 // A test click prompt (1.3.148), and clearing one's prompts.
                 .then(net.ledok.eden_ld.prompt.ClickPromptCommand.node())
+                // Sample allies in one's own ally frames (1.3.183), to look at and photograph them.
+                .then(net.ledok.eden_ld.hub.ally.AllyPreviewCommand.node())
                 // Ghost players (1.3.155): reproduce the bug on purpose, see where a player is registered, test players.
                 .then(net.ledok.eden_ld.world.ghost.GhostDebugCommand.node())
                 // Hits step by step, for staff (1.3.176, damage and armor work order A2).

@@ -47,6 +47,7 @@ public final class HubServer {
         // Registered first so party lifecycle (grace, succession, last-logout
         // disband) runs before the sync handlers below build their payloads.
         PartyManager.initialize();
+        net.ledok.eden_ld.hub.ally.AllySync.initialize();
         HubPayloads.register();
         HubRateLimit.initialize();
         // Review finding 37: a flood of Home requests is dropped past the bucket (the tab keeps its last data).

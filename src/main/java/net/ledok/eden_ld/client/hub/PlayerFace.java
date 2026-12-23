@@ -26,7 +26,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * session/skin server the launcher configured); the face shows the default skin
  * until it lands, then swaps its texture in place.
  */
-final class PlayerFace {
+public final class PlayerFace {
 
     /** One lookup per uuid per session; completed futures double as the cache. */
     private static final Map<UUID, CompletableFuture<ResourceLocation>> SKINS = new ConcurrentHashMap<>();
@@ -40,7 +40,7 @@ final class PlayerFace {
     private PlayerFace() {
     }
 
-    static CanvasNode of(UUID uuid, String name, float size) {
+    public static CanvasNode of(UUID uuid, String name, float size) {
         ResourceLocation skin = immediateSkin(uuid);
         ResourceLocation initial = skin != null ? skin : DefaultPlayerSkin.get(uuid).texture();
         ImageNode base = ImageNode.of(initial, 0, 0, size, size, 64, 64).region(8, 8, 8, 8);

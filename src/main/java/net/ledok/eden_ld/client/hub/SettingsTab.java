@@ -1,6 +1,8 @@
 package net.ledok.eden_ld.client.hub;
 
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.ledok.eden_ld.client.ally.AllyFramesScreen;
+import net.ledok.eden_ld.client.ally.AllyFramesSettings;
 import net.ledok.eden_ld.client.EdenParchment;
 import net.ledok.eden_ld.client.freecursor.FreeCursorSettings;
 import net.ledok.eden_ld.client.freecursor.Shortcuts;
@@ -148,6 +150,8 @@ final class SettingsTab {
         look.add(theme(screen, data));
         look.add(compactLayout(screen));
         look.add(freeCursor());
+        // LeDok 2026-12-23: all ally frame settings on the first (simple) page too.
+        allyFrames(screen, look);
         moreInAdvanced(screen, look, keywords);
         return settings;
     }
@@ -463,12 +467,49 @@ final class SettingsTab {
         settings.add(Option.toggle(tr("gear_level_badge"), net.ledok.eden_ld.client.GearLevelBadge.enabled(),
                         net.ledok.eden_ld.client.GearLevelBadge::setEnabled)
                 .text(tr("gear_level_badge.toggle")).hint(tr("gear_level_badge.hint")).defaultValue(true));
+        allyFrames(screen, settings);
         settings.heading(tr("section.notify_look"));
         settings.add(Option.choice(tr("notify_style"), List.of(HubSettings.NotifyStyle.values()),
                         HubSettings.NotifyStyle.of(data.notifyStyle()), style -> tr("notify_style." + lower(style)),
                         style -> send(HubSettings.NOTIFY_STYLE, style.ordinal()))
                 .hint(tr("notify_style.hint")).defaultValue(HubSettings.NotifyStyle.BADGE));
         settings.add(notifyColor(data));
+    }
+
+    /** The ally frames (party and run members' health on the screen): this computer's, kept in config/eden_ld/client.json. */
+    private static void allyFrames(HubScreen screen, Settings settings) {
+        settings.heading(tr("section.ally_frames"));
+        settings.add(Option.toggle(tr("ally_frames"), AllyFramesSettings.show(), AllyFramesSettings::setShow)
+                .text(tr("ally_frames.toggle")).hint(tr("ally_frames.hint")).defaultValue(true)
+                .keywords("party", "ally", "health", "hp", "frames"));
+        settings.add(Option.choice(tr("ally_frames.text"), List.of(false, true), AllyFramesSettings.percent(),
+                        percent -> tr(percent ? "ally_frames.text.percent" : "ally_frames.text.number"),
+                        AllyFramesSettings::setPercent)
+                .hint(tr("ally_frames.text.hint")).defaultValue(false)
+                .keywords("party", "ally", "health", "hp", "percent", "number"));
+        settings.add(Option.slider(tr("ally_frames.size"), AllyFramesSettings.MIN_SIZE, AllyFramesSettings.MAX_SIZE,
+                        AllyFramesSettings.SIZE_STEP, AllyFramesSettings.size(),
+                        value -> AllyFramesSettings.setSize((int) Math.round(value)))
+                .formatter(value -> Component.literal((int) Math.round(value) + "%"))
+                .hint(tr("ally_frames.size.hint")).defaultValue(100.0)
+                .keywords("party", "ally", "frames", "scale"));
+        settings.add(allyFramesPlace(screen));
+        settings.add(Option.action(tr("ally_frames.reset"), tr("ally_frames.reset.button"), () -> {
+                    AllyFramesSettings.resetPlace();
+                    screen.onSettingsData();
+                })
+                .hint(tr("ally_frames.reset.hint")).keywords("party", "ally", "frames", "reset", "position", "size"));
+    }
+
+    private static Option<?, ?> allyFramesPlace(HubScreen screen) {
+        return Option.action(tr("ally_frames.place"), tr("ally_frames.place.change"), () -> {
+                    net.minecraft.client.Minecraft minecraft = net.minecraft.client.Minecraft.getInstance();
+                    minecraft.setScreen(new AllyFramesScreen(() -> {
+                        minecraft.setScreen(screen);
+                        screen.onSettingsData(); // the size and number may have changed there
+                    }));
+                })
+                .hint(tr("ally_frames.place.hint")).keywords("party", "ally", "frames", "move", "position", "size", "hud");
     }
 
     /**

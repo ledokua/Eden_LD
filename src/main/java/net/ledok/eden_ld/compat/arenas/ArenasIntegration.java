@@ -52,6 +52,8 @@ final class ArenasIntegration implements ActivitySource {
     private static final boolean CREATE = createApi();
     /** The running Arenas_LD shows a party's HP in its ally sidebar outside runs (4.34.0+). */
     private static final boolean PARTY = partyApi();
+    /** The running Arenas_LD tells who is in a run and leaves showing them to Eden's ally frames (4.62.1+). */
+    private static final boolean ALLIES = alliesApi();
     /** The running Arenas_LD's invite picker groups players by relation (4.40.3+). */
     private static final boolean RELATIONS = relationsApi();
     /** The running Arenas_LD tells a controller's base loot rolls (4.39.0+). */
@@ -95,6 +97,11 @@ final class ArenasIntegration implements ActivitySource {
         if (PARTY) {
             ArenasParty.register();
         }
+        if (ALLIES) {
+            ArenasAllies.register();
+        } else {
+            net.ledok.eden_ld.hub.ally.AllySync.leaveToArenas();
+        }
         if (RELATIONS) {
             ArenasRelations.register();
         }
@@ -103,9 +110,9 @@ final class ArenasIntegration implements ActivitySource {
             ArenasPrompts.register();
         }
         EdenLD.LOGGER.info("[Arenas] Arenas_LD APIs found: admin {}, cooldown resets {}, run details {}, own lobby {}, "
-                + "rental builds {}, invite filter {}, open lobbies {}, lobby creation {}, party sidebar {}, "
+                + "rental builds {}, invite filter {}, open lobbies {}, lobby creation {}, party sidebar {}, ally frames {}, "
                 + "invite relations {}, player visibility {}, click prompts {}.", ADMIN, RESET_COOLDOWNS, RUN_DETAILS, OWN_LOBBY,
-                RENTAL, INVITE_FILTER, OPEN_LOBBIES, CREATE, PARTY, RELATIONS, visibility, PROMPTS);
+                RENTAL, INVITE_FILTER, OPEN_LOBBIES, CREATE, PARTY, ALLIES, RELATIONS, visibility, PROMPTS);
         if (!ADMIN) {
             EdenLD.LOGGER.info("[Arenas] This Arenas_LD has no admin API (4.9.0+): Moderation's controller actions stay hidden.");
         }
@@ -224,6 +231,16 @@ final class ArenasIntegration implements ActivitySource {
     private static boolean partyApi() {
         try {
             ArenasApi.class.getMethod("setPartyProvider", java.util.function.Function.class);
+            return true;
+        } catch (ReflectiveOperationException | LinkageError e) {
+            return false;
+        }
+    }
+
+    private static boolean alliesApi() {
+        try {
+            ArenasApi.class.getMethod("runAllies", MinecraftServer.class);
+            ArenasApi.class.getMethod("setAllyFramesHost", java.util.function.Predicate.class);
             return true;
         } catch (ReflectiveOperationException | LinkageError e) {
             return false;

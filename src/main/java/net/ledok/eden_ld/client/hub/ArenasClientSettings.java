@@ -21,13 +21,27 @@ final class ArenasClientSettings {
                Supplier<String> value, Consumer<String> set) {
     }
 
+    private static final String SIDEBAR = "ally_sidebar";
     private static final boolean PRESENT = present();
+    private static final boolean FRAMES = PRESENT && frames();
 
     private ArenasClientSettings() {
     }
 
+    /** What the settings page lists: without the ally sidebar when Eden's ally frames take its place. */
     static List<Row> rows() {
-        return PRESENT ? Read.rows() : List.of();
+        return PRESENT ? Read.rows().stream().filter(row -> !FRAMES || !row.id().equals(SIDEBAR)).toList() : List.of();
+    }
+
+    /** Whether this Arenas_LD leaves showing allies to Eden (4.62.1+). */
+    private static boolean frames() {
+        try {
+            Class.forName("net.ledok.arenas_ld.api.ArenasApi")
+                    .getMethod("setAllyFramesHost", java.util.function.Predicate.class);
+            return true;
+        } catch (ReflectiveOperationException | LinkageError e) {
+            return false;
+        }
     }
 
     private static boolean present() {

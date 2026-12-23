@@ -84,6 +84,8 @@ public class EdenLDClient implements ClientModInitializer {
         // Click prompts the server shows (Arenas' START), pressed with the free cursor or their own key (1.3.148).
         net.ledok.eden_ld.client.prompt.ClickPromptHud.register();
         net.ledok.eden_ld.client.freecursor.ClashHint.register();
+        // Party frames: the allies in the party or run with their health.
+        net.ledok.eden_ld.client.ally.AllyFramesHud.register();
         // Staff polls: the on-screen panel and its two vote keys.
         net.ledok.eden_ld.client.poll.PollOverlay.initialize();
         net.ledok.eden_ld.client.hub.InventoryHubButton.register();
