@@ -75,6 +75,9 @@ public final class ClientCheck {
     public static void initialize() {
         PayloadTypeRegistry.configurationS2C().register(Ask.TYPE, Ask.CODEC);
         PayloadTypeRegistry.configurationC2S().register(Answer.TYPE, Answer.CODEC);
+        // 1.3.182: /reload reads client_check.json again (min_pack_version back to 0 without a restart).
+        net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.END_DATA_PACK_RELOAD.register(
+                (server, resources, success) -> EdenLD.CONFIG.reloadClientCheck());
 
         ServerConfigurationConnectionEvents.CONFIGURE.register((handler, server) -> {
             int min = settings().min_pack_version;

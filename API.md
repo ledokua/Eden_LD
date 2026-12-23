@@ -731,6 +731,29 @@ int fill = EdenHubThemeApi.barFill();                      // 1.3.101+: progress
 
 Duels_LD's stake screens use it in their "Hub theme" mode (looked up by reflection, so Duels runs without it).
 
+## Gear level badge (client, 1.3.182+)
+
+`net.ledok.eden_ld.api.client.EdenGearLevelBadgeApi` is client only and runs on the render thread. It draws the badge
+that container slots show ("Lv. 80" in the gear tier's color) over an item another mod draws itself, such as
+Economy_LD's shop and auction (player suggestion #75). It follows the player's Settings → Appearance switch.
+
+```java
+// right after the item icon (x, y = its top-left corner, size = 16 for a normal slot or the ItemStackNode's size)
+EdenGearLevelBadgeApi.draw(graphics, stack, x, y, size);
+boolean on = EdenGearLevelBadgeApi.enabled();            // the player's switch
+```
+
+It draws nothing for items without a power level, for stacks of more than one, or when the badge is switched off.
+The badge is flushed at once, so a tooltip drawn later covers it.
+
+Economy_LD 1.0.13 calls this class first. When it is missing (Eden older than 1.3.182), Economy falls back to the internal
+`net.ledok.eden_ld.client.GearLevelBadge.draw(GuiGraphics, Font, ItemStack, int x,
+int y)` by name, which has existed since 1.3.134, so its badge works with older Eden versions too. That method
+draws in a 16×16 cell at (x, y) in the current pose and doesn't flush. Both methods keep their names and signatures.
+
+Without a compile dependency, look it up once by reflection:
+`Class.forName("net.ledok.eden_ld.api.client.EdenGearLevelBadgeApi").getMethod("draw", GuiGraphics.class, ItemStack.class, float.class, float.class, float.class)`.
+
 ## Free cursor and click layer (client, 1.3.147+)
 
 `net.ledok.eden_ld.api.client.FreeCursor` and `ClickLayer` — client only, render thread. While the player holds the

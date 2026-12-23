@@ -76,7 +76,13 @@ public final class GearLevelBadge {
     private GearLevelBadge() {
     }
 
-    /** Draws the badge for {@code stack} in the 16×16 slot at x, y (nothing without a level, or switched off). */
+    /**
+     * Draws the badge for {@code stack} in the 16×16 slot at x, y (nothing without a level, or switched off).
+     * <p>
+     * Keep this name and signature: Economy_LD 1.0.13 calls it by name through reflection (shop and auction, suggestion
+     * #75, 2026-12-23), which also works with Eden 1.3.134+. It doesn't flush: callers outside container screens call
+     * {@code graphics.flush()}. {@link net.ledok.eden_ld.api.client.EdenGearLevelBadgeApi} wraps it for other mods.
+     */
     public static void draw(GuiGraphics graphics, Font font, ItemStack stack, int x, int y) {
         // A stack shows its count in the same corner row: gear doesn't stack, so a stack gets no badge.
         if (stack.isEmpty() || stack.getCount() > 1 || !enabled()) {

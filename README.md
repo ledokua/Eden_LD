@@ -14,7 +14,7 @@ delivery, prime role sync, player profiles). It replaces the old Yggdrasil_LD mo
 
 ## Contents
 
-[Legacy content](#legacy-content-yggdrasil_ld) · [Liquid Mana](#liquid-mana) · [Gear salvage](#gear-salvage-create) ·
+[Legacy content](#legacy-content-yggdrasil_ld) · [Liquid Mana](#liquid-mana) · [Gear salvage](#gear-salvage-create) · [Scroll of Uncursing](#scroll-of-uncursing) ·
 [Flight control](#flight-control) · [World rules](#world-rules) · [Hazards](#hazards) · [Tutorial](#tutorial) ·
 [Ghost players](#ghost-players-safety-net) · [Chat](#chat) ·
 [Minestar integration](#minestar-integration) ·
@@ -70,6 +70,24 @@ enhancement stones.
   recipes); the scrap tooltip (1.3.144) states that rule and names no bands, so the file can change freely.
 - **EMI** shows the press recipes with their level range in the top left ("Looted gear, power level 11–20"), since the
   ingredient itself shows as the gear tag. The two gear tags get names ("Gear: Weapons", "Gear: Armor").
+
+## Scroll of Uncursing
+
+Player suggestion #74 (1.3.182). `eden_ld:curse_scroll` («Сувій зняття прокльонів», stack 16, epic, placeholder
+texture) takes every curse off one item. Every other enchantment stays, and the item can't break. An enchanted book
+loses the curses from its stored enchantments.
+
+- **Use:** with the scroll on the cursor, right-click the item in any slot. This works on worn armor too, which Curse of
+  Binding won't let the player take off. Or hold the scroll in the main hand and the item in the off hand, and use it.
+  One scroll per item.
+- **Confirm:** the first click only names what would go, in the action bar ("Removes from X: Curse of Binding, Leaf
+  Walker. Click again to confirm."). A second click on the same item within 5 s removes them.
+- **Which curses:** the enchantment tag `eden_ld:removed_by_curse_scroll`, which holds `#minecraft:curse` (LeDok
+  2026-12-23: "Remove all"). That includes other mods' curses, including Passable Foliage's helpful Leaf Walker. A
+  datapack can change the list.
+- **Never:** on rented gear, or in the tutorial (its dimension, or while the tutorial holds the player's items).
+- **Log:** `[CurseScroll] <player> removed [<curses>] from <item>.`
+- **Source and price:** none yet. No recipe, loot or shop entry; those are added later as data.
 
 ## Flight control
 
@@ -1708,7 +1726,8 @@ a setting moved off its default gets a small reset arrow beside it (its tooltip 
     nothing on crafted or vanilla items. Colored by the gear's tier from the pack's loot tags
     `falleneden:gear/<weapons|armor|jewelry|relics>/tier_0…5` (the gear-tier page's palette lightened for gray slots: 0 `#B8BCC3`,
     1 `#B0BFCE`, 2 `#76D4DB`, 3 `#D6AEC9`, 4 `#C2ACF0`, 5 `#F4BE82`); gear in no tier tag takes its name's color. On by default;
-    a display preference of this computer, kept in `config/eden_ld/client.json` (not on the server).
+    a display preference of this computer, kept in `config/eden_ld/client.json` (not on the server). Other mods' screens
+    draw the same badge through `EdenGearLevelBadgeApi` (1.3.182; see API.md).
 - **Shortcuts** — the [free cursor and shortcut bar](#free-cursor-and-shortcuts) (this computer's preferences).
 
 ### Free cursor and shortcuts

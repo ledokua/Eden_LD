@@ -42,7 +42,7 @@ public class EdenConfig {
     /**
      * Turning away games with an outdated modpack (1.3.180, {@code client_check.json}). The pack ships
      * {@code config/eden_ld/pack_version.txt} with one number; raise it in the pack and here together when an update
-     * must be installed before playing. Read at start (restart to change).
+     * must be installed before playing. Read at start and again on /reload (1.3.182).
      */
     public static class ClientCheck {
         /** Lowest pack version that may join. 0 = no check. Games without Eden 1.3.180+ count as below any number. */
@@ -1272,6 +1272,27 @@ public class EdenConfig {
                 combat = section;
                 unreadable.remove("combat");
                 EdenLD.LOGGER.info("[Config] combat.json reloaded.");
+            }
+        } catch (Exception e) {
+            EdenLD.LOGGER.error("[Config] Can't read {}, keeping the previous values.", file.getFileName(), e);
+        }
+    }
+
+    /**
+     * Re-reads {@code client_check.json} (on /reload, 1.3.182): staff can put {@code min_pack_version} back to 0 without
+     * a restart when players are turned away wrongly. Joins from then on use the new number.
+     */
+    public void reloadClientCheck() {
+        Path file = FOLDER.resolve("client_check.json");
+        if (!Files.exists(file)) {
+            return;
+        }
+        try {
+            ClientCheck section = read(file, ClientCheck.class, new ClientCheck());
+            if (section != null) {
+                client_check = section;
+                unreadable.remove("client_check");
+                EdenLD.LOGGER.info("[Config] client_check.json reloaded: min_pack_version {}.", section.min_pack_version);
             }
         } catch (Exception e) {
             EdenLD.LOGGER.error("[Config] Can't read {}, keeping the previous values.", file.getFileName(), e);

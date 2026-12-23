@@ -25,6 +25,7 @@ public class EdenCreativeTab {
                 Salvage.WEAPON_SCRAP.forEach(output::accept);
                 Salvage.ARMOR_SCRAP.forEach(output::accept);
                 output.accept(CraftingItems.UNFINISHED_RESET_SCROLL);
+                output.accept(CraftingItems.CURSE_SCROLL);
             })
             .build();
 
