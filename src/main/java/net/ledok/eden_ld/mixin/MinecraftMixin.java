@@ -29,6 +29,12 @@ public abstract class MinecraftMixin implements EmojiFont.MinecraftFonts {
         return fontManager;
     }
 
+    /** Eden's outdated-pack screen instead of the plain disconnect screen (1.3.180). */
+    @org.spongepowered.asm.mixin.injection.ModifyVariable(method = "setScreen", at = @At("HEAD"), argsOnly = true)
+    private net.minecraft.client.gui.screens.Screen eden_ld$outdatedScreen(net.minecraft.client.gui.screens.Screen next) {
+        return net.ledok.eden_ld.client.clientcheck.ClientCheckClient.replace(next);
+    }
+
     /** The chat's new look decides here whether a closing chat fades out (see ChatLook). */
     @Inject(method = "setScreen", at = @At("HEAD"))
     private void eden_ld$screenChanging(net.minecraft.client.gui.screens.Screen next, CallbackInfo ci) {

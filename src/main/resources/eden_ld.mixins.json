@@ -127,6 +127,7 @@
     "TutorialEntryMixin"
   ],
   "client": [
+    "DisconnectedScreenAccessor",
     "compat.asteorbar.AirBarStaminaMixin",
     "compat.asteorbar.EntityBarStealthMixin",
     "compat.combatroll.RollHudMixin",

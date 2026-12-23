@@ -100,6 +100,8 @@ public class EdenLD implements ModInitializer {
         net.ledok.eden_ld.rental.RentalPicker.initialize();
         // Click prompts: big buttons other mods show on a player's screen (Arenas' START), pressed with the free cursor.
         net.ledok.eden_ld.prompt.ClickPrompts.initialize();
+        // Outdated modpacks are turned away while connecting (client_check.json, pack_version.txt).
+        net.ledok.eden_ld.clientcheck.ClientCheck.initialize();
         net.ledok.eden_ld.hub.HubTours.initialize();
         net.ledok.eden_ld.hub.WebsiteShop.initialize();
 

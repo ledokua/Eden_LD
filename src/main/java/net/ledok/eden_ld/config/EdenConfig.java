@@ -37,6 +37,23 @@ public class EdenConfig {
     public Rental rental = new Rental();
     public Wardrobe wardrobe = new Wardrobe();
     public WorldSafety world_safety = new WorldSafety();
+    public ClientCheck client_check = new ClientCheck();
+
+    /**
+     * Turning away games with an outdated modpack (1.3.180, {@code client_check.json}). The pack ships
+     * {@code config/eden_ld/pack_version.txt} with one number; raise it in the pack and here together when an update
+     * must be installed before playing. Read at start (restart to change).
+     */
+    public static class ClientCheck {
+        /** Lowest pack version that may join. 0 = no check. Games without Eden 1.3.180+ count as below any number. */
+        public int min_pack_version = 0;
+        /**
+         * The text an outdated game shows when it doesn't have Eden's own screen yet (Eden before 1.3.180, or no Eden).
+         * Games with 1.3.180+ show their own text in the player's language.
+         */
+        public String message = "У вас застарілий клієнт. Щоб зайти на сервер, перезапустіть гру через лаунчер, "
+                + "щоб оновити збірку. Перепрошуємо за незручності.";
+    }
 
     /** Safety nets for vanilla world state that another mod (or a bug) could leave inconsistent. */
     public static class WorldSafety {

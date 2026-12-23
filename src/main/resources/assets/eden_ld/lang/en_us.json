@@ -2998,5 +2998,10 @@
   "mail.eden_ld.reward_test.title": "Test reward",
   "mail.eden_ld.reward_test.body": "A test of reward mail, sent by %s.",
   "message.eden_ld.mail.reward_test.off": "Reward mail is unavailable (Economy_LD missing or its database is down).",
-  "message.eden_ld.mail.reward_test.sent": "Reward mail to %s: id %s (-1 = not sent)."
+  "message.eden_ld.mail.reward_test.sent": "Reward mail to %s: id %s (-1 = not sent).",
+  "eden_ld.outdated.reason": "Your game is outdated: restart it through the launcher to update the modpack.",
+  "eden_ld.outdated.title": "Outdated game",
+  "eden_ld.outdated.message": "Your game is outdated. To join the server, restart it through the launcher so it updates the modpack. Sorry for the trouble.",
+  "eden_ld.outdated.quit": "Quit game",
+  "eden_ld.outdated.menu": "Back to main menu"
 }

@@ -2998,5 +2998,10 @@
   "mail.eden_ld.reward_test.title": "Тестова нагорода",
   "mail.eden_ld.reward_test.body": "Перевірка листа з нагородою, надіслав %s.",
   "message.eden_ld.mail.reward_test.off": "Листи з нагородами недоступні (немає Economy_LD або не працює його база).",
-  "message.eden_ld.mail.reward_test.sent": "Лист із нагородою для %s: id %s (-1 = не надіслано)."
+  "message.eden_ld.mail.reward_test.sent": "Лист із нагородою для %s: id %s (-1 = не надіслано).",
+  "eden_ld.outdated.reason": "У вас застарілий клієнт: перезапустіть гру через лаунчер, щоб оновити збірку.",
+  "eden_ld.outdated.title": "Застарілий клієнт",
+  "eden_ld.outdated.message": "У вас застарілий клієнт. Щоб зайти на сервер, перезапустіть гру через лаунчер — він оновить збірку. Перепрошуємо за незручності.",
+  "eden_ld.outdated.quit": "Вийти з гри",
+  "eden_ld.outdated.menu": "Назад до головного меню"
 }
