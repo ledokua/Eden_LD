@@ -113,7 +113,10 @@ public final class ClickPromptHud implements ClickLayer.Target {
                 INSTANCE.prompts.clear();
             }
         });
-        ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> client.execute(INSTANCE::clear));
+        // Directly, not via client.execute: JOIN runs inside the login packet's task, so execute would queue the clear
+        // behind packets already waiting, and wipe a ShowClickPrompt the server sent right on join (START button gone
+        // after a rejoin; Arenas_LD 2026-12-23). The server forgets its prompt state on disconnect, so it resends.
+        ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> INSTANCE.clear());
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(INSTANCE::clear));
     }
 
