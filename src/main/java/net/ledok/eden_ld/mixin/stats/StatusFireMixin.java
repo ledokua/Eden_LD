@@ -11,8 +11,17 @@ import org.spongepowered.asm.mixin.injection.ModifyVariable;
 @Mixin(Entity.class)
 abstract class StatusFireMixin {
 
+    @org.spongepowered.asm.mixin.Shadow
+    public abstract int getRemainingFireTicks();
+
     @ModifyVariable(method = "setRemainingFireTicks", at = @At("HEAD"), argsOnly = true)
     private int eden_ld$burningCap(int ticks) {
-        return (Object) this instanceof LivingEntity living ? PlayerStatuses.fireTicks(living, ticks) : ticks;
+        if (!((Object) this instanceof LivingEntity living)) {
+            return ticks;
+        }
+        if (ticks > getRemainingFireTicks()) {
+            PlayerStatuses.litBy(living); // whose level burns them (Remnant's level scaling)
+        }
+        return PlayerStatuses.fireTicks(living, ticks);
     }
 }

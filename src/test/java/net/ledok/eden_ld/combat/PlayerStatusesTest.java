@@ -30,4 +30,28 @@ class PlayerStatusesTest {
         assertEquals(600, PlayerStatuses.stackedTicks(500, 400, 0, 600));
         assertEquals(0, PlayerStatuses.stackedTicks(-5, -5, 0, 600));
     }
+
+    @Test
+    void reapplyingWithinAQuarterSecondIsIgnored() {
+        assertEquals(true, PlayerStatuses.locked(100, 104));
+        assertEquals(false, PlayerStatuses.locked(100, 105));
+    }
+
+    @Test
+    void mobLevelScalesLikeRemnant() {
+        assertEquals(1.0, PlayerStatuses.levelFactor(0, 0.0585, 2.11), 1e-9);
+        assertEquals(1.0, PlayerStatuses.levelFactor(1, 0.0585, 2.11), 1e-9);
+        assertEquals(1.234, PlayerStatuses.levelFactor(5, 0.0585, 2.11), 1e-9);
+        assertEquals(1.5265, PlayerStatuses.levelFactor(10, 0.0585, 2.11), 1e-9);
+        assertEquals(2.11, PlayerStatuses.levelFactor(20, 0.0585, 2.11), 1e-9);
+        assertEquals(2.11, PlayerStatuses.levelFactor(60, 0.0585, 2.11), 1e-9);
+    }
+
+    @Test
+    void armorCutsTicksLikeRemnant() {
+        assertEquals(2.0 / 3, PlayerStatuses.armorFactor(100, 200), 1e-9);
+        assertEquals(0.5, PlayerStatuses.armorFactor(100, 100), 1e-9);
+        assertEquals(200.0 / 230, PlayerStatuses.armorFactor(30, 200), 1e-9);
+        assertEquals(1.0, PlayerStatuses.armorFactor(30, 0), 1e-9);
+    }
 }

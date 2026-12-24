@@ -26,7 +26,7 @@ import static net.ledok.eden_ld.client.ally.AllyFrameLayout.GAP;
 /**
  * Draws the ally frames (player suggestion 57): one frame per ally, the frame itself the health bar in the
  * color of their class, with the spell book they wear, their head and name, and the health as a number or percent.
- * Gold is extra health; the lowest ally under half gets a red outline; downed, out and offline allies are dimmed.
+ * Light grey after the health is grey health (1.3.187), lost health that can still come back; gold is extra health; the lowest ally under half gets a red outline; downed, out and offline allies are dimmed.
  */
 public final class AllyFrames {
     private static final int BG = 0xCD0E1218;
@@ -138,10 +138,21 @@ public final class AllyFrames {
             frame.add(RoundedBox.of(BAR_X, 1, health, 1).fill(0x3CFFFFFF));
             frame.add(RoundedBox.of(BAR_X, FRAME_H - 3, health, 2).fill(0x3C000000));
         }
+        float grey = 0;
+        if (ally.grey() > 0) {
+            // Grey can't be more than the missing health; at least a sliver so it is seen.
+            float missing = Math.max(0, ally.maxHealth() - ally.health());
+            grey = Math.min(BAR_W - health, Math.max(1, Math.round(BAR_W * Math.min(ally.grey(), missing) / total)));
+            if (grey > 0) {
+                frame.add(RoundedBox.of(BAR_X + health, 1, grey, FRAME_H - 2)
+                    .fill(0xB4000000 | net.ledok.eden_ld.EdenLD.CONFIG.combat.grey_health_color & 0xFFFFFF));
+            }
+        }
         if (ally.absorption() > 0) {
-            float extra = Math.min(BAR_W - health, Math.max(2, Math.round(BAR_W * ally.absorption() / total)));
+            float extra = Math.min(BAR_W - health - grey,
+                Math.max(2, Math.round(BAR_W * ally.absorption() / total)));
             if (extra > 0) {
-                frame.add(RoundedBox.of(BAR_X + health, 1, extra, FRAME_H - 2).fill(ABSORB));
+                frame.add(RoundedBox.of(BAR_X + health + grey, 1, extra, FRAME_H - 2).fill(ABSORB));
             }
         }
     }

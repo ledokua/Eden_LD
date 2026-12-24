@@ -40,10 +40,10 @@ public final class AllyFramesScreen extends CanvasScreen {
 
     /** Shown while the player has no allies. */
     private static final List<Ally> SAMPLES = List.of(
-            new Ally(new UUID(SAMPLE, 1), "Rowan", 188, 202, 14, State.ALIVE, -1),
-            new Ally(new UUID(SAMPLE, 2), "Mirabelle", 96, 104, 0, State.ALIVE, -1),
-            new Ally(new UUID(SAMPLE, 3), "Torvik", 61, 240, 0, State.ALIVE, -1),
-            new Ally(new UUID(SAMPLE, 4), "Sage", 0, 98, 0, State.DOWNED, 12));
+            new Ally(new UUID(SAMPLE, 1), "Rowan", 188, 202, 14, 0, State.ALIVE, -1),
+            new Ally(new UUID(SAMPLE, 2), "Mirabelle", 96, 104, 0, 0, State.ALIVE, -1),
+            new Ally(new UUID(SAMPLE, 3), "Torvik", 61, 240, 0, 52, State.ALIVE, -1),
+            new Ally(new UUID(SAMPLE, 4), "Sage", 0, 98, 0, 0, State.DOWNED, 12));
 
     private final Runnable back;
     private final List<Ally> allies;

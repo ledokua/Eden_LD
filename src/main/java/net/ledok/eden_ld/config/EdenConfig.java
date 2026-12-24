@@ -1036,6 +1036,17 @@ public class EdenConfig {
                     "net.spell_engine.api.effect.BleedStatusEffect", "com.mrpg_lib.effect.BleedingEffect",
                     "com.github.mim1q.minecells.effect.BleedingStatusEffect"));
             public int souls_weaponry_bleed_seconds = 30;
+            /**
+             * Armor on status ticks, Remnant's way: ticks x constant / (armor + constant) (Remnant 200: 100 armor = 33%
+             * less; LeDok 2026-12-24: "or maybe replace 200 with 100"). 0 = armor doesn't count.
+             */
+            public double armor_constant = 200;
+            /**
+             * A status a mob caused scales with its Dungeon Difficulty level, as in Remnant: +5.85% per level above 1
+             * (x1.24 at level 5, x2.11 at 20), at most {@code level_scaling_max}. Statuses other players cause don't.
+             */
+            public double level_scaling_per_level = 0.0585;
+            public double level_scaling_max = 2.11;
 
             public static class Status {
                 /** Percent of base health per second. */

@@ -39,7 +39,8 @@ abstract class StatusHurtMixin {
 
     @ModifyVariable(method = "addEffect(Lnet/minecraft/world/effect/MobEffectInstance;Lnet/minecraft/world/entity/Entity;)Z",
             at = @At("HEAD"), argsOnly = true)
-    private MobEffectInstance eden_ld$statusTime(MobEffectInstance instance) {
-        return PlayerStatuses.incoming((LivingEntity) (Object) this, instance);
+    private MobEffectInstance eden_ld$statusTime(MobEffectInstance instance,
+                                                 @com.llamalad7.mixinextras.sugar.Local(argsOnly = true) @Nullable Entity source) {
+        return PlayerStatuses.incoming((LivingEntity) (Object) this, instance, source);
     }
 }

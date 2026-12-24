@@ -153,7 +153,7 @@ public final class AllySync {
             if (member.state() == State.OUT || online == null) {
                 allies.add(gone(member.uuid(), member.name(), member.state() == State.OUT ? State.OUT : State.OFFLINE));
             } else if (member.state() == State.DOWNED) {
-                allies.add(new Ally(member.uuid(), member.name(), 0, half(online.getMaxHealth()), 0, State.DOWNED,
+                allies.add(new Ally(member.uuid(), member.name(), 0, half(online.getMaxHealth()), 0, 0, State.DOWNED,
                         member.seconds()));
             } else {
                 allies.add(alive(online));
@@ -181,11 +181,12 @@ public final class AllySync {
 
     private static Ally alive(ServerPlayer player) {
         return new Ally(player.getUUID(), player.getGameProfile().getName(), half(player.getHealth()),
-                half(player.getMaxHealth()), half(player.getAbsorptionAmount()), State.ALIVE, -1);
+                half(player.getMaxHealth()), half(player.getAbsorptionAmount()),
+                half(net.ledok.eden_ld.api.combat.EdenCombatApi.greyHealth(player)), State.ALIVE, -1);
     }
 
     private static Ally gone(UUID uuid, String name, State state) {
-        return new Ally(uuid, name, 0, 0, 0, state, -1);
+        return new Ally(uuid, name, 0, 0, 0, 0, state, -1);
     }
 
     /** To half points, so regeneration doesn't resend every time. */

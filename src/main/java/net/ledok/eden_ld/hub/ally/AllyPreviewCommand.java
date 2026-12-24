@@ -38,11 +38,11 @@ public final class AllyPreviewCommand {
                         return 0;
                     }
                     List<Ally> allies = List.of(
-                            new Ally(new UUID(SAMPLE, 11), "Rowan", 188, 202, 14, State.ALIVE, -1),
-                            new Ally(new UUID(SAMPLE, 12), "Mirabelle", 96, 104, 0, State.ALIVE, -1),
-                            new Ally(new UUID(SAMPLE, 13), "Torvik", 61, 240, 0, State.ALIVE, -1),
-                            new Ally(new UUID(SAMPLE, 14), "Sage", 0, 98, 0, State.DOWNED, 12),
-                            new Ally(new UUID(SAMPLE, 15), "Ilse", 0, 0, 0, State.OFFLINE, -1));
+                            new Ally(new UUID(SAMPLE, 11), "Rowan", 188, 202, 14, 0, State.ALIVE, -1),
+                            new Ally(new UUID(SAMPLE, 12), "Mirabelle", 96, 104, 0, 0, State.ALIVE, -1),
+                            new Ally(new UUID(SAMPLE, 13), "Torvik", 61, 240, 0, 52, State.ALIVE, -1),
+                            new Ally(new UUID(SAMPLE, 14), "Sage", 0, 98, 0, 0, State.DOWNED, 12),
+                            new Ally(new UUID(SAMPLE, 15), "Ilse", 0, 0, 0, 0, State.OFFLINE, -1));
                     List<AllyPayloads.Book> books = new ArrayList<>();
                     for (int slot = 0; slot < 4; slot++) {
                         ItemStack stack = player.getInventory().getItem(slot);

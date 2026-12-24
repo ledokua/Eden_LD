@@ -40,9 +40,11 @@ public final class AllyPayloads {
     /**
      * One ally.
      *
+     * @param grey     their grey health (1.3.187, Grey Health): lost health that can still come back
      * @param seconds for DOWNED: seconds until they're back (-1 unknown)
      */
-    public record Ally(UUID uuid, String name, float health, float maxHealth, float absorption, State state, int seconds) {
+    public record Ally(UUID uuid, String name, float health, float maxHealth, float absorption, float grey, State state,
+                       int seconds) {
 
         static final StreamCodec<RegistryFriendlyByteBuf, Ally> CODEC = StreamCodec.of(
                 (buf, ally) -> {
@@ -51,16 +53,20 @@ public final class AllyPayloads {
                     buf.writeFloat(ally.health());
                     buf.writeFloat(ally.maxHealth());
                     buf.writeFloat(ally.absorption());
+                    buf.writeFloat(ally.grey());
                     buf.writeEnum(ally.state());
                     buf.writeVarInt(ally.seconds() + 1);
                 },
                 buf -> new Ally(UUIDUtil.STREAM_CODEC.decode(buf), buf.readUtf(MAX_NAME), buf.readFloat(), buf.readFloat(),
-                        buf.readFloat(), buf.readEnum(State.class), buf.readVarInt() - 1));
+                        buf.readFloat(), buf.readFloat(), buf.readEnum(State.class), buf.readVarInt() - 1));
     }
 
-    /** S2C: the player's allies with their health; an empty list hides the frames. */
+    /**
+     * S2C: the player's allies with their health; an empty list hides the frames. {@code ally_health_v2} since 1.3.187
+     * (grey added): a 1.3.186 game doesn't have it, so it shows no Eden frames and Arenas keeps its own sidebar there.
+     */
     public record Health(List<Ally> allies) implements CustomPacketPayload {
-        public static final Type<Health> TYPE = new Type<>(id("ally_health"));
+        public static final Type<Health> TYPE = new Type<>(id("ally_health_v2"));
         static final StreamCodec<RegistryFriendlyByteBuf, Health> CODEC =
                 Ally.CODEC.apply(ByteBufCodecs.list(MAX)).map(Health::new, Health::allies);
 

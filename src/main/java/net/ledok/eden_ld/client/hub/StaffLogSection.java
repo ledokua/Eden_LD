@@ -329,8 +329,16 @@ final class StaffLogSection {
         };
     }
 
-    /** The action without its section ({@code punish.tempban} → tempban); whole when the section is derived. */
+    /**
+     * The action as shown: a readable name when the lang has one
+     * ({@code gui.eden_ld.moderation.staff_log.action.<action, ':' as '.'>}, e.g. DeathsHelper_LD's restores, 1.3.187),
+     * else without its section ({@code punish.tempban} → tempban); whole when the section is derived.
+     */
     private static String shortAction(String action, String section) {
+        String key = "gui.eden_ld.moderation.staff_log.action." + action.replace(':', '.');
+        if (I18n.exists(key)) {
+            return I18n.get(key);
+        }
         return action.startsWith(section + ".") ? action.substring(section.length() + 1) : action;
     }
 

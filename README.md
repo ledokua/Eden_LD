@@ -335,13 +335,17 @@ Players only; mobs and bosses keep the hazard rules. Eden deals the ticks itself
 
 - **Burning** (fire): 10% of base health per second, at most 10 s (`burning.max_seconds`); every roll takes 2.86 s off;
   water ends it. Fire Protection and Fire Resistance still work.
-- **Bleeding** (wither): 1.11% per second, at most 90 s; heals on the player give 50% (`bleeding_heal_factor`).
+- **Bleeding** (wither): 1.11% per second, at most 90 s; every heal on the player gives 50%, grey health's recovery too (`bleeding_heal_factor`).
 - **Corroded** (poison): 1.67% per second, at most 30 s, never the last point; damage the player takes +10%.
 - Getting a status again adds its time (times its level) up to the most, always at level I. A status another player
-  caused does 50% (`pvp`). Eden's damage reduction applies, armor doesn't.
+  caused does 50% (`pvp`). Eden's damage reduction applies.
 - Grey Health: burning and bleeding ticks are 100% grey, corroded ticks 50% pieces of their own.
 - Other mods' bleed effects (`converted_bleed_effects`: Spell Engine, mrpg_lib, Mine Cells) become Bleeding on players
   with their duration; Souls Weaponry's blood loss gives 30 s of Bleeding instead of its burst.
+- Armor cuts the ticks Remnant's way: x `armor_constant` / (armor + `armor_constant`) (200: 30 armor = 13% less).
+- A status a mob caused scales with its Dungeon Difficulty level: +5.85% per level above 1 (x1.24 at level 5, x1.53 at
+  10), at most x2.11 (`level_scaling_per_level`, `level_scaling_max`). Another player's status doesn't.
+- Getting wither or poison again within 0.25 s of the last time does nothing (multi-hit attacks), as in Remnant.
 - Ticks don't touch the player's invulnerability frames; a tick during a Combat Roll's invulnerable ticks is dodged.
 - The effects still show vanilla's Wither and Poison names and icons.
 
@@ -1526,7 +1530,8 @@ the sections you may use:
   Everyone who can open the window sees **their own** actions; `eden_ld.admin.audit` (in `eden_ld.admin.*`) sees
   **everyone's** and gets a **Who** menu. The server decides whose rows go out, whatever the window asks. Filters:
   section (punish, reports, teleport, views, mail, guilds, parties, polls, activities, dailies, emojis, unlocks,
-  server), player (name part or UUID, sent a moment after the last key), **Views only** (`inv.view`, `echest.view`,
+  server, titles, tutorial, rental, PvP, on duty, vanish, tournaments, and deaths: DeathsHelper_LD 1.0.7's
+  `deathshelper_ld:deaths.restore` / `deaths.delete`, shown as "restore" / "delete", 1.3.187), player (name part or UUID, sent a moment after the last key), **Views only** (`inv.view`, `echest.view`,
   `deaths.view`, `playtime.view`, `economy.view`, `ledger.search`). By default it pages through the **newest 2000 actions** kept in memory (this run
   plus what was read back from this and last month's files at start); **This and last month** searches those two
   files instead, off the server thread (the newest 5000 matches; kept a minute per staff member for paging). Older
@@ -1831,7 +1836,8 @@ Party frames on the screen (player suggestion 57): everyone else in the player's
 everyone in that run (Arenas_LD 4.62.1+; see [Compatibility](#compatibility)).
 
 - **A frame**: the frame itself is the health bar, in the color of the ally's class, with the spell book they wear (Spell
-  Engine), head, name and health. Gold is absorption; the lowest ally under half has a red outline; downed (with the
+  Engine), head, name and health. Light grey after the health is the ally's [grey health](#fights-and-grey-health)
+  (1.3.187; never wider than their missing health). Gold is absorption; the lowest ally under half has a red outline; downed (with the
   seconds left), out and offline allies are dimmed. No book: a red bar. More than 8 allies: two columns, 16 at most.
 - **Settings** (hub ⚙ Settings → **Visual**, on the simple page and in Advanced alike; kept in
   `config/eden_ld/client.json` under `ally_frames`, so they survive a game restart): **Show** (on), **Ally health**
@@ -1839,8 +1845,9 @@ everyone in that run (Arenas_LD 4.62.1+; see [Compatibility](#compatibility)).
   to drag the frames anywhere, arrow keys, Shift for 10, size with the wheel or − and +, and its own **Reset**), and
   **Reset** (place and size back to the defaults). The place is a share of the window, so it survives another GUI scale or window size; the
   default is the middle of the left edge.
-- **What is sent**: `eden_ld:ally_health` (every 5 ticks) and `eden_ld:ally_books` (every 40), only to players whose list
-  changed: name, health, absorption, state, and the book as a bare item with its icon data (only of allies in the
+- **What is sent**: `eden_ld:ally_health_v2` (every 5 ticks; `ally_health` until 1.3.186, so a 1.3.186 game shows no
+  Eden frames on a 1.3.187 server and Arenas keeps its sidebar there) and `eden_ld:ally_books` (every 40), only to players whose list
+  changed: name, health, absorption, grey health, state, and the book as a bare item with its icon data (only of allies in the
   same party or run). Vanished staff look offline, in parties and in runs. Clients that don't know the packets are skipped.
 
 ### Free cursor and shortcuts
