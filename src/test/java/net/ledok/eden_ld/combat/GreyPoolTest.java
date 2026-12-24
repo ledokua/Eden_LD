@@ -72,8 +72,25 @@ class GreyPoolTest {
         hit(pool, 40, 0);
         hit(pool, 20, 10);
         pool.damage(2, 30, GreyPool.Kind.SPLITTING_TICK, HITS, SHARE, MERGE);
+        // Two hits fill the pool: the tick's grey is the one that goes, the hits stay.
         assertEquals(2, pool.size());
-        assertEquals(11, pool.total(), 1e-6);
+        assertEquals(30, pool.total(), 1e-6);
+    }
+
+    @Test
+    void ticksNeverPushAHitOut() {
+        // The 1.3.186 dev check: a hit of 21 (10.5 grey), then two poison ticks of 0.95.
+        GreyPool pool = new GreyPool();
+        hit(pool, 21, 0);
+        pool.damage(0.95f, 25, GreyPool.Kind.SPLITTING_TICK, HITS, SHARE, MERGE);
+        pool.damage(0.95f, 50, GreyPool.Kind.SPLITTING_TICK, HITS, SHARE, MERGE);
+        assertEquals(2, pool.size());
+        assertEquals(10.5 + 0.475, pool.total(), 1e-5);
+        // A new hit pushes the tick out, then the older hit.
+        hit(pool, 10, 80);
+        assertEquals(15.5, pool.total(), 1e-5);
+        hit(pool, 4, 120);
+        assertEquals(7, pool.total(), 1e-5);
     }
 
     @Test

@@ -8,7 +8,8 @@ import java.util.Iterator;
  * a list of segments, one per remembered hit, oldest first. No Minecraft types, so the rules are unit tested.
  * <ul>
  *   <li>A hit adds {@code share} of the health it took as a new segment, or joins the newest one when it lands less than
- *       {@code mergeTicks} after the previous damage. Only the newest {@code capacity} segments stay.</li>
+ *       {@code mergeTicks} after the previous damage. Only {@code capacity} segments stay: tick segments go first, oldest
+ *       first, so damage-over-time ticks never push a hit's grey out (LeDok 2026-12-24; Remnant drops the oldest of any).</li>
  *   <li>A merging tick (Remnant's bleeding and burning) is 100% grey and always joins the newest segment.</li>
  *   <li>A splitting tick (Remnant's corrosion) is a normal hit: {@code share} grey, a new segment.</li>
  *   <li>Every damage restarts the recovery delay.</li>
@@ -47,15 +48,26 @@ public final class GreyPool {
         if (!segments.isEmpty() && (kind == Kind.MERGING_TICK || recent)) {
             segments.peekLast()[0] += grey;
         } else {
-            segments.addLast(new float[]{grey});
+            segments.addLast(new float[]{grey, kind == Kind.HIT ? 1 : 0});
         }
         trim(capacity);
     }
 
-    /** Drops the oldest segments above {@code capacity}. */
+    /** Drops segments above {@code capacity}: the oldest tick segment first, then the oldest hit. */
     public void trim(int capacity) {
         while (segments.size() > Math.max(0, capacity)) {
-            segments.removeFirst();
+            Iterator<float[]> it = segments.iterator();
+            boolean removed = false;
+            while (it.hasNext()) {
+                if (it.next()[1] == 0) {
+                    it.remove();
+                    removed = true;
+                    break;
+                }
+            }
+            if (!removed) {
+                segments.removeFirst();
+            }
         }
     }
 

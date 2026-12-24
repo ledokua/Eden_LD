@@ -303,13 +303,14 @@ every player, so healers count). Death ends it. Hits between players start nothi
 
 **Grey Health** (`combat.json` `grey_health`):
 - In a fight, 50% (`share`) of the health each hit really takes (after armor and absorption) turns grey.
-- The newest `eden_ld:grey_hits` hits are remembered (base 2); an older one is pushed out with its grey.
+- `eden_ld:grey_hits` pieces are remembered (base 2). When there are more, a splitting tick's piece goes first, then
+  the oldest hit: damage-over-time ticks never push a hit's grey out.
 - Hits less than 2 ticks (`merge_ticks`) after the previous damage join the newest hit.
 - Grey comes back at 1% of max health per second (`regen_percent_per_second`) from 5 s (`delay_seconds`) after the last damage.
 - Every heal (potions, spells, relics, lifesteal, grey recovery) fills grey first, oldest hit first.
 - Damage-over-time ticks: `merging_tick_damage_types` (fire, wither; Eden's hazard ticks except poison; Mobs_LD's
   `OverTime.is`) are 100% grey and join the newest hit; `splitting_tick_damage_types` (`minecraft:magic` without an
-  attacker, i.e. poison; Eden's poison hazard tick) are hits of their own. Every tick restarts the 5 s.
+  attacker, i.e. poison; Eden's poison hazard tick) are 50% grey pieces of their own. Every tick restarts the 5 s.
 - Natural healing (vanilla food, FloraFare's curve) is 0 in a fight (`natural_regen_in_fight` false).
 - Damage from other players makes no grey. Death, respawn and logging out clear it (in memory only).
 - AsteorBar shows grey as a silver part after the red health (`grey_health_color`), while no absorption is drawn there.
