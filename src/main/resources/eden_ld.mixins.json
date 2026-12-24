@@ -134,13 +134,17 @@
     "stats.AttributePacketMixin",
     "stats.LifestealArrowMixin",
     "stats.LifestealShootMixin",
-    "stats.LifestealSwingMixin"
+    "stats.LifestealSwingMixin",
+    "stats.GreyHurtMixin",
+    "stats.GreyHealMixin",
+    "stats.PerfectDodgeMixin"
   ],
   "client": [
     "stats.AimingSpeedMixin",
     "DisconnectedScreenAccessor",
     "compat.asteorbar.AirBarStaminaMixin",
     "compat.asteorbar.EntityBarStealthMixin",
+    "compat.asteorbar.HealthBarGreyMixin",
     "compat.combatroll.RollHudMixin",
     "compat.combatroll.RollManagerStaminaMixin",
     "compat.combatroll.RollPushMixin",

@@ -148,6 +148,9 @@ public final class PvpRegen {
         if (player.level().isClientSide()) {
             return amount;
         }
+        if (GreyHealth.blocksNaturalRegen(player)) {
+            return 0; // 1.3.186: in a fight with mobs, Grey Health replaces natural healing (no food spent on it)
+        }
         double pvpFactor = 1;
         EdenConfig.Combat.PvpRegen pvp = EdenLD.CONFIG.combat.pvp_regen;
         if (on(pvp)) {

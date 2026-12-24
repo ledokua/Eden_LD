@@ -76,6 +76,10 @@ public class EdenLD implements ModInitializer {
         net.ledok.eden_ld.combat.CombatTag.initialize();
         net.ledok.eden_ld.combat.PvpRegen.initialize();
         net.ledok.eden_ld.combat.Lifesteal.initialize(); // after CombatTag: PvP halving applies
+        net.ledok.eden_ld.combat.InFight.initialize();
+        net.ledok.eden_ld.combat.GreyHealth.initialize();
+        net.ledok.eden_ld.combat.PerfectDodge.initialize();
+        net.ledok.eden_ld.combat.BaseHealth.initialize();
         net.ledok.eden_ld.compat.EtchedCompat.initialize();
         net.ledok.eden_ld.combat.PlayerPvp.initialize();
         net.ledok.eden_ld.combat.Stealth.initialize();

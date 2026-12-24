@@ -2477,6 +2477,8 @@
   "attribute.name.eden_ld.aiming_speed": "Movement Speed While Aiming",
   "attribute.name.eden_ld.consumable_speed": "Eating and Drinking Speed",
   "attribute.name.eden_ld.consumable_duration": "Food and Potion Effect Duration",
+  "attribute.name.eden_ld.grey_hits": "Remembered Hits (Grey Health)",
+  "attribute.name.eden_ld.perfect_dodge_ticks": "Perfect Dodge Window (ticks)",
   "gui.eden_ld.inventory.pvp": "PvP",
   "gui.eden_ld.inventory.pvp.on": "PvP: On",
   "gui.eden_ld.inventory.pvp.off": "PvP: Off",

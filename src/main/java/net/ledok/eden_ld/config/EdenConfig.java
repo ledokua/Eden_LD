@@ -780,9 +780,53 @@ public class EdenConfig {
          * ranged. 6 is the Mobs_LD chat's guess from its bosses' reach; LeDok picks the number.
          */
         public double melee_range_blocks = 6.0;
+        /**
+         * "In a fight" with mobs (1.3.186, combat work order step 1A): you hurt a mob, a mob hurts you, or Mobs_LD's
+         * {@code MobFight.involves} says a mob is fighting you (healers too). The fight ends this many seconds after
+         * the last of these. Fights between players don't count (the PvP tag stays as it is).
+         */
+        public int fight_window_seconds = 8;
+        /** Grey Health (1.3.186, LeDok 2026-12-23/24, Remnant 2's rules): see {@link GreyHealthConfig}. */
+        public GreyHealthConfig grey_health = new GreyHealthConfig();
+        /**
+         * Players' base max health (1.3.186). 20 = vanilla; 100 = the new season. {@code eden_ld:max_health_percent}
+         * multiplies this base, so it stays 20 until the new season's gear is there. Changing it keeps each player's
+         * share of health (half stays half).
+         */
+        public double player_base_health = 20;
+
+        /**
+         * Grey Health: in a fight, {@code share} of the health each hit takes turns grey. The newest
+         * {@code eden_ld:grey_hits} hits (base 2) are remembered; hits less than {@code merge_ticks} after the previous
+         * damage join the newest one. Grey comes back at {@code regen_percent_per_second} of max health per second from
+         * {@code delay_seconds} after the last damage. Every heal fills grey first. Damage types in
+         * {@code merging_tick_damage_types} (Remnant's bleeding and burning) are 100% grey and join the newest hit; those
+         * in {@code splitting_tick_damage_types} (Remnant's corrosion; {@code minecraft:magic} only without an attacker,
+         * so poison) are normal hits. Every tick restarts the delay. Natural healing (food, FloraFare) is off in a fight
+         * unless {@code natural_regen_in_fight}. Damage from other players makes no grey.
+         */
+        public static class GreyHealthConfig {
+            public boolean enabled = true;
+            public double share = 0.5;
+            public int delay_seconds = 5;
+            public double regen_percent_per_second = 1.0;
+            public int merge_ticks = 2;
+            public boolean natural_regen_in_fight = false;
+            public java.util.List<String> merging_tick_damage_types =
+                    new java.util.ArrayList<>(java.util.List.of("minecraft:on_fire", "minecraft:in_fire", "minecraft:wither"));
+            public java.util.List<String> splitting_tick_damage_types =
+                    new java.util.ArrayList<>(java.util.List.of("minecraft:magic"));
+
+            void fillMissing() {
+                if (merging_tick_damage_types == null) merging_tick_damage_types = new java.util.ArrayList<>();
+                if (splitting_tick_damage_types == null) splitting_tick_damage_types = new java.util.ArrayList<>();
+            }
+        }
         /** Stamina in AsteorBar's oxygen bar (ARGB), and while exhausted. */
         public int stamina_color = 0xFFE8C23A;
         public int stamina_exhausted_color = 0xFF8A8A8A;
+        /** Grey Health's part of AsteorBar's health bar (ARGB, silver). */
+        public int grey_health_color = 0xFFC8CDD2;
         /**
          * Dodge types, picked from the worn armor's {@code falleneden:armor_roll/*} tags. Added to the base attributes
          * (max stamina 100, regen 30/s, roll cost 25, exhaustion delay 2 s) and Combat Roll's distance (3 blocks);
@@ -1172,6 +1216,8 @@ public class EdenConfig {
             config.combat.pvp_damage_full_dimensions = new Combat().pvp_damage_full_dimensions;
         }
         if (config.combat.combat_regen.ignore_damage_types == null) config.combat.combat_regen.ignore_damage_types = new java.util.ArrayList<>();
+        if (config.combat.grey_health == null) config.combat.grey_health = new Combat.GreyHealthConfig();
+        config.combat.grey_health.fillMissing();
         config.hazards.fillMissing();
         config.tutorial.fillMissing();
         config.chat_system_only.fillMissing();
@@ -1282,6 +1328,8 @@ public class EdenConfig {
                 if (section.combat_regen == null) section.combat_regen = defaults.combat_regen;
                 if (section.pvp_damage_full_dimensions == null) section.pvp_damage_full_dimensions = defaults.pvp_damage_full_dimensions;
                 if (section.combat_regen.ignore_damage_types == null) section.combat_regen.ignore_damage_types = new java.util.ArrayList<>();
+                if (section.grey_health == null) section.grey_health = defaults.grey_health;
+                section.grey_health.fillMissing();
                 combat = section;
                 unreadable.remove("combat");
                 EdenLD.LOGGER.info("[Config] combat.json reloaded.");

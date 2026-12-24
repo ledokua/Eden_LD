@@ -2477,6 +2477,8 @@
   "attribute.name.eden_ld.aiming_speed": "Швидкість руху під час прицілювання",
   "attribute.name.eden_ld.consumable_speed": "Швидкість їжі та пиття",
   "attribute.name.eden_ld.consumable_duration": "Тривалість ефектів їжі та зілль",
+  "attribute.name.eden_ld.grey_hits": "Запам’ятані удари (сіре здоров’я)",
+  "attribute.name.eden_ld.perfect_dodge_ticks": "Вікно ідеального ухилення (тіки)",
   "gui.eden_ld.inventory.pvp": "PvP",
   "gui.eden_ld.inventory.pvp.on": "PvP: увімкнено",
   "gui.eden_ld.inventory.pvp.off": "PvP: вимкнено",

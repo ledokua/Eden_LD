@@ -14,7 +14,9 @@ final class StaminaRolls {
         // none when the server's stamina refuses the roll (the client's move already happened).
         ServerSideRollEvents.PLAYER_START_ROLLING.register((player, velocity) -> {
             if (Stamina.enabled() && player instanceof RollInvulnerable invulnerable) {
-                invulnerable.setRollInvulnerableTicks(Stamina.roll(player));
+                int ticks = Stamina.roll(player);
+                invulnerable.setRollInvulnerableTicks(ticks);
+                PerfectDodge.rolled(player, ticks);
             }
         });
     }

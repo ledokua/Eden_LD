@@ -36,7 +36,9 @@ public abstract class PlayerDamageReductionMixin {
                     .add(net.ledok.eden_ld.combat.PlayerStats.ROLL_SPEED)
                     .add(net.ledok.eden_ld.combat.PlayerStats.AIMING_SPEED)
                     .add(net.ledok.eden_ld.combat.PlayerStats.CONSUMABLE_SPEED)
-                    .add(net.ledok.eden_ld.combat.PlayerStats.CONSUMABLE_DURATION);
+                    .add(net.ledok.eden_ld.combat.PlayerStats.CONSUMABLE_DURATION)
+                    .add(net.ledok.eden_ld.combat.PlayerStats.GREY_HITS)
+                    .add(net.ledok.eden_ld.combat.PlayerStats.PERFECT_DODGE_TICKS);
         }
     }
 }

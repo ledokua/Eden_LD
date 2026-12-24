@@ -15,7 +15,7 @@ delivery, prime role sync, player profiles). It replaces the old Yggdrasil_LD mo
 ## Contents
 
 [Legacy content](#legacy-content-yggdrasil_ld) · [Liquid Mana](#liquid-mana) · [Gear salvage](#gear-salvage-create) · [Scroll of Uncursing](#scroll-of-uncursing) ·
-[Flight control](#flight-control) · [World rules](#world-rules) · [Hazards](#hazards) · [Tutorial](#tutorial) · [Player stats](#player-stats) ·
+[Flight control](#flight-control) · [World rules](#world-rules) · [Hazards](#hazards) · [Tutorial](#tutorial) · [Player stats](#player-stats) · [Fights and Grey Health](#fights-and-grey-health) ·
 [Ghost players](#ghost-players-safety-net) · [Chat](#chat) ·
 [Minestar integration](#minestar-integration) ·
 [Configuration](#configuration) · [Commands](#commands) · [Addon API](#addon-api) ·
@@ -291,6 +291,40 @@ strength:
 **Reflect:** `mrpg_lib:damage_reflect_modifier` − 100 in %, fractions count: that share of a direct hit (before armor)
 goes back as thorns damage. mrpg_lib's own lifesteal, spell vampire and reflect are switched off by a hidden modifier
 (`eden_ld:mrpg_lifesteal_off`, ×0) that clients never receive, so stat panels show the real values.
+
+## Fights and Grey Health
+
+1.3.186, combat work order step 1 (`Design/work-orders/2026-12-24-combat-systems-order.md`), Remnant 2's rules
+(`Prisms/remnant-ref/REMNANT-STATUS-AND-GREY.md`).
+
+**In a fight** (`combat.json` `fight_window_seconds`, 8): a player is in a fight with mobs for 8 s after they hurt a
+hostile mob, a mob hurt them, or Mobs_LD's `MobFight.involves` said a mob is fighting them (asked once a second for
+every player, so healers count). Death ends it. Hits between players start nothing; the PvP combat tag is separate.
+
+**Grey Health** (`combat.json` `grey_health`):
+- In a fight, 50% (`share`) of the health each hit really takes (after armor and absorption) turns grey.
+- The newest `eden_ld:grey_hits` hits are remembered (base 2); an older one is pushed out with its grey.
+- Hits less than 2 ticks (`merge_ticks`) after the previous damage join the newest hit.
+- Grey comes back at 1% of max health per second (`regen_percent_per_second`) from 5 s (`delay_seconds`) after the last damage.
+- Every heal (potions, spells, relics, lifesteal, grey recovery) fills grey first, oldest hit first.
+- Damage-over-time ticks: `merging_tick_damage_types` (fire, wither; Eden's hazard ticks except poison; Mobs_LD's
+  `OverTime.is`) are 100% grey and join the newest hit; `splitting_tick_damage_types` (`minecraft:magic` without an
+  attacker, i.e. poison; Eden's poison hazard tick) are hits of their own. Every tick restarts the 5 s.
+- Natural healing (vanilla food, FloraFare's curve) is 0 in a fight (`natural_regen_in_fight` false).
+- Damage from other players makes no grey. Death, respawn and logging out clear it (in memory only).
+- AsteorBar shows grey as a silver part after the red health (`grey_health_color`), while no absorption is drawn there.
+
+**Perfect dodge:** a hit from an attacker in the first `eden_ld:perfect_dodge_ticks` ticks of a roll (base 6, the
+roll's start tick is tick 1, never past the roll's protection 8 / 7 / 7). It gives nothing by itself: Combat Roll still
+cancels the hit, and Eden fires `EdenCombatEvents.PERFECT_DODGE` (server) and `EdenCombatClientEvents.PERFECT_DODGE`
+(the player's client). Once per attacker per tick.
+
+**Base health** (`combat.json` `player_base_health`, 20): the base of players' max health, checked once a second.
+Changing it keeps each player's share of health and grey (half stays half). It stays 20 until the new season's gear:
+`eden_ld:max_health_percent` multiplies this base.
+
+**For other mods:** `EdenCombatApi.inFight(Player)` and `EdenCombatApi.greyHealth(Player)` (server; on the client for
+the local player).
 
 ## Ghost players (safety net)
 

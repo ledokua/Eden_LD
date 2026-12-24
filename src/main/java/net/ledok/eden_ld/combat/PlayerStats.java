@@ -45,6 +45,10 @@ public final class PlayerStats {
     public static Holder<Attribute> AIMING_SPEED;
     public static Holder<Attribute> CONSUMABLE_SPEED;
     public static Holder<Attribute> CONSUMABLE_DURATION;
+    /** Grey Health: how many hits are remembered (1.3.186, base 2; Priest perks 3, then 4). */
+    public static Holder<Attribute> GREY_HITS;
+    /** Ticks at the start of a roll in which a hit is a perfect dodge (1.3.186, base 6; Rogue 7, then 8). */
+    public static Holder<Attribute> PERFECT_DODGE_TICKS;
 
     /** Damage types that always count as melee or as ranged (datapacks add boss attacks; Mobs_LD). */
     public static final TagKey<DamageType> MELEE = TagKey.create(Registries.DAMAGE_TYPE,
@@ -68,6 +72,8 @@ public final class PlayerStats {
         AIMING_SPEED = attribute("aiming_speed", 1, 0, 10);
         CONSUMABLE_SPEED = attribute("consumable_speed", 1, 0.1, 10);
         CONSUMABLE_DURATION = attribute("consumable_duration", 1, 0, 10);
+        GREY_HITS = attribute("grey_hits", 2, 0, 10);
+        PERFECT_DODGE_TICKS = attribute("perfect_dodge_ticks", 6, 0, 20);
     }
 
     private static Holder<Attribute> attribute(String name, double base, double min, double max) {
