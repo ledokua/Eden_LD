@@ -264,7 +264,7 @@ Since 1.3.185 (Prisms stats, LeDok 2026-12-24). Attribute ids are fixed: Prisms_
 | `eden_ld:consumable_speed` | 1 | eating and drinking take time / value |
 | `eden_ld:consumable_duration` | 1 | effects from food and potions you consume last × value |
 
-**Melee or ranged** (in this order): no attacker or a hazard → neither; Mobs_LD's mark (`HitRange`, Mobs_LD 1.9.1+);
+**Melee or ranged** (in this order): no attacker or a hazard → neither; Mobs_LD's mark (`HitRange`, Mobs_LD 1.9.2+);
 the damage-type tags `#eden_ld:melee` / `#eden_ld:ranged`; a projectile or a spell → ranged; the attacker itself
 hitting within `combat.melee_range_blocks` (6) of the target's hitbox → melee, farther → ranged.
 
