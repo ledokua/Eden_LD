@@ -96,9 +96,9 @@ public final class TitleDefinitions {
               },
               "beta_autumn_2026": {
                 "name": { "uk_ua": "Бета Едему · Осінь 2026", "en_us": "Eden Autumn beta 2026" },
-                "description": { "uk_ua": "+0.33 удачі (~5% більше здобичі)", "en_us": "+0.33 Luck (~5% more loot)" },
+                "description": { "uk_ua": "+1 удачі (~5% більше здобичі)", "en_us": "+1 Luck (~5% more loot)" },
                 "format": { "gradient": ["#5fd068", "#ff9a3c"] },
-                "active": [ { "attribute": "minecraft:generic.luck", "amount": 0.33, "operation": "add_value" } ],
+                "active": [ { "attribute": "minecraft:generic.luck", "amount": 1, "operation": "add_value" } ],
                 "sort": 20
               }
             }

@@ -76,8 +76,10 @@ public final class RollPush {
      */
     public static Vec3 spread(double x, double y, double z) {
         Stamina.Tuning.Entry entry = ClientStamina.active() ? ClientStamina.tuningNow() : null;
-        int ticks = entry == null ? 1 : Math.max(1, Math.min(20, entry.pushTicks()));
         LocalPlayer player = Minecraft.getInstance().player;
+        // eden_ld:roll_speed (Prisms stats): the same push over fewer ticks, so the same distance in less time.
+        int ticks = entry == null ? 1 : Math.max(1, Math.min(20,
+                player == null ? entry.pushTicks() : net.ledok.eden_ld.combat.PlayerStats.rollPushTicks(player, entry.pushTicks())));
         if (ticks == 1 || player == null || !Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(z)) {
             clear();
             return new Vec3(x, y, z);

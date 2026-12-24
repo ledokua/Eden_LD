@@ -19,5 +19,6 @@ public abstract class AttributesRegisterMixin {
         DamageReduction.register();
         net.ledok.eden_ld.combat.GearStats.registerAttributes();
         net.ledok.eden_ld.combat.Stamina.registerAttributes();
+        net.ledok.eden_ld.combat.PlayerStats.registerAttributes();
     }
 }

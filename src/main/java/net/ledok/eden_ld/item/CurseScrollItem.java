@@ -56,12 +56,22 @@ public final class CurseScrollItem extends Item {
     /** How long a first click waits for the confirming second one: 5 s. */
     static final int CONFIRM_TICKS = 100;
 
-    /** A player's first click: which stack it was on and when. Per Player object, so client and server keep their own. */
+    /** A player's first click: which stack it was on and when. */
     private record Armed(ItemStack target, long tick) {
     }
 
-    private static final java.util.Map<Player, Armed> ARMED =
+    /**
+     * One map per side: {@code Entity.equals} compares entity ids, and in singleplayer the client's and the server's
+     * player share one, so a shared map let each side overwrite the other's first click (found by Prisms_LD 2026-12-24).
+     */
+    private static final java.util.Map<Player, Armed> ARMED_SERVER =
             java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+    private static final java.util.Map<Player, Armed> ARMED_CLIENT =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
+    private static java.util.Map<Player, Armed> armed(Player player) {
+        return player.level().isClientSide() ? ARMED_CLIENT : ARMED_SERVER;
+    }
 
     public CurseScrollItem(Properties properties) {
         super(properties);
@@ -122,12 +132,12 @@ public final class CurseScrollItem extends Item {
      */
     private static boolean confirmed(Player player, ItemStack target) {
         long now = player.level().getGameTime();
-        Armed armed = ARMED.get(player);
+        Armed armed = armed(player).get(player);
         if (armed != null && armed.target() == target && now - armed.tick() <= CONFIRM_TICKS) {
-            ARMED.remove(player);
+            armed(player).remove(player);
             return true;
         }
-        ARMED.put(player, new Armed(target, now));
+        armed(player).put(player, new Armed(target, now));
         if (player instanceof ServerPlayer server) {
             server.displayClientMessage(Component.translatable("item.eden_ld.curse_scroll.confirm",
                     target.getHoverName(), names(removable(target))), true);

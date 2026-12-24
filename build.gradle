@@ -54,6 +54,10 @@ dependencies {
     // Spell Engine / Better Combat — optional compat: party-aware friendly fire
     modCompileOnly("maven.modrinth:spell-engine:1.10.7+1.21.1-fabric") { transitive = false }
     modCompileOnly("maven.modrinth:better-combat:2.4.0+1.21.1-fabric") { transitive = false }
+    // Spell Power + Critical Strike — optional: one crit for every attack (combat/OneCrit, Prisms stats step 2).
+    // critical_strike is a copy of the pack's jar.
+    modCompileOnly("maven.modrinth:spell-power:1.6.0+1.21.1-fabric") { transitive = false }
+    modCompileOnly files("libs/critical_strike-fabric-1.0.4+1.21.1.jar")
 
     // Placeholder API — optional: %eden_ld:guild_tag% for Styled Chat / Styled Player List formats
     modCompileOnly("eu.pb4:placeholder-api:2.4.2+1.21") { transitive = false }

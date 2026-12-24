@@ -10,7 +10,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
  * Players carry {@code eden_ld:damage_reduction} ({@link DamageReduction}), {@code eden_ld:max_health_percent}
- * ({@code GearStats}) and the stamina attributes.
+ * ({@code GearStats}), the stamina attributes and the Prisms stats ({@code PlayerStats}).
  */
 @Mixin(Player.class)
 public abstract class PlayerDamageReductionMixin {
@@ -29,6 +29,14 @@ public abstract class PlayerDamageReductionMixin {
                     .add(net.ledok.eden_ld.combat.Stamina.ROLL_COST)
                     .add(net.ledok.eden_ld.combat.Stamina.EXHAUSTION_DELAY)
                     .add(net.ledok.eden_ld.combat.Stamina.ROLL_WEIGHT);
+        }
+        if (net.ledok.eden_ld.combat.PlayerStats.MELEE_DAMAGE_REDUCTION != null) {
+            cir.getReturnValue().add(net.ledok.eden_ld.combat.PlayerStats.MELEE_DAMAGE_REDUCTION)
+                    .add(net.ledok.eden_ld.combat.PlayerStats.RANGED_DAMAGE_REDUCTION)
+                    .add(net.ledok.eden_ld.combat.PlayerStats.ROLL_SPEED)
+                    .add(net.ledok.eden_ld.combat.PlayerStats.AIMING_SPEED)
+                    .add(net.ledok.eden_ld.combat.PlayerStats.CONSUMABLE_SPEED)
+                    .add(net.ledok.eden_ld.combat.PlayerStats.CONSUMABLE_DURATION);
         }
     }
 }

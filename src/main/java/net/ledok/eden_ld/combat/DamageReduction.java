@@ -53,7 +53,8 @@ public final class DamageReduction {
         if (ATTRIBUTE == null || amount <= 0 || !target.getAttributes().hasAttribute(ATTRIBUTE)) {
             return amount;
         }
-        double percent = target.getAttributeValue(ATTRIBUTE) + armorShare(target);
+        // Prisms stats (step 1): melee or ranged reduction adds to the rest before the cap.
+        double percent = target.getAttributeValue(ATTRIBUTE) + armorShare(target) + PlayerStats.reduction(target, source);
         if (percent <= 0) {
             return amount;
         }
@@ -84,8 +85,29 @@ public final class DamageReduction {
                 || target instanceof SpellArmor.State state && state.eden_ld$armorApplied()) {
             return 0;
         }
-        int armor = target.getArmorValue();
+        double armor = armorPoints(target);
         return armor <= 0 ? 0 : Math.min(90.0, 100.0 * armor / (armor + config.armor_curve_constant));
+    }
+
+    /**
+     * Armor points with their fractions (Prisms stats, with Effective Armor Formula 1.1.1): the armor attribute itself,
+     * not {@code getArmorValue()}, which cuts 10.5 to 10. A value a hair off a whole number snaps to it, like
+     * {@code ArmorValueMixin}'s tolerance (1.3.178): Shatter's 70 × 0.7 = 48.99999 counts as 49.
+     */
+    public static double armorPoints(net.minecraft.world.entity.LivingEntity target) {
+        if (!target.getAttributes().hasAttribute(net.minecraft.world.entity.ai.attributes.Attributes.ARMOR)) {
+            return 0;
+        }
+        return snap(target.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.ARMOR));
+    }
+
+    /** {@code armor}, snapped to the nearest whole number when within 0.001 of it; never below 0. */
+    static double snap(double armor) {
+        if (!(armor > 0)) {
+            return 0;
+        }
+        double whole = Math.rint(armor);
+        return Math.abs(armor - whole) < 0.001 ? whole : armor;
     }
 
     /** {@code value} within 0..{@code max}; 0 for NaN. */

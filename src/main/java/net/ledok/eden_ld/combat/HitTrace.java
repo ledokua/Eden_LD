@@ -149,7 +149,7 @@ public final class HitTrace {
         Trace trace = top(target);
         if (trace != null) {
             trace.armorIn = amount;
-            trace.armor = target.getArmorValue();
+            trace.armor = DamageReduction.armorPoints(target);
             trace.toughness = target.getAttributes().hasAttribute(Attributes.ARMOR_TOUGHNESS)
                     ? target.getAttributeValue(Attributes.ARMOR_TOUGHNESS) : 0;
         }
@@ -238,7 +238,7 @@ public final class HitTrace {
         float iframesIn = Float.NaN;
         float armorIn = Float.NaN;
         float armorOut = Float.NaN;
-        int armor;
+        double armor;
         double toughness;
         @Nullable Boolean armorBypassed;
         float magicIn = Float.NaN;
@@ -319,7 +319,7 @@ public final class HitTrace {
         if (Float.isNaN(t.armorIn)) {
             line(text, "3. Armor: not reached" + (t.result ? "" : " (hit ignored before armor)"), ChatFormatting.WHITE);
         } else {
-            String armor = "3. Armor " + t.armor + (t.toughness > 0 ? " (toughness " + num((float) t.toughness) + ")" : "");
+            String armor = "3. Armor " + num((float) t.armor) + (t.toughness > 0 ? " (toughness " + num((float) t.toughness) + ")" : "");
             // A type that normally skips armor but met it here: a spell (spells_meet_armor) or a hazard rule with
             // "armor": true (falls).
             boolean metArmor = Boolean.FALSE.equals(t.armorBypassed) && t.source.is(DamageTypeTags.BYPASSES_ARMOR);
@@ -382,7 +382,7 @@ public final class HitTrace {
                 typeName(t.target), type, csvText(name(attacker)), attacker == null ? "" : typeName(attacker),
                 direct == null ? "" : typeName(direct), t.tick == null ? "" : t.tick,
                 t.target.level().dimension().location().toString(), csvText(String.join(" ", tags(t.source))),
-                num(t.raw), num(t.afterHazard), String.valueOf(t.blocked), String.valueOf(t.armor), num((float) t.toughness),
+                num(t.raw), num(t.afterHazard), String.valueOf(t.blocked), num((float) t.armor), num((float) t.toughness),
                 String.valueOf(t.armorBypassed), num(t.armorIn), num(t.armorOut), String.valueOf(t.resistanceLevel),
                 num(t.magicOut), num((float) t.drPercent), num((float) t.drUsed), String.valueOf(t.drExempt), num(t.drOut),
                 t.drOut > 0 && !Float.isNaN(t.pvpOut) ? num(t.pvpOut / t.drOut) : "", num(t.pvpOut),

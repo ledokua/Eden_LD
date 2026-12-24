@@ -768,17 +768,30 @@ public class EdenConfig {
         public int roll_gap_ticks = 10;
         /** Ticks regen waits after each roll. */
         public int stamina_regen_pause_ticks = 10;
+        /**
+         * Rolls that take stamina to 0 lock rolls and regen for the dodge type's exhaustion delay. Off since the Prisms
+         * stats work (LeDok 2026-12-23: "lets remove lock and make 0.5 pause"); {@code eden_ld:exhaustion_delay} stays
+         * registered for items that still name it.
+         */
+        public boolean stamina_exhaustion_lock = false;
+        /**
+         * Prisms stats: a hit whose attacker is also the direct entity counts as melee (for
+         * {@code eden_ld:melee_damage_reduction}) while the two hitboxes are at most this many blocks apart, else as
+         * ranged. 6 is the Mobs_LD chat's guess from its bosses' reach; LeDok picks the number.
+         */
+        public double melee_range_blocks = 6.0;
         /** Stamina in AsteorBar's oxygen bar (ARGB), and while exhausted. */
         public int stamina_color = 0xFFE8C23A;
         public int stamina_exhausted_color = 0xFF8A8A8A;
         /**
          * Dodge types, picked from the worn armor's {@code falleneden:armor_roll/*} tags. Added to the base attributes
          * (max stamina 100, regen 30/s, roll cost 25, exhaustion delay 2 s) and Combat Roll's distance (3 blocks);
-         * {@code invulnerable_ticks} replaces Combat Roll's.
+         * {@code invulnerable_ticks} replaces Combat Roll's. Defaults as LeDok decided on 2026-12-23: a roll costs
+         * 25 / 31.25 / 37.5, regen 30/s for every type, no exhaustion delay.
          */
         public RollType roll_fast = new RollType(0, 0, 0, -0.25, 8, 10, 4, 0.7);
-        public RollType roll_medium = new RollType(10, -8, 0.5, -0.5, 7, 13, 6, 0.7);
-        public RollType roll_heavy = new RollType(20, -15, 1.0, -0.75, 7, 14, 7, 0.8);
+        public RollType roll_medium = new RollType(6.25, 0, 0, -0.5, 7, 13, 6, 0.7);
+        public RollType roll_heavy = new RollType(12.5, 0, 0, -0.75, 7, 14, 7, 0.8);
 
         /**
          * One dodge type's numbers. 1.3.166 (Remnant-style rolls): {@code gap_ticks} the least ticks from one roll to the

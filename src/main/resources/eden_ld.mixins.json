@@ -124,9 +124,20 @@
     "vanish.VanishSleepMixin",
     "vanish.VanishStatusMixin",
     "vanish.VanishTargetMixin",
-    "TutorialEntryMixin"
+    "TutorialEntryMixin",
+    "stats.ConsumableDurationMixin",
+    "stats.ConsumableSpeedMixin",
+    "compat.crit.CritArrowMixin",
+    "compat.crit.CritLogicMixin",
+    "compat.crit.SpellPowerCritMixin",
+    "compat.crit.LifestealSpellMixin",
+    "stats.AttributePacketMixin",
+    "stats.LifestealArrowMixin",
+    "stats.LifestealShootMixin",
+    "stats.LifestealSwingMixin"
   ],
   "client": [
+    "stats.AimingSpeedMixin",
     "DisconnectedScreenAccessor",
     "compat.asteorbar.AirBarStaminaMixin",
     "compat.asteorbar.EntityBarStealthMixin",

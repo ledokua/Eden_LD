@@ -37,6 +37,8 @@ abstract class PercentAttributeTooltipMixin {
 
     private static boolean isPercentPoints(Holder<Attribute> attribute) {
         return attribute == DamageReduction.ATTRIBUTE || attribute == GearStats.MAX_HEALTH_PERCENT
-                || attribute.is(DamageReduction.ID) || attribute.is(GearStats.MAX_HEALTH_PERCENT_ID);
+                || attribute.is(DamageReduction.ID) || attribute.is(GearStats.MAX_HEALTH_PERCENT_ID)
+                || attribute == net.ledok.eden_ld.combat.PlayerStats.MELEE_DAMAGE_REDUCTION
+                || attribute == net.ledok.eden_ld.combat.PlayerStats.RANGED_DAMAGE_REDUCTION;
     }
 }

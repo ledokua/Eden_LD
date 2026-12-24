@@ -33,9 +33,9 @@ class TitleDefinitionsTest {
         assertEquals(TitleDefinition.Kind.GRADIENT, beta.format().kind());
         assertEquals(List.of(0x5fd068, 0xff9a3c), beta.format().stops());
         assertEquals("minecraft:generic.luck", beta.active().get(0).attribute());
-        assertEquals(0.33, beta.active().get(0).amount());
+        assertEquals(1.0, beta.active().get(0).amount());
         assertTrue(beta.passive().isEmpty());
-        assertEquals("+0.33 Luck (~5% more loot)", beta.description("en_us"));
+        assertEquals("+1 Luck (~5% more loot)", beta.description("en_us"));
         // Never touch melee reach.
         assertFalse(TitleDefinitions.DEFAULTS.contains("entity_interaction_range"));
     }

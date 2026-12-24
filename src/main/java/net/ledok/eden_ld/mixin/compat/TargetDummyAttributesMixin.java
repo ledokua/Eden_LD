@@ -26,5 +26,10 @@ abstract class TargetDummyAttributesMixin {
         if (GearStats.MAX_HEALTH_PERCENT != null) {
             builder.add(GearStats.MAX_HEALTH_PERCENT);
         }
+        // Armor with melee/ranged reduction (Prisms stats) works on the dummy too.
+        if (net.ledok.eden_ld.combat.PlayerStats.MELEE_DAMAGE_REDUCTION != null) {
+            builder.add(net.ledok.eden_ld.combat.PlayerStats.MELEE_DAMAGE_REDUCTION)
+                    .add(net.ledok.eden_ld.combat.PlayerStats.RANGED_DAMAGE_REDUCTION);
+        }
     }
 }

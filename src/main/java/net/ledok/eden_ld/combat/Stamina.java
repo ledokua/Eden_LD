@@ -34,8 +34,8 @@ import java.util.UUID;
 
 /**
  * Stamina for Combat Roll ({@code Balance/COMBAT-REWORK.md} section 6): a roll costs stamina instead of a charge. A player
- * can roll while stamina is above 0; a roll that takes it to 0 exhausts them (no rolls, no regen) for the exhaustion
- * delay. Every roll pauses regen briefly. The server keeps the real value ({@link StaminaRolls} checks each roll) and
+ * can roll while stamina is above 0. Every roll pauses regen briefly. With {@code stamina_exhaustion_lock} (off since the
+ * Prisms stats work) a roll that takes it to 0 also exhausts them (no rolls, no regen) for the exhaustion delay. The server keeps the real value ({@link StaminaRolls} checks each roll) and
  * sends it to the player's client, which predicts between updates so rolls stay instant.
  *
  * <p>The worn armor decides the dodge type: pieces in {@code falleneden:armor_roll/heavy} count 3, {@code /medium} 2,
@@ -143,7 +143,11 @@ public final class Stamina {
         return player.getAttributeValue(ROLL_COST);
     }
 
+    /** Ticks a roll to 0 stamina locks rolls and regen; 0 unless {@code stamina_exhaustion_lock} is on. */
     public static int exhaustionTicks(Player player) {
+        if (!EdenLD.CONFIG.combat.stamina_exhaustion_lock) {
+            return 0;
+        }
         return (int) Math.round(player.getAttributeValue(EXHAUSTION_DELAY) * 20);
     }
 

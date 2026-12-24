@@ -15,7 +15,7 @@ delivery, prime role sync, player profiles). It replaces the old Yggdrasil_LD mo
 ## Contents
 
 [Legacy content](#legacy-content-yggdrasil_ld) · [Liquid Mana](#liquid-mana) · [Gear salvage](#gear-salvage-create) · [Scroll of Uncursing](#scroll-of-uncursing) ·
-[Flight control](#flight-control) · [World rules](#world-rules) · [Hazards](#hazards) · [Tutorial](#tutorial) ·
+[Flight control](#flight-control) · [World rules](#world-rules) · [Hazards](#hazards) · [Tutorial](#tutorial) · [Player stats](#player-stats) ·
 [Ghost players](#ghost-players-safety-net) · [Chat](#chat) ·
 [Minestar integration](#minestar-integration) ·
 [Configuration](#configuration) · [Commands](#commands) · [Addon API](#addon-api) ·
@@ -250,6 +250,47 @@ inventory button) and the hub's Waystones tab, and a waystone trip there is refu
   (default: Realm Keys opens `spawn_dim`, `dungeon_dim`, `tower_dim`, `pvp_dim` and the Overworld), and a teleport
   to `finish_spot` in `finish_dimension` (default `yggdrasil:spawn_dim`).
 - **Natural mob spawning** in the tutorial dimension is best turned off in World settings (`doMobSpawning`).
+
+## Player stats
+
+Since 1.3.185 (Prisms stats, LeDok 2026-12-24). Attribute ids are fixed: Prisms_LD and Spell Engine Expansion_LD use them.
+
+| Attribute | Base | What it does |
+|---|--:|---|
+| `eden_ld:melee_damage_reduction` | 0 | % less damage from melee hits, added to Eden's damage reduction (same cap and PvP share) |
+| `eden_ld:ranged_damage_reduction` | 0 | the same for ranged hits |
+| `eden_ld:roll_speed` | 1 | Combat Roll's push takes `push_ticks` / value ticks (at least 1); the invulnerable ticks don't change |
+| `eden_ld:aiming_speed` | 1 | walking speed while drawing a bow or loading a crossbow × value, at most normal walking (casting: Spell Engine Expansion_LD) |
+| `eden_ld:consumable_speed` | 1 | eating and drinking take time / value |
+| `eden_ld:consumable_duration` | 1 | effects from food and potions you consume last × value |
+
+**Melee or ranged** (in this order): no attacker or a hazard → neither; Mobs_LD's mark (`HitRange`, Mobs_LD 1.9.1+);
+the damage-type tags `#eden_ld:melee` / `#eden_ld:ranged`; a projectile or a spell → ranged; the attacker itself
+hitting within `combat.melee_range_blocks` (6) of the target's hitbox → melee, farther → ranged.
+
+**Armor fractions:** Eden's damage reduction and the damage trace count armor with its fractions (10.5 stays 10.5); a
+value within 0.001 of a whole number counts as that number (70 × 0.7 = 49).
+
+**One crit** (needs Critical Strike and Spell Power): chance in % = `critical_strike:chance` + `spell_power:critical_chance`
+− 205; multiplier = (`critical_strike:damage` + `spell_power:critical_damage` − 150) / 100 (start: 5%, ×1.5). It is used for
+melee and arrows (Critical Strike's roll) and every spell school that can crit (healing spells still can't). This also
+ends mrpg_lib's double count for its fire_ranged, frost_ranged and rage_melee schools. Mobs have no Critical Strike
+attributes and count its start values. Vanilla's random bonus of fully drawn arrows is off for players.
+
+**One lifesteal** (rules from Remnant 2): share in % = `mrpg_lib:lifesteal_modifier` + `mrpg_lib:spell_vampire` − 200,
+fractions count. Every target of every hit, cloud or channel pulse and damage-over-time tick that lands heals
+base × share / 100; no cooldown. Not from shield-blocked hits, thorns, armor stands or yourself; PvP halving applies.
+The base is the weapon's own damage (its default modifiers: no item level, gear, skill, effect or crit), times the hit's
+strength:
+- swing: (1 + attack damage) × (0.2 + 0.8 × charge²) × Better Combat's combo;
+- arrow: `ranged_weapon:damage` (6 for a bow / 7 for a crossbow without it) × the draw, stamped when shot;
+- spell: the held weapon's flat power of the school (physical schools: the swing or arrow base) × the impact's
+  coefficient × channel, distance and charge;
+- anything else, such as damage-over-time ticks: the damage before armor, at most the held weapon's larger base.
+
+**Reflect:** `mrpg_lib:damage_reflect_modifier` − 100 in %, fractions count: that share of a direct hit (before armor)
+goes back as thorns damage. mrpg_lib's own lifesteal, spell vampire and reflect are switched off by a hidden modifier
+(`eden_ld:mrpg_lifesteal_off`, ×0) that clients never receive, so stat panels show the real values.
 
 ## Ghost players (safety net)
 
@@ -2501,8 +2542,10 @@ changed into the new files, then delete it). Below, each top-level key is the fi
     "stamina_color": -1523142,
     "stamina_exhausted_color": -7697782,
     "roll_fast":   { "cost": 0.0,  "regen": 0.0,   "exhaustion_delay": 0.0, "distance": -0.25, "invulnerable_ticks": 8, "gap_ticks": 10, "push_ticks": 4, "push_decay": 0.7 },
-    "roll_medium": { "cost": 10.0, "regen": -8.0,  "exhaustion_delay": 0.5, "distance": -0.5,  "invulnerable_ticks": 7, "gap_ticks": 13, "push_ticks": 6, "push_decay": 0.7 },
-    "roll_heavy":  { "cost": 20.0, "regen": -15.0, "exhaustion_delay": 1.0, "distance": -0.75, "invulnerable_ticks": 7, "gap_ticks": 14, "push_ticks": 7, "push_decay": 0.8 }
+    "roll_medium": { "cost": 6.25, "regen": 0.0,   "exhaustion_delay": 0.0, "distance": -0.5,  "invulnerable_ticks": 7, "gap_ticks": 13, "push_ticks": 6, "push_decay": 0.7 },
+    "roll_heavy":  { "cost": 12.5, "regen": 0.0,   "exhaustion_delay": 0.0, "distance": -0.75, "invulnerable_ticks": 7, "gap_ticks": 14, "push_ticks": 7, "push_decay": 0.8 },
+    "stamina_exhaustion_lock": false,
+    "melee_range_blocks": 6.0
   },
   "chat": {
     "local_radius": 100.0,
@@ -2606,6 +2649,9 @@ armor's `falleneden:armor_roll/*` tags; `cost`, `regen`, `exhaustion_delay` and 
 attributes (stamina 100, regen 30/s, roll cost 25, exhaustion delay 2 s) and Combat Roll's distance (3 blocks);
 `invulnerable_ticks` replaces Combat Roll's; `push_ticks` spreads the push over that many ticks (1 = one push), each
 tick's share `push_decay` times the one before. Re-read on `/reload` and sent to everyone online.
+Defaults since 1.3.185 (decided 2026-12-23): cost 25 / 31.25 / 37.5, regen 30/s for all, no lock at zero.
+`stamina_exhaustion_lock` (1.3.185, default false): true brings back the lock (no regen and no rolls for
+`exhaustion_delay` seconds after stamina hits zero). `melee_range_blocks` (1.3.185): see *Player stats*.
 
 **`commands.busy_blocked`** — other mods' commands a busy player (a duel, a dungeon run, the tutorial) can't run:
 paying, taking coins out, kits. Every subcommand is covered; the command stays visible and says why. Applied at
