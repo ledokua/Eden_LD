@@ -17,6 +17,9 @@ final class StaminaRolls {
                 int ticks = Stamina.roll(player);
                 invulnerable.setRollInvulnerableTicks(ticks);
                 PerfectDodge.rolled(player, ticks);
+                if (ticks > 0) {
+                    PlayerStatuses.rolled(player);
+                }
             }
         });
     }

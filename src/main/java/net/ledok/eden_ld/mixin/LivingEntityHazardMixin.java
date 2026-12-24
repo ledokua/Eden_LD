@@ -46,6 +46,8 @@ public abstract class LivingEntityHazardMixin implements Hazards.HazardState, Sp
     @ModifyVariable(method = "hurt", at = @At("HEAD"), argsOnly = true)
     private float eden_ld$hazardDamage(float amount, @Local(argsOnly = true) DamageSource source) {
         float scaled = Hazards.scale((LivingEntity) (Object) this, source, amount);
+        // Corroded (1.3.187): +10% damage taken.
+        scaled = net.ledok.eden_ld.combat.PlayerStatuses.taken((LivingEntity) (Object) this, scaled);
         // Damage trace (1.3.176): starts here, where the hit arrives, before anything changes it but our own rule.
         net.ledok.eden_ld.combat.HitTrace.begin((LivingEntity) (Object) this, source, amount, scaled);
         return scaled;

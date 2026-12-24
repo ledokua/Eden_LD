@@ -15,7 +15,7 @@ delivery, prime role sync, player profiles). It replaces the old Yggdrasil_LD mo
 ## Contents
 
 [Legacy content](#legacy-content-yggdrasil_ld) · [Liquid Mana](#liquid-mana) · [Gear salvage](#gear-salvage-create) · [Scroll of Uncursing](#scroll-of-uncursing) ·
-[Flight control](#flight-control) · [World rules](#world-rules) · [Hazards](#hazards) · [Tutorial](#tutorial) · [Player stats](#player-stats) · [Fights and Grey Health](#fights-and-grey-health) ·
+[Flight control](#flight-control) · [World rules](#world-rules) · [Hazards](#hazards) · [Tutorial](#tutorial) · [Player stats](#player-stats) · [Fights and Grey Health](#fights-and-grey-health) · [Player statuses](#player-statuses-new-season-off) ·
 [Ghost players](#ghost-players-safety-net) · [Chat](#chat) ·
 [Minestar integration](#minestar-integration) ·
 [Configuration](#configuration) · [Commands](#commands) · [Addon API](#addon-api) ·
@@ -326,6 +326,24 @@ Changing it keeps each player's share of health and grey (half stays half). It s
 
 **For other mods:** `EdenCombatApi.inFight(Player)` and `EdenCombatApi.greyHealth(Player)` (server; on the client for
 the local player).
+
+## Player statuses (new season, off)
+
+1.3.187, `hazards.json` `statuses` (`enabled` **false**: made for the new season with 100 base health, not for live yet).
+Players only; mobs and bosses keep the hazard rules. Eden deals the ticks itself every `interval_ticks` (10) as a share of
+`combat.player_base_health`, Remnant 2's rules; vanilla's own fire, wither and poison ticks on players stop.
+
+- **Burning** (fire): 10% of base health per second, at most 10 s (`burning.max_seconds`); every roll takes 2.86 s off;
+  water ends it. Fire Protection and Fire Resistance still work.
+- **Bleeding** (wither): 1.11% per second, at most 90 s; heals on the player give 50% (`bleeding_heal_factor`).
+- **Corroded** (poison): 1.67% per second, at most 30 s, never the last point; damage the player takes +10%.
+- Getting a status again adds its time (times its level) up to the most, always at level I. A status another player
+  caused does 50% (`pvp`). Eden's damage reduction applies, armor doesn't.
+- Grey Health: burning and bleeding ticks are 100% grey, corroded ticks 50% pieces of their own.
+- Other mods' bleed effects (`converted_bleed_effects`: Spell Engine, mrpg_lib, Mine Cells) become Bleeding on players
+  with their duration; Souls Weaponry's blood loss gives 30 s of Bleeding instead of its burst.
+- Ticks don't touch the player's invulnerability frames; a tick during a Combat Roll's invulnerable ticks is dodged.
+- The effects still show vanilla's Wither and Poison names and icons.
 
 ## Ghost players (safety net)
 

@@ -66,7 +66,9 @@ public final class Hazards {
     /** What a hazard does to {@code target} instead of vanilla's {@code amount} (LivingEntity#hurt). */
     public static float scale(LivingEntity target, DamageSource source, float amount) {
         EdenConfig.Hazards config = EdenLD.CONFIG.hazards;
-        if (!config.enabled || amount <= 0 || target.level().isClientSide()) {
+        if (!config.enabled || amount <= 0 || target.level().isClientSide()
+                || net.ledok.eden_ld.combat.PlayerStatuses.dealing()) {
+            // A player status tick (1.3.187) arrives already measured.
             return amount;
         }
         ResourceKey<DamageType> type = source.typeHolder().unwrapKey().orElse(null);
@@ -236,6 +238,14 @@ public final class Hazards {
         java.util.UUID side = net.ledok.eden_ld.compat.CombatTeamsCompat.sideOf(attacker);
         return side != null && !side.equals(target.getUUID()) && target.getServer() != null
                 && target.getServer().getPlayerList().getPlayer(side) != null;
+    }
+
+    /**
+     * Whether another player caused this player's status (1.3.187): fire they set or that was lit while they were hitting,
+     * their wither, their poison.
+     */
+    public static boolean statusByPlayer(LivingEntity target, ResourceKey<DamageType> type) {
+        return type.equals(DamageTypes.MAGIC) ? byPlayer(target, MobEffects.POISON) : byPlayer(target, type);
     }
 
     /** Whether another player caused this player's hazard of {@code type} (always false for others). */

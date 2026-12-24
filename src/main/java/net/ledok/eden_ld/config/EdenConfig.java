@@ -1004,6 +1004,64 @@ public class EdenConfig {
          * {@code #minecraft:bypasses_armor} says). Every target there, players, mobs and bosses.
          */
         public VanillaIn vanilla_in_dimensions = new VanillaIn();
+        /**
+         * Remnant-style statuses for players (1.3.187, LeDok 2026-12-24, for the new season: off until then): fire is
+         * Burning, wither is Bleeding, poison is Corroded. Eden deals their ticks itself, as a share of
+         * {@code combat.player_base_health} (Remnant's numbers are made for 100 health); vanilla's own fire, wither and
+         * poison ticks on players stop. Mobs and bosses keep the hazard rules above.
+         */
+        public Statuses statuses = new Statuses();
+
+        public static class Statuses {
+            public boolean enabled = false;
+            /** Ticks between two status ticks (Remnant: 0.5 s). */
+            public int interval_ticks = 10;
+            /** A status another player caused deals this much. */
+            public double pvp = 0.5;
+            /** Burning (fire): 100% of base health over 10 s; every roll takes 2.86 s off; water ends it (vanilla). */
+            public Status burning = new Status(10.0, 10, true);
+            public double burning_roll_seconds = 2.86;
+            /** Bleeding (wither): 100% of base health over 90 s; heals on a bleeding player give this share. */
+            public Status bleeding = new Status(1.11, 90, true);
+            public double bleeding_heal_factor = 0.5;
+            /** Corroded (poison): 50% of base health over 30 s, never the last point; damage taken +10% meanwhile. */
+            public Status corroded = new Status(1.67, 30, false);
+            public double corroded_damage_taken = 0.10;
+            /**
+             * Other mods' bleed effects (by effect class, subclasses too) become Bleeding on players with their duration
+             * (LeDok: "add our and hide other's completely"). Souls Weaponry's blood loss gives Bleeding for
+             * {@code souls_weaponry_bleed_seconds} instead of its burst.
+             */
+            public List<String> converted_bleed_effects = new ArrayList<>(List.of(
+                    "net.spell_engine.api.effect.BleedStatusEffect", "com.mrpg_lib.effect.BleedingEffect",
+                    "com.github.mim1q.minecells.effect.BleedingStatusEffect"));
+            public int souls_weaponry_bleed_seconds = 30;
+
+            public static class Status {
+                /** Percent of base health per second. */
+                public double percent_per_second;
+                /** The longest it lasts; getting it again adds time up to this. A higher level adds time, not damage. */
+                public int max_seconds;
+                public boolean lethal;
+
+                public Status() {
+                }
+
+                Status(double percentPerSecond, int maxSeconds, boolean lethal) {
+                    this.percent_per_second = percentPerSecond;
+                    this.max_seconds = maxSeconds;
+                    this.lethal = lethal;
+                }
+            }
+
+            void fillMissing() {
+                Statuses defaults = new Statuses();
+                if (burning == null) burning = defaults.burning;
+                if (bleeding == null) bleeding = defaults.bleeding;
+                if (corroded == null) corroded = defaults.corroded;
+                if (converted_bleed_effects == null) converted_bleed_effects = defaults.converted_bleed_effects;
+            }
+        }
 
         public static class VanillaIn {
             public List<String> dimensions = new ArrayList<>(List.of("yggdrasil:dungeon_dim", "yggdrasil:raid_dim"));
@@ -1084,6 +1142,8 @@ public class EdenConfig {
             if (vanilla_in_dimensions == null) vanilla_in_dimensions = new VanillaIn();
             if (vanilla_in_dimensions.dimensions == null) vanilla_in_dimensions.dimensions = new ArrayList<>();
             if (vanilla_in_dimensions.damage_types == null) vanilla_in_dimensions.damage_types = new ArrayList<>();
+            if (statuses == null) statuses = new Statuses();
+            statuses.fillMissing();
         }
 
         /** Proposed start (MCP eden, 2026-11-09): 1% of max health per stack per tick for Spell Engine's bleed. */

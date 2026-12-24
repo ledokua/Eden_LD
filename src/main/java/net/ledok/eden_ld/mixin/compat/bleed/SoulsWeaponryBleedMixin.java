@@ -29,6 +29,10 @@ abstract class SoulsWeaponryBleedMixin {
             remap = false, require = 0)
     private static boolean eden_ld$markBleed(LivingEntity target, DamageSource source, float amount,
                                              Operation<Boolean> original) {
+        if (net.ledok.eden_ld.combat.PlayerStatuses.soulsWeaponryBurst(target)) {
+            // Player statuses (1.3.187): Bleeding instead of the burst.
+            return false;
+        }
         return Hazards.asTick("bleed", () -> original.call(target, source, amount));
     }
 }

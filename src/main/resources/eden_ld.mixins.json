@@ -137,7 +137,10 @@
     "stats.LifestealSwingMixin",
     "stats.GreyHurtMixin",
     "stats.GreyHealMixin",
-    "stats.PerfectDodgeMixin"
+    "stats.PerfectDodgeMixin",
+    "stats.LivingEntityHurtAccessor",
+    "stats.StatusHurtMixin",
+    "stats.StatusFireMixin"
   ],
   "client": [
     "stats.AimingSpeedMixin",

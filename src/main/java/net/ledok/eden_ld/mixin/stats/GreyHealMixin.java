@@ -18,7 +18,8 @@ abstract class GreyHealMixin {
             return;
         }
         float before = player.getHealth();
-        original.call(amount);
+        // Bleeding (1.3.187): heals give half.
+        original.call(net.ledok.eden_ld.combat.PlayerStatuses.heal(player, amount));
         float gained = player.getHealth() - before;
         if (gained > 0) {
             GreyHealth.healed(player, gained);

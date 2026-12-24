@@ -80,6 +80,7 @@ public class EdenLD implements ModInitializer {
         net.ledok.eden_ld.combat.GreyHealth.initialize();
         net.ledok.eden_ld.combat.PerfectDodge.initialize();
         net.ledok.eden_ld.combat.BaseHealth.initialize();
+        net.ledok.eden_ld.combat.PlayerStatuses.initialize();
         net.ledok.eden_ld.compat.EtchedCompat.initialize();
         net.ledok.eden_ld.combat.PlayerPvp.initialize();
         net.ledok.eden_ld.combat.Stealth.initialize();
