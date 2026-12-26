@@ -2821,6 +2821,7 @@
   "gui.eden_ld.moderation.staff_log.section.deaths": "Deaths",
   "gui.eden_ld.moderation.staff_log.action.deathshelper_ld.deaths.restore": "restore",
   "gui.eden_ld.moderation.staff_log.action.deathshelper_ld.deaths.delete": "delete",
+  "gui.eden_ld.moderation.staff_log.action.deathshelper_ld.deaths.view": "view",
   "message.eden_ld.staffchat.lost_toggle": "You no longer have staff chat: /s is switched off, and your typed chat goes to your channel again.",
   "message.eden_ld.staffchat.lost_line": "You no longer have staff chat, so this line was not sent. /s is switched off; type it again to send it to your channel.",
   "message.eden_ld.duty.still_on": "You are still on duty: report notifications go to you first. /duty to go off duty.",

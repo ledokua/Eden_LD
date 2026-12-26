@@ -320,7 +320,11 @@ roll's start tick is tick 1, never past the roll's protection 8 / 7 / 7). It giv
 cancels the hit, and Eden fires `EdenCombatEvents.PERFECT_DODGE` (server) and `EdenCombatClientEvents.PERFECT_DODGE`
 (the player's client). Once per attacker per tick.
 
-**Base health** (`combat.json` `player_base_health`, 20): the base of players' max health, checked once a second.
+**Base health** (`combat.json` `player_base_health`, 20): the base of players' max health. Since 1.3.188 Eden sets it
+once per player: it saves the number it applied with the player (`eden_ld:applied_base_health`) and sets the base again
+only when the config differs, so `/attribute <player> minecraft:generic.max_health base set <n>` by staff stays, also
+after rejoining and dying (Minecraft copies base values on respawn); a config change (checked once a second) still
+reaches everybody. Statuses use each player's own base.
 Changing it keeps each player's share of health and grey (half stays half). It stays 20 until the new season's gear:
 `eden_ld:max_health_percent` multiplies this base.
 
@@ -1531,7 +1535,8 @@ the sections you may use:
   **everyone's** and gets a **Who** menu. The server decides whose rows go out, whatever the window asks. Filters:
   section (punish, reports, teleport, views, mail, guilds, parties, polls, activities, dailies, emojis, unlocks,
   server, titles, tutorial, rental, PvP, on duty, vanish, tournaments, and deaths: DeathsHelper_LD 1.0.7's
-  `deathshelper_ld:deaths.restore` / `deaths.delete`, shown as "restore" / "delete", 1.3.187), player (name part or UUID, sent a moment after the last key), **Views only** (`inv.view`, `echest.view`,
+  `deathshelper_ld:deaths.restore` / `deaths.delete` / `deaths.view`, shown as "restore" / "delete" / "view"; with
+  DeathsHelper 1.0.7+ it logs every `/deaths view`, typed or from Moderation, and Eden no longer adds its own `deaths.view`, 1.3.187), player (name part or UUID, sent a moment after the last key), **Views only** (`inv.view`, `echest.view`,
   `deaths.view`, `playtime.view`, `economy.view`, `ledger.search`). By default it pages through the **newest 2000 actions** kept in memory (this run
   plus what was read back from this and last month's files at start); **This and last month** searches those two
   files instead, off the server thread (the newest 5000 matches; kept a minute per staff member for paging). Older

@@ -108,11 +108,12 @@ public final class PlayerStatuses {
             return;
         }
         double seconds = interval / 20.0;
-        double base = BaseHealth.base();
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             if (!player.isAlive() || player.isSpectator() || player.isCreative()) {
                 continue;
             }
+            // The player's own base (1.3.188): the config's, or a value staff set by hand.
+            double base = BaseHealth.baseOf(player);
             int[] levels = CAUSE_LEVEL.get(player.getUUID());
             if (player.getRemainingFireTicks() > 0 && !player.fireImmune()) {
                 deal(player, player.damageSources().onFire(), DamageTypes.ON_FIRE, config.burning, base, seconds, config,

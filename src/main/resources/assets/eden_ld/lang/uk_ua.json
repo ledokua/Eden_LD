@@ -2821,6 +2821,7 @@
   "gui.eden_ld.moderation.staff_log.section.deaths": "Смерті",
   "gui.eden_ld.moderation.staff_log.action.deathshelper_ld.deaths.restore": "відновлення",
   "gui.eden_ld.moderation.staff_log.action.deathshelper_ld.deaths.delete": "видалення",
+  "gui.eden_ld.moderation.staff_log.action.deathshelper_ld.deaths.view": "перегляд",
   "message.eden_ld.staffchat.lost_toggle": "Чат персоналу вам більше не доступний: /s вимкнено, ваш чат знову йде у ваш канал.",
   "message.eden_ld.staffchat.lost_line": "Чат персоналу вам більше не доступний, тож цей рядок не надіслано. /s вимкнено; введіть його ще раз, щоб надіслати у свій канал.",
   "message.eden_ld.duty.still_on": "Ви досі на чергуванні: сповіщення про звернення приходять насамперед вам. /duty — зійти з чергування.",

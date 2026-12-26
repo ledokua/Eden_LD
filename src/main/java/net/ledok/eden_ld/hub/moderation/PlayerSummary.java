@@ -70,6 +70,19 @@ public final class PlayerSummary {
     /** DeathsHelper_LD (LeDok's DeathLog fork): {@code /deaths view <player>} opens its log screen for the runner. */
     public static final boolean DEATHS = FabricLoader.getInstance().isModLoaded("deathshelper_ld");
     /**
+     * DeathsHelper_LD 1.0.7+ writes every {@code /deaths view} into the Staff log itself (typed or from here, LeDok
+     * 2026-12-25), as {@code deathshelper_ld:deaths.view}; Eden then doesn't, so a view is one line.
+     */
+    static final boolean DEATHS_LOGS_VIEWS = FabricLoader.getInstance().getModContainer("deathshelper_ld")
+            .map(mod -> {
+                try {
+                    return mod.getMetadata().getVersion()
+                            .compareTo(net.fabricmc.loader.api.Version.parse("1.0.7")) >= 0;
+                } catch (net.fabricmc.loader.api.VersionParsingException e) {
+                    return false;
+                }
+            }).orElse(false);
+    /**
      * Ledger 1.3.5 (pack mod, 1.3.141): {@code /ledger search source:<player> after:1d}, node
      * {@code ledger.commands.search} (op 3). Its search runs async in Ledger and prints its own pages to chat.
      */
@@ -429,7 +442,9 @@ public final class PlayerSummary {
                 if (name == null) {
                     return;
                 }
-                StaffAudit.record(staff, "deaths.view", target, name + " (DeathsHelper_LD)");
+                if (!DEATHS_LOGS_VIEWS) {
+                    StaffAudit.record(staff, "deaths.view", target, name + " (DeathsHelper_LD)");
+                }
                 EdenLD.LOGGER.info("[Moderation] {} opened the death log of {} (DeathsHelper_LD)", staffName, name);
                 run(staff, "deaths view " + name);
             }
